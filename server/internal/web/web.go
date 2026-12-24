@@ -30,6 +30,10 @@ func Register(r *gin.Engine) {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "接口不存在"})
 			return
 		}
+		if isPrivatePath(p) {
+			c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "资源不存在"})
+			return
+		}
 		name := trimSlash(p)
 		// 目录路径（以 / 结尾）优先提供目录内的 index.html（如 /vendor/drawio/），
 		// 对齐 http.FileServer 的目录索引行为；否则回退 SPA 兜底
@@ -45,6 +49,17 @@ func Register(r *gin.Engine) {
 		}
 		index(c, httpFS)
 	})
+}
+
+// isPrivatePath 阻止通过 SPA fallback 探测私有目录（插件源码/发布产物/签名私钥/Git）。
+func isPrivatePath(p string) bool {
+	lp := strings.ToLower(p)
+	for _, pre := range []string{"/private", "/.git", "/server", "/env.local", "/cloudpan-extensions", "/cloudpan-release", "/cloudpan-appstore"} {
+		if lp == pre || strings.HasPrefix(lp, pre+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // setCacheHeaders 静态资源缓存策略：

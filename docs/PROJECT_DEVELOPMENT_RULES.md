@@ -4,7 +4,7 @@
 
 ## 1. 核心原则：插件源码永不公开
 
-1. **插件源码是私有资产**：所有官方应用插件的源码、资源、构建脚本、构建缓存、签名私钥，只保存在作者母服务器/私有开发工作区（如 `/www/cloudpan-extensions/`、`/www/cloudpan-release/`），**禁止提交、推送、上传到 GitHub 或任何公开仓库/公开文件分享**。
+1. **插件源码是私有资产**：所有官方应用插件的源码、资源、构建脚本、构建缓存、签名私钥，只保存在作者母服务器/私有开发工作区（如 `/www/wwwroot/yun.johngko.com/private/plugins/`、`/www/wwwroot/yun.johngko.com/private/release/`），**禁止提交、推送、上传到 GitHub 或任何公开仓库/公开文件分享**。
 2. **GitHub 只发布核心**：`github.com/johngko-dev/cloudpan-v2` 只允许包含核心网盘源码、核心文档、核心构建/安装脚本、核心发布清单和必要的核心测试；不包含任何插件源码、插件二进制、插件构建产物、`.cpapp` 包、商店签名私钥、生产数据库/配置/证书。
 3. **插件只分发已签名产物（单文件二进制，或“单文件启动器 + 签名资源包”）**：每个插件在私有构建区编译为单个原生可执行文件（`go build -trimpath -ldflags="-s -w"`，内嵌最小兜底 UI 与 `manifest.json`）；大型插件的完整前端/素材可拆为独立 `resources.zip` 资源包，由 `release-plugin.py` 与启动器分别计算大小、SHA-256、Ed25519 签名并发布到官方应用商店 `https://yun.johngko.com/appstore/v1`。资源包源码与插件源码同样只保留在作者私有工作区，禁止上传 GitHub 或任何公开仓库。用户和母程序都只安装/升级官方签名的插件产物。
 4. **母程序与用户程序同一规则**：`yun.johngko.com`（绑定 `110.81.153.109`）是作者私人母网盘 + 官方应用商店，但母程序自身也必须在应用中心按“安装 → 配置/测试 → 保存 → 就绪 → 启停/升级/回滚”的官方插件模式运行，不存在直接加载插件源码或绕过配置状态的特权路径。
@@ -41,9 +41,9 @@
 
 ## 6. 全部插件源码本地化与私有 Git 基线
 
-1. **28 个插件全部源码化、可编辑**：应用中心全部插件（含天气 `weather`、云幕剪辑 `yunmu`）均以完整可修改源码保存在 `/www/cloudpan-extensions/<id>/`。每个插件必须包含 `manifest.json`、`main.go`、`build.sh`、`ui/`（或 `frontend/` + `vendor/`）、`README.md`、`THIRD_PARTY_NOTICES.md` 与可执行自检 `tests/smoke.sh`（`yunmu` 为 `frontend/tests/core.test.ts`）。前端静态 `ui/` 即本地化源码，可直接修改后构建；禁止只保留压缩/混淆后的黑盒产物作为唯一源码。
-2. **源码索引**：`/www/cloudpan-release/plugin-sources.json` 登记全部 28 个插件的 ID、名称、版本、源目录、技术栈、构建/测试命令、锁文件、上游来源与可二次开发标记。任何新增、改名或下架插件都必须同步更新索引。
-3. **私有 Git（无 GitHub remote）**：`/www/cloudpan-extensions` 初始化私有 Git 仓库，`.gitignore` 排除 `node_modules/`、`resources/`、`_upstream-source/`、二进制/日志/密钥。该仓库只能保存在本地私有环境，**绝不配置 GitHub 或任何公开 remote**。定期用 `git bundle create /www/cloudpan-release/source-backups/<名称>.bundle --all` 做离线备份；2026-12-24 基线见 `/www/cloudpan-release/source-backups/cloudpan-extensions-baseline-20261224.bundle`。
+1. **28 个插件全部源码化、可编辑**：应用中心全部插件（含天气 `weather`、云幕剪辑 `yunmu`）均以完整可修改源码保存在 `/www/wwwroot/yun.johngko.com/private/plugins/<id>/`。每个插件必须包含 `manifest.json`、`main.go`、`build.sh`、`ui/`（或 `frontend/` + `vendor/`）、`README.md`、`THIRD_PARTY_NOTICES.md` 与可执行自检 `tests/smoke.sh`（`yunmu` 为 `frontend/tests/core.test.ts`）。前端静态 `ui/` 即本地化源码，可直接修改后构建；禁止只保留压缩/混淆后的黑盒产物作为唯一源码。
+2. **源码索引**：`/www/wwwroot/yun.johngko.com/private/release/plugin-sources.json` 登记全部 28 个插件的 ID、名称、版本、源目录、技术栈、构建/测试命令、锁文件、上游来源与可二次开发标记。任何新增、改名或下架插件都必须同步更新索引。
+3. **私有 Git（无 GitHub remote）**：`/www/wwwroot/yun.johngko.com/private/plugins` 初始化私有 Git 仓库，`.gitignore` 排除 `node_modules/`、`resources/`、`_upstream-source/`、二进制/日志/密钥。该仓库只能保存在本地私有环境，**绝不配置 GitHub 或任何公开 remote**。定期用 `git bundle create /www/wwwroot/yun.johngko.com/private/release/source-backups/<名称>.bundle --all` 做离线备份；2026-12-24 基线见 `/www/wwwroot/yun.johngko.com/private/release/source-backups/cloudpan-extensions-baseline-20261224.bundle`。
 4. **上游与许可**：第三方来源与许可证保留在 `ui/vendor/`、`ui/epub/` 等目录及 `THIRD_PARTY_NOTICES.md` 中；`_upstream-source/` 仅作只读上游快照，不进入公开仓库。新增第三方组件必须同时保留来源与 LICENSE 原文。
-5. **发布前置门禁**：`release-plugin.py` 在签名发布前自动执行 `bash /www/cloudpan-release/verify-plugin-sources.sh`，检查 28 个插件索引、清单、README/第三方说明、构建/测试脚本、源码目录与符号链接边界；任一项缺失即中止发布。
-6. **命名与迁移**：原 `premiere` 已正式更名为 **云幕剪辑（CloudMuse Studio，`yunmu`）**，旧源码与产物归档至 `/www/cloudpan-release/legacy-archives/premiere-1.0.0/`；旧自动保存键由核心启动迁移 `MigratePremiereToYunmu` 幂等复制到 `app.yunmu.autosave_v2`。云幕剪辑是 CloudPan 独立插件，必须在应用中心安装并在 PackageHost 内运行，禁止独立运行、独立 dev server 或独立对外部署。
+5. **发布前置门禁**：`release-plugin.py` 在签名发布前自动执行 `bash /www/wwwroot/yun.johngko.com/private/release/verify-plugin-sources.sh`，检查 28 个插件索引、清单、README/第三方说明、构建/测试脚本、源码目录与符号链接边界；任一项缺失即中止发布。
+6. **命名与迁移**：原 `premiere` 已正式更名为 **云幕剪辑（CloudMuse Studio，`yunmu`）**，旧版归档已在迁移验收后清理；旧自动保存键由核心启动迁移 `MigratePremiereToYunmu` 幂等复制到 `app.yunmu.autosave_v2`。云幕剪辑是 CloudPan 独立插件，必须在应用中心安装并在 PackageHost 内运行，禁止独立运行、独立 dev server 或独立对外部署。

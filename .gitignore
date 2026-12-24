@@ -69,3 +69,7 @@ env.local
 *pat*
 *_token*
 *.token
+
+# 私有插件工作区（全部插件源码/发布器/商店/签名私钥，绝不进入 GitHub）
+/private/
+/cloudpan-appstore/

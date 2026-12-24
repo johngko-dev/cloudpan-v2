@@ -27,14 +27,14 @@ CloudPan 的插件分发原则是：**每个插件对用户表现为一个可安
 
 ```
 作者私有开发工作区（不公开）
-  /www/cloudpan-extensions/<plugin-id>/
+  /www/wwwroot/yun.johngko.com/private/plugins/<plugin-id>/
       manifest.json
       main.go
       go.mod
       build.sh
       fallback/index.html          # 极小兜底页，go:embed 进启动器
       resources/                   # 完整前端 UI / 样式 / 图标（不进启动器）
-  /www/cloudpan-release/release-plugin.py   # 私有构建、打包、签名、发布
+  /www/wwwroot/yun.johngko.com/private/release/release-plugin.py   # 私有构建、打包、签名、发布
 
 官方应用商店（yun.johngko.com/appstore/v1）
   catalog.json + catalog.sig       # Ed25519 签名的全局目录
@@ -118,12 +118,12 @@ CloudPan 的插件分发原则是：**每个插件对用户表现为一个可安
 
 ## 6. 构建与发布流水线（私有侧）
 
-开发者在 `/www/cloudpan-extensions/<id>/` 修改源码后执行：
+开发者在 `/www/wwwroot/yun.johngko.com/private/plugins/<id>/` 修改源码后执行：
 
 ```bash
-cd /www/cloudpan-extensions/<id>
+cd /www/wwwroot/yun.johngko.com/private/plugins/<id>
 ./build.sh                     # go build -trimpath -ldflags="-s -w" 生成启动器（embed fallback + manifest）
-python3 /www/cloudpan-release/release-plugin.py <id>
+python3 /www/wwwroot/yun.johngko.com/private/release/release-plugin.py <id>
 ```
 
 `release-plugin.py` 的行为：
@@ -132,8 +132,8 @@ python3 /www/cloudpan-release/release-plugin.py <id>
 2. 打包启动器二进制到 `public/v1/packages/<id>/<version>/linux-amd64`，计算 size/SHA-256 并 Ed25519 签名写入目录条目；
 3. 若存在 `resources/` 目录：按文件名排序、ZIP_DEFLATED(9) 压缩为 `resources.zip`，跳过隐藏文件（`.` 开头或路径中含 `/.`）；
 4. 计算资源包 size/SHA-256 与 Ed25519 签名，复制到 `public/v1/packages/<id>/<version>/resources.zip`，把四个 `resource*` 字段写入 catalog 条目；
-5. 更新 `catalog.json` 并重新生成 `catalog.sig`，保存发布记录到 `/www/cloudpan-release/releases/<id>/<version>.json`；
-6. 发布产物在 `/www/cloudpan-release/out/<id>/<version>/` 留存，旧版本保留用于回滚。
+5. 更新 `catalog.json` 并重新生成 `catalog.sig`，保存发布记录到 `/www/wwwroot/yun.johngko.com/private/release/releases/<id>/<version>.json`；
+6. 发布产物在 `/www/wwwroot/yun.johngko.com/private/release/out/<id>/<version>/` 留存，旧版本保留用于回滚。
 
 发布边界门禁：
 
@@ -205,11 +205,11 @@ python3 /www/cloudpan-release/release-plugin.py <id>
 
 ```bash
 # 构建并发布插件（启动器 + 可选 resources.zip + 重新签 catalog）
-cd /www/cloudpan-release
+cd /www/wwwroot/yun.johngko.com/private/release
 python3 release-plugin.py <plugin-id>
 
 # 同步商店图标（发布器不会自动复制）
-cp /www/cloudpan-extensions/<id>/resources/icon.svg /www/cloudpan-appstore/public/v1/icons/<iconKey>.svg
+cp /www/wwwroot/yun.johngko.com/private/plugins/<id>/resources/icon.svg /www/wwwroot/yun.johngko.com/private/appstore/public/v1/icons/<iconKey>.svg
 
 # 刷新目录并安装/升级（生产管理 API）
 # POST /api/admin/appstore/catalog?refresh=1
@@ -231,13 +231,13 @@ bash scripts/release-core.sh --release <version> --push
 
 ## 13. Vue 构建型插件（云幕剪辑 yunmu）的构建与资源包
 
-`yunmu` 是首个完整采用 Vue 3 + TypeScript + Pinia + Vite 构建的插件：前端位于 `frontend/`，时间线交互层本地化 vendor 在 `vendor/vue-clip-track/`（MIT；已移除嵌套 `.git`，上游历史备份在 `/www/cloudpan-release/source-backups/vue-clip-track-upstream.git`），资源输出目录为插件根下的 `resources/`。
+`yunmu` 是首个完整采用 Vue 3 + TypeScript + Pinia + Vite 构建的插件：前端位于 `frontend/`，时间线交互层本地化 vendor 在 `vendor/vue-clip-track/`（MIT；已移除嵌套 `.git`，上游历史备份在 `/www/wwwroot/yun.johngko.com/private/release/source-backups/vue-clip-track-upstream.git`），资源输出目录为插件根下的 `resources/`。
 
-构建链路（`/www/cloudpan-extensions/yunmu/build.sh`）：
+构建链路（`/www/wwwroot/yun.johngko.com/private/plugins/yunmu/build.sh`）：
 
 1. 若 `frontend/node_modules` 不存在则执行 `npm ci`（锁定 `frontend/package-lock.json`）；
 2. 执行 `cd frontend && npm run build`，Vite 将产物写入 `../resources/`（`index.html`、`assets/index-*.js`、`assets/index-*.css`、`icon.svg` 等）；
-3. 执行 `go build -mod=mod -trimpath -ldflags "-s -w" -o /www/cloudpan-release/out/yunmu/2.0.0/linux-amd64 .`（必须 `-mod=mod`，避免顶层 JS `vendor/` 干扰 Go vendor 机制）；
+3. 执行 `go build -mod=mod -trimpath -ldflags "-s -w" -o /www/wwwroot/yun.johngko.com/private/release/out/yunmu/2.0.0/linux-amd64 .`（必须 `-mod=mod`，避免顶层 JS `vendor/` 干扰 Go vendor 机制）；
 4. `release-plugin.py yunmu` 把 `resources/` 打成 `resources.zip`（约 0.10MB），与约 7MB 的启动器二进制分别计算 size/SHA-256/Ed25519 签名并写入 catalog；
 5. 核心安装时分别验签并解包到插件数据目录，插件启动通过 `--resources-dir` 挂载，SDK 优先读取外部资源包，缺失时回退到内嵌 `fallback/index.html`。
 
@@ -245,6 +245,6 @@ bash scripts/release-core.sh --release <version> --push
 
 ### 插件源码基线与发布前校验
 
-- 全部 28 个插件（27 个 `go:embed ui` 静态插件 + yunmu）均本地化到 `/www/cloudpan-extensions`，并建立无 remote 的私有 Git 仓库；
-- `/www/cloudpan-release/plugin-sources.json` 是机器可读索引；`/www/cloudpan-release/verify-plugin-sources.sh` 是发布前置校验脚本（要求每个插件包含 `manifest.json`、`README.md`、`THIRD_PARTY_NOTICES.md`、可执行 `build.sh`、源码目录与自检脚本，且不得有越界符号链接）；
+- 全部 28 个插件（27 个 `go:embed ui` 静态插件 + yunmu）均本地化到 `/www/wwwroot/yun.johngko.com/private/plugins`，并建立无 remote 的私有 Git 仓库；
+- `/www/wwwroot/yun.johngko.com/private/release/plugin-sources.json` 是机器可读索引；`/www/wwwroot/yun.johngko.com/private/release/verify-plugin-sources.sh` 是发布前置校验脚本（要求每个插件包含 `manifest.json`、`README.md`、`THIRD_PARTY_NOTICES.md`、可执行 `build.sh`、源码目录与自检脚本，且不得有越界符号链接）；
 - `release-plugin.py` 在发布任何插件前自动执行上述校验，缺项即阻断签名发布。
