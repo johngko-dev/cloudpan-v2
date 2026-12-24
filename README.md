@@ -341,7 +341,7 @@ bash start.sh         # 无参数运行进入数字菜单（启动/停止/重启
 ./start.sh test-db       # 测试 MySQL 连接（库不存在会自动创建）
 ./start.sh set db mysql  # 切换数据库等配置项（改 env.local，重启生效）
 ./start.sh ensure        # watchdog 健康拉起（cron 每分钟调用）
-./start.sh software --check      # 检查项目所需系统软件与工具链（去掉 --check 自动安装）
+./start.sh software --check      # 检查项目所需软件（Go 版本按 server/go.mod 自动匹配；去掉 --check 自动安装）
 ./start.sh deps          # 安装项目依赖（核心 web/Go + 私有插件 Go/npm）
 ./start.sh config        # 查看配置
 ./start.sh reset-admin <新密码>  # 重置管理员密码
@@ -352,7 +352,7 @@ bash start.sh         # 无参数运行进入数字菜单（启动/停止/重启
 ./start.sh plugin-publish [all|id...] # 打包资源包、签名并更新官方商店 catalog
 ./start.sh plugin-release [all|id...] # 构建 + 签名发布一步完成
 ./start.sh appstore refresh         # 刷新母程序应用中心目录
-./start.sh appstore update [all|id...] # 刷新并安装/升级插件到母程序（需管理员密码）
+./start.sh appstore update [all|id...] # 刷新并增量安装/升级插件到母程序（已最新自动跳过，--force 强制重装）
 ./start.sh pipeline                 # 一键全流程：软件→依赖→核心构建→全部插件发布→重启→更新应用中心
 ```
 
@@ -360,6 +360,7 @@ bash start.sh         # 无参数运行进入数字菜单（启动/停止/重启
 - **管理员账号**：初始化时可自定义用户名和密码（密码至少 8 位，也可以选择随机生成）；未自定义时用户名 `admin`、密码随机生成**仅在启动日志打印一次**，登录后请立即修改；`./start.sh admin` 随时可改用户名或密码（修改后所有登录会话失效）
 - 默认端口 `18322`（`CP_PORT` 修改）；数据目录默认 `server/data/`（`CP_DATA` 重定向），上传的文件全在这里，请定期备份
 - 首次使用：管理员登录 → 管理控制台 → 存储策略 → 挂载/调整磁盘，桌面「此电脑」即出现对应盘符
+- **服务器运维与迁移**：`bash ops/setup-ops.sh --all` 一键安装 systemd 服务、日志轮转（`/var/log/cloudpan/`）、4G swap、磁盘空间告警和备份定时任务；数据库/私有插件源码/签名私钥/用户数据备份与完整恢复步骤见 [`ops/README.md`](ops/README.md)，`bash ops/restore-drill.sh` 可在隔离环境做恢复演练。已安装 systemd 单元时 `./start.sh start|stop|restart|status|ensure` 自动改用 `systemctl` 管理。
 
 ### Windows
 

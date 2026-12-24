@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CloudPan 核心安全发布脚本：
-#   bash scripts/release-core.sh --check                 防泄漏扫描 + 前端构建 + Go 测试
+#   bash scripts/release-core.sh --check                 防泄漏扫描 + 前端类型检查/构建 + Go 测试
 #   bash scripts/release-core.sh --push                  check 后推送当前 HEAD 到 cloudpan-v2 main
 #   bash scripts/release-core.sh --release 2.0.1         额外构建 Linux 核心发布包 release-artifacts/cloudpan-linux-amd64-v2.0.1.tar.gz
 #   bash scripts/release-core.sh --release 2.0.1 --push  构建发布包 + 推送 main + 推送 tag v2.0.1（仍需把发布包上传到对应 GitHub Release）
@@ -45,9 +45,10 @@ done < <(git ls-files)
 git grep -I -n -E 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}' -- . \
   && fail "private key or GitHub token pattern found in tracked files" || true
 
-# 4) 核心基础校验：前端必须可构建、Go 必须可编译/测试
+# 4) 核心基础校验：前端类型检查/构建、Go 编译/测试（任何一项失败都阻断发布）
 export PATH="/usr/local/go/bin:$PATH"
 if [ -d web ] && [ -f web/package.json ]; then
+  (cd web && npm run typecheck >/tmp/release-core-typecheck.log 2>&1) || { tail -40 /tmp/release-core-typecheck.log >&2; fail "web typecheck failed"; }
   (cd web && npm run build >/tmp/release-core-web.log 2>&1) || { tail -30 /tmp/release-core-web.log >&2; fail "web build failed"; }
 fi
 if [ -d server ]; then
@@ -80,11 +81,14 @@ fi
 # 6) 可选：推送 GitHub
 if [ "$PUSH" = "1" ]; then
   git diff --quiet && git diff --cached --quiet || fail "working tree has uncommitted changes; commit before pushing"
-  git remote get-url v2 >/dev/null 2>&1 || fail "remote 'v2' not configured"
-  url="$(git remote get-url v2)"
-  case "$url" in *cloudpan-v2*) ;; *) fail "v2 remote must point to cloudpan-v2, got $url" ;; esac
-  git push v2 HEAD:main
-  echo "[release-core] pushed HEAD to cloudpan-v2 main"
+  PUSH_REMOTE=""
+  for r in origin v2; do
+    url="$(git remote get-url "$r" 2>/dev/null || true)"
+    case "$url" in *cloudpan-v2*) PUSH_REMOTE="$r"; break ;; esac
+  done
+  [ -n "$PUSH_REMOTE" ] || fail "no remote pointing to cloudpan-v2 (set origin or v2 to https://github.com/johngko-dev/cloudpan-v2.git)"
+  git push "$PUSH_REMOTE" HEAD:main
+  echo "[release-core] pushed HEAD to cloudpan-v2 main via remote '$PUSH_REMOTE'"
   if [ -n "$RELEASE_VER" ]; then
     tag="v${RELEASE_VER}"
     if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
@@ -92,7 +96,7 @@ if [ "$PUSH" = "1" ]; then
     else
       git tag -a "$tag" -m "CloudPan v${RELEASE_VER}"
     fi
-    git push v2 "refs/tags/$tag"
+    git push "$PUSH_REMOTE" "refs/tags/$tag"
     echo "[release-core] pushed tag $tag"
   fi
 else

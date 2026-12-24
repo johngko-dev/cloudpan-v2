@@ -118,7 +118,7 @@
                     <input class="input" :type="sf.type === 'password' ? 'password' : 'text'" v-model="row[sf.key]"
                       :placeholder="sf.placeholder || sf.label || sf.key" autocomplete="off" />
                   </div>
-                  <button class="btn ac-danger" @click="removeRow(f, ri)">删除</button>
+                  <button class="btn ac-danger" @click="removeRow(f, Number(ri))">删除</button>
                 </div>
                 <button class="btn" @click="addRow(f)">+ 添加{{ f.label || '一项' }}</button>
               </template>

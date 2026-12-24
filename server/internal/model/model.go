@@ -577,7 +577,7 @@ func openMySQL(logCfg logger.Interface) (*gorm.DB, error) {
 }
 
 func InitDB(dataDir string) {
-	logCfg := logger.New(log.New(os.Stdout, "\r\n", log.LstdFlags), logger.Config{LogLevel: logger.Warn})
+	logCfg := logger.New(log.New(os.Stdout, "\r\n", log.LstdFlags), logger.Config{LogLevel: logger.Warn, IgnoreRecordNotFoundError: true})
 	var db *gorm.DB
 	var err error
 	dbType = strings.ToLower(strings.TrimSpace(os.Getenv("CP_DB")))
