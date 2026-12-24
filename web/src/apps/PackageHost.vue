@@ -20,6 +20,24 @@
       <div class="pkg-spinner"></div>
       <div class="pkg-state-desc">正在为应用创建隔离会话…</div>
     </div>
+    <!-- 未保存关闭保护：插件通过 ui.setDirty 上报脏状态后，关闭窗口先在此确认 -->
+    <div v-if="pendingClose" class="pkg-close-mask" data-testid="pkg-close-mask" @click.self="cancelPendingClose">
+      <div class="pkg-close-dialog" role="dialog" aria-modal="true" :aria-label="closeDialogTitle">
+        <template v-if="savingClose">
+          <div class="pkg-close-title">正在保存更改…</div>
+          <div class="pkg-close-desc">请稍候，保存完成后窗口将自动关闭。</div>
+        </template>
+        <template v-else>
+          <div class="pkg-close-title">{{ closeDialogTitle }}</div>
+          <div class="pkg-close-desc">如果不保存，你的更改将会丢失。</div>
+          <div class="pkg-close-actions">
+            <button class="pkg-close-btn" data-testid="pkg-close-cancel" @click="cancelPendingClose">取消</button>
+            <button class="pkg-close-btn danger" data-testid="pkg-close-discard" @click="discardPendingClose">不保存</button>
+            <button class="pkg-close-btn primary" data-testid="pkg-close-save" @click="saveAndClose">保存并关闭</button>
+          </div>
+        </template>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -30,7 +48,7 @@
 // 3) 文件、偏好、通知与窗口控制全部经 MessageChannel RPC，由宿主按会话权限白名单执行。
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { appStoreApi, fsApi, settingsApi, type PackageManifest, type Policy } from '../api/modules'
-import { get } from '../api/http'
+import { get, getToken } from '../api/http'
 import { requestFilePick, saveBlob } from '../webapp/bridge'
 import { useWindows } from '../stores/windows'
 import { useToast } from '../stores/dialog'
@@ -53,6 +71,49 @@ const primary = computed(() => {
   const f = props.props || null
   return f && f.policyId && f.path ? f : null
 })
+const pendingClose = computed(() => windows.pendingCloseId === props.winId)
+const closeDialogTitle = computed(() => `要保存对「${manifest.value?.name || props.props?.appTitle || props.appId}」的更改吗？`)
+// 应用是否已实现 ui.setDirty 协议（老插件从未上报脏状态，不会触发拦截；如需确认则退回普通关闭）
+const dirtySupported = ref(false)
+const savingClose = ref(false)
+let saveCloseTimer: number | null = null
+
+function clearSaveCloseTimer() {
+  if (saveCloseTimer != null) { window.clearTimeout(saveCloseTimer); saveCloseTimer = null }
+}
+function cancelPendingClose() {
+  if (savingClose.value) return
+  clearSaveCloseTimer()
+  windows.cancelClose()
+}
+function discardPendingClose() {
+  clearSaveCloseTimer()
+  savingClose.value = false
+  windows.close(props.winId, true)
+}
+function finishSaveAndClose() {
+  clearSaveCloseTimer()
+  savingClose.value = false
+  windows.close(props.winId, true)
+}
+function saveAndClose() {
+  if (!dirtySupported.value) { discardPendingClose(); return }
+  savingClose.value = true
+  clearSaveCloseTimer()
+  // 通知插件保存当前文档：插件成功后调用 ui.setDirty(false)，宿主据此关闭窗口；
+  // 失败或超时（20s）保持窗口打开，用户可重试或取消。
+  emitEvent('cp:save-before-close', { timeoutMs: 20000 })
+  saveCloseTimer = window.setTimeout(() => {
+    saveCloseTimer = null
+    if (windows.pendingCloseId !== props.winId) return
+    savingClose.value = false
+    toast.show('保存超时，窗口已保持打开，请手动保存后再关闭', 'error')
+  }, 20000)
+}
+function extOfName(name: string) {
+  const m = /\.([^./\\]+)$/.exec(name)
+  return m ? m[1].toLowerCase() : ''
+}
 // ONLYOFFICE 编辑器在 sandbox(opaque-origin) 中会以 Origin: null 发子资源 XHR，
 // 被 DS 的 CORS 策略拦截（模板/语言包/cursors 全部 404），导致 DocsAPI 无法启动。
 // 官方签名的特权 Office 插件使用同源窗口（仍只拿 cpa_ 短会话），其余插件维持严格沙箱。
@@ -116,9 +177,23 @@ async function handleRpc(method: string, params: any): Promise<any> {
       if (!blob || !(blob instanceof Blob) || blob.size === 0) return true
       const name = String(params.name || 'untitled').replace(/[\\/]/g, '_')
       const dir = (r.path || '').replace(/\/+$/, '')
-      await saveBlob(r.policyId, (dir ? dir + '/' : '') + name, blob)
+      const fullPath = (dir ? dir + '/' : '') + name
+      await saveBlob(r.policyId, fullPath, blob)
       toast.show(`已保存 ${name}`, 'success')
-      return true
+      // 返回保存目标元数据，插件据此更新文档路径、标题与最近文件；旧插件把对象当 truthy 仍兼容
+      return { policyId: r.policyId, path: fullPath, name, ext: extOfName(name) }
+    }
+    case 'file.read': {
+      if (!allowed.has('fs.read')) throw new Error('应用无文件读取权限')
+      const policyId = Number(params.policyId || 0)
+      const path = String(params.path || '')
+      if (!policyId || !path) throw new Error('缺少文件路径')
+      // 宿主侧读取再经结构化克隆把字节交给沙箱应用：opaque-origin iframe 直接 fetch
+      // 同源 /api/fs/raw 会被 CORS 拦截（Origin: null），因此读取统一走受控 RPC。
+      const t = getToken() || ''
+      const res = await fetch(`/api/fs/raw?policyId=${policyId}&path=${encodeURIComponent(path)}&t=${encodeURIComponent(t)}`)
+      if (!res.ok) throw new Error(`读取文件失败 (${res.status})`)
+      return await res.arrayBuffer()
     }
     case 'file.save': {
       if (!allowed.has('fs.write')) throw new Error('应用无文件写入权限')
@@ -153,11 +228,24 @@ async function handleRpc(method: string, params: any): Promise<any> {
       return true
     }
     case 'ui.close': {
+      // 插件主动请求关闭同样经过脏状态拦截
       windows.close(props.winId)
       return true
     }
     case 'ui.title': {
       windows.setTitle(props.winId, String(params.title || '应用'))
+      return true
+    }
+    case 'ui.setTitle': {
+      windows.setTitle(props.winId, String(params.title || '应用'))
+      return true
+    }
+    case 'ui.setDirty': {
+      const dirty = !!(params && (params.dirty ?? params.value))
+      dirtySupported.value = true
+      windows.setDirty(props.winId, dirty)
+      // “保存并关闭”流程中，插件保存成功后上报干净状态 → 关闭窗口
+      if (savingClose.value && !dirty) finishSaveAndClose()
       return true
     }
     case 'ui.open': {
@@ -220,6 +308,9 @@ async function init() {
   const seq = ++loadSeq
   error.value = ''; manifest.value = null; sid.value = ''; didReady = false
   channel?.port1.close(); channel = null
+  clearSaveCloseTimer(); savingClose.value = false; dirtySupported.value = false
+  windows.setDirty(props.winId, false)
+  if (windows.pendingCloseId === props.winId) windows.cancelClose()
   try {
     const s = await appStoreApi.createSession(props.appId)
     if (seq !== loadSeq) return
@@ -237,6 +328,8 @@ watch(() => props.appId, init)
 init().catch(() => {})
 onBeforeUnmount(() => {
   loadSeq++
+  clearSaveCloseTimer()
+  if (windows.pendingCloseId === props.winId) windows.cancelClose()
   channel?.port1.close(); channel = null
 })
 </script>
@@ -248,6 +341,17 @@ onBeforeUnmount(() => {
 .pkg-state-ico { width: 42px; height: 42px; border-radius: 50%; background: #fee2e2; color: #b91c1c; display: grid; place-items: center; font-weight: 800; font-size: 22px; }
 .pkg-state-title { font-size: 15px; font-weight: 600; color: var(--text-1); }
 .pkg-state-desc { max-width: 420px; line-height: 1.6; }
+.pkg-close-mask { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: rgba(8, 12, 22, .46); backdrop-filter: blur(2px); }
+.pkg-close-dialog { width: min(420px, 100%); box-sizing: border-box; padding: 22px 22px 18px; border-radius: 14px; background: #fff; color: var(--text-1); box-shadow: 0 22px 60px rgba(0, 0, 0, .28), 0 0 0 1px rgba(15, 23, 42, .06); }
+.pkg-close-title { font-size: 15px; font-weight: 700; line-height: 1.5; margin-bottom: 8px; }
+.pkg-close-desc { font-size: 13px; line-height: 1.65; color: var(--text-2); margin-bottom: 18px; }
+.pkg-close-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.pkg-close-btn { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--stroke-b, #d7deea); background: #fff; color: var(--text-1); font-size: 13px; font-weight: 600; cursor: pointer; }
+.pkg-close-btn:hover { background: #f4f6fa; }
+.pkg-close-btn.danger { color: #b91c1c; border-color: #fecaca; background: #fff7f7; }
+.pkg-close-btn.danger:hover { background: #fee2e2; }
+.pkg-close-btn.primary { color: #fff; border-color: #2563eb; background: #2563eb; }
+.pkg-close-btn.primary:hover { background: #1d4ed8; }
 .pkg-spinner { width: 28px; height: 28px; border: 3px solid var(--stroke-b); border-top-color: #2563eb; border-radius: 50%; animation: pkgspin .8s linear infinite; }
 @keyframes pkgspin { to { transform: rotate(360deg); } }
 </style>

@@ -347,7 +347,7 @@ bash start.sh         # 无参数运行进入数字菜单（启动/停止/重启
 ./start.sh reset-admin <新密码>  # 重置管理员密码
 
 # 插件制作与应用中心（作者母程序；公开核心无 private/ 时自动跳过）
-./start.sh plugin-list              # 查看 28 个插件的构建与上架状态
+./start.sh plugin-list              # 查看 29 个插件的构建与上架状态
 ./start.sh plugin-build [all|id...] # 一键构建插件单文件二进制
 ./start.sh plugin-publish [all|id...] # 打包资源包、签名并更新官方商店 catalog
 ./start.sh plugin-release [all|id...] # 构建 + 签名发布一步完成

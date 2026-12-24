@@ -1,6 +1,23 @@
 // 图片类应用的定制矢量图标（128×128 源稿缩放至 24×24 视窗）。
 // 渐变/裁剪 id 使用 __G__ / __H__ 占位，由 AppIcon 按组件实例唯一化后注入。
 export const CUSTOM_APP_ICONS: Record<string, string> = {
+  // 云绘（yunhui）：自研图像编辑插件，蓝青渐变底 + 白色云朵画笔（与插件 icon.svg 同一视觉语言）
+  yunhui: `<g transform="scale(0.1875)">
+<defs>
+<linearGradient id="__G__" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse"><stop stop-color="#173A7A"/><stop offset=".55" stop-color="#2563D9"/><stop offset="1" stop-color="#16B8A6"/></linearGradient>
+<radialGradient id="__G__hl" cx="34" cy="18" r="98" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".34"/><stop offset=".55" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="__H__" x1="64" y1="5" x2="64" y2="123" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".2"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>
+<linearGradient id="__G__b" x1="46" y1="78" x2="102" y2="104" gradientUnits="userSpaceOnUse"><stop stop-color="#FFE08A"/><stop offset="1" stop-color="#FFB31F"/></linearGradient>
+</defs>
+<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__G__)"/>
+<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__G__hl)"/>
+<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__H__)"/>
+<rect x="5.75" y="5.75" width="116.5" height="116.5" rx="26.25" fill="none" stroke="#fff" stroke-opacity=".26" stroke-width="1.5"/>
+<path d="M30 79c0-13 11-22 24-22 4-11 15-19 28-17 15 2 24 13 24 28 8 2 13 9 13 17 0 11-9 20-22 20H38c-13 0-22-9-22-20 0-9 7-16 14-18Z" fill="#FFFFFF" fill-opacity=".93"/>
+<path d="M44 94c13-19 32-28 56-30-9 17-22 32-43 41l-13-11Z" fill="url(#__G__b)"/>
+<path d="M44 94l-9 17 22-6" fill="#173A7A" opacity=".66"/>
+<circle cx="88" cy="40" r="7.5" fill="#fff" opacity=".5"/>
+</g>`,
   image: `<g transform="scale(0.1875)">
 <defs>
 <linearGradient id="__G__" x1="22" y1="10" x2="106" y2="120" gradientUnits="userSpaceOnUse"><stop stop-color="#8B5CF6"/><stop offset=".5" stop-color="#C026D3"/><stop offset="1" stop-color="#BE185D"/></linearGradient>

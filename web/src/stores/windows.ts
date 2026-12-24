@@ -61,6 +61,10 @@ export const useWindows = defineStore('windows', {
   state: () => ({
     wins: [] as WinState[],
     activeId: 0,
+    /** 各窗口当前是否有未保存更改（由插件经 RPC ui.setDirty 上报；旧插件未上报视为无脏状态） */
+    dirtyWins: {} as Record<number, boolean>,
+    /** 因未保存更改被拦截、等待用户在窗口内确认关闭的窗口 id（同一时刻只会有一个确认层） */
+    pendingCloseId: null as number | null,
     desktops: [{ id: 1, name: '桌面 1' }] as Desktop[],
     currentDesktop: 1,
     nextDesktopId: 2
@@ -98,7 +102,7 @@ export const useWindows = defineStore('windows', {
           if (def.unmountOnMinimize) {
             // 查看类无未保存状态：关最旧实例，新窗照常用新 props 打开
             const oldest = opens.reduce((a, b) => (b.z < a.z ? b : a))
-            this.close(oldest.id)
+            this.close(oldest.id, true)
           } else {
             const last = opens.reduce((a, b) => (b.z > a.z ? b : a))
             this.focus(last.id)
@@ -127,7 +131,23 @@ export const useWindows = defineStore('windows', {
       this.activeId = win.id
       return win.id
     },
-    close(id: number) {
+    /** 插件上报脏状态；未上报过的旧插件不会进入关闭拦截 */
+    setDirty(id: number, dirty: boolean) {
+      if (!this.wins.some(w => w.id === id)) return
+      if (dirty) this.dirtyWins[id] = true
+      else delete this.dirtyWins[id]
+    },
+    /** 取消等待中的关闭确认（窗口保持打开） */
+    cancelClose() {
+      this.pendingCloseId = null
+    },
+    close(id: number, force = false) {
+      // 带未保存更改的窗口：先拦截并交给 PackageHost 弹“取消 / 不保存 / 保存并关闭”
+      if (!force && this.dirtyWins[id]) {
+        this.pendingCloseId = id
+        this.focus(id)
+        return false
+      }
       // 动画过渡中的窗口被直接关闭：清掉落定 timer，回调里 find 不到也不会误伤
       // （移出列表后由桌面 TransitionGroup 播 win-anim leave 离场动画）
       const t = settleTimers.get(id)
@@ -135,6 +155,9 @@ export const useWindows = defineStore('windows', {
       const i = this.wins.findIndex(w => w.id === id)
       if (i >= 0) this.wins.splice(i, 1)
       if (this.activeId === id) this.activeId = this.wins.length ? this.wins[this.wins.length - 1].id : 0
+      delete this.dirtyWins[id]
+      if (this.pendingCloseId === id) this.pendingCloseId = null
+      return true
     },
     // ---- B8 虚拟桌面 ----
     addDesktop() {

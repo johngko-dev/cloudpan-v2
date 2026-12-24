@@ -15,7 +15,7 @@
 ├── env.local                     # 运行时配置（忽略，不公开）
 ├── server/data/                  # 运行时数据、已安装插件、用户云盘（忽略，不公开）
 └── private/                      # 私有插件工作区（整体忽略，不公开）
-    ├── plugins/                  # 28 个插件源码 + sdk + _upstream-source + 私有 Git
+    ├── plugins/                  # 29 个插件源码 + sdk + _upstream-source + 私有 Git
     ├── release/                  # 发布器、out/、releases/、source-backups/、plugin-sources.json、verify-plugin-sources.sh
     ├── appstore/                 # public/v1（对外商店目录）、keys（Ed25519 签名私钥）
     └── backups/                  # 迁移备份（稳定后清理）
@@ -30,7 +30,7 @@
 ```bash
 cd /www/wwwroot/yun.johngko.com
 
-# 1. 校验全部 28 个插件源码、文档、许可说明、自检脚本与符号链接边界
+# 1. 校验全部 29 个插件源码、文档、许可说明、自检脚本与符号链接边界
 bash scripts/verify-plugins.sh
 
 # 2. 修改插件源码（例如云幕剪辑）
@@ -56,7 +56,7 @@ git bundle create ../release/source-backups/cloudpan-extensions-$(date +%Y%m%d).
 
 - 核心内置官方商店地址：`https://yun.johngko.com/appstore/v1`，内置官方 Ed25519 公钥。
 - 本机商店静态目录由 `env.local` 中 `CP_APPSTORE_DIR=/www/wwwroot/yun.johngko.com/private/appstore/public/v1` 指定；核心只暴露 `/appstore/v1/*`，并拒绝直接访问 `/private/`、`/.git/`、`/server/`、`/env.local`、`/cloudpan-*`。
-- 其他人从 GitHub 下载 `cloudpan-v2` 后，无需本地插件源码，即可在应用中心从 `yun.johngko.com` 拉取已签名目录并安装/升级 28 个插件。
+- 其他人从 GitHub 下载 `cloudpan-v2` 后，无需本地插件源码，即可在应用中心从 `yun.johngko.com` 拉取已签名目录并安装/升级 29 个插件。
 
 ## 更换服务器迁移步骤
 
@@ -76,7 +76,7 @@ git bundle create ../release/source-backups/cloudpan-extensions-$(date +%Y%m%d).
    bash start.sh start
    # 之后插件更新/发布/应用中心同步：bash start.sh pipeline
    ```
-7. 验收：公网 `/appstore/v1/catalog.json`、`catalog.sig`、`packages/**` 可下载并验签；应用中心 28 个应用、`yunmu`/`weather` ready；从 GitHub 重新克隆的临时实例能在线安装 `yunmu` 并打开。
+7. 验收：公网 `/appstore/v1/catalog.json`、`catalog.sig`、`packages/**` 可下载并验签；应用中心 29 个应用、`yunmu`/`weather` ready；从 GitHub 重新克隆的临时实例能在线安装 `yunmu` 并打开。
 
 ## 安全红线
 

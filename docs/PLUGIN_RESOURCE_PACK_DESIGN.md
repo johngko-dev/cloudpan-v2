@@ -245,6 +245,6 @@ bash scripts/release-core.sh --release <version> --push
 
 ### 插件源码基线与发布前校验
 
-- 全部 28 个插件（27 个 `go:embed ui` 静态插件 + yunmu）均本地化到 `/www/wwwroot/yun.johngko.com/private/plugins`，并建立无 remote 的私有 Git 仓库；
+- 全部 29 个插件（27 个 `go:embed ui` 静态插件 + yunhui、yunmu 两个资源包插件）均本地化到 `/www/wwwroot/yun.johngko.com/private/plugins`，并建立无 remote 的私有 Git 仓库；
 - `/www/wwwroot/yun.johngko.com/private/release/plugin-sources.json` 是机器可读索引；`/www/wwwroot/yun.johngko.com/private/release/verify-plugin-sources.sh` 是发布前置校验脚本（要求每个插件包含 `manifest.json`、`README.md`、`THIRD_PARTY_NOTICES.md`、可执行 `build.sh`、源码目录与自检脚本，且不得有越界符号链接）；
 - `release-plugin.py` 在发布任何插件前自动执行上述校验，缺项即阻断签名发布。
