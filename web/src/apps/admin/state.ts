@@ -254,7 +254,6 @@ export function switchTab(id: string) {
   tab.value = id
   if (id === 'tasks') loadTasks()
   if (id === 'notify') loadNotif()
-  if (id === 'settings') loadDsList()
   if (id === 'update') {
     loadUpdStatus(); loadUpdHistory()
     loadUpdStatus().then(() => { if (['downloading', 'replacing'].includes(updStatus.value.status)) startUpdPoll() })
@@ -477,28 +476,6 @@ export async function saveSettings() {
     toast.success('设置已保存')
   } catch (e: any) { toast.error(e.message) }
 }
-// ONLYOFFICE 连接探测：先确保当前填写的地址已保存，再由服务端 /healthcheck
-export const officeTesting = ref(false)
-export const officeTestMsg = ref('')
-export const officeTestOk = ref(false)
-export async function testOffice() {
-  if (!settings.value.onlyoffice_url) { toast.error('请先填写 Document Server 地址并保存'); return }
-  officeTesting.value = true
-  officeTestMsg.value = ''
-  try {
-    // 未保存的地址探测不到：先落库再测
-    await adminApi.settingsSet(settings.value)
-    const r = await adminApi.officeTest()
-    officeTestOk.value = r.ok
-    officeTestMsg.value = r.msg
-  } catch (e: any) {
-    officeTestOk.value = false
-    officeTestMsg.value = e.message || '探测失败'
-  } finally {
-    officeTesting.value = false
-  }
-}
-
 // ---- 分享 / 站内共享审计 ----
 export async function adminDelShare(s: AdminShare) {
   if (!(await uiDlg.confirm('取消分享', `取消分享「${s.name}」？外链将立即失效。`, { danger: true, okText: '取消分享' }))) return
@@ -514,31 +491,3 @@ export async function adminDelUserShare(s: AdminUserShare) {
   try { await adminApi.userShareDelete(s.id); loadUserShares() } catch (e: any) { toast.error(e.message) }
 }
 
-// ---- 多 Document Server（健康检查 + 故障切换）----
-export const dsList = ref<any[]>([])
-export const dsSaving = ref(false)
-export async function loadDsList() {
-  try {
-    const d = await adminApi.officeDses()
-    dsList.value = (d.list || []).map((x: any) => ({ name: x.name, url: x.url, jwt: x.jwt, priority: x.priority, _healthy: !!x.healthy, _checked: true, _active: !!x.active }))
-  } catch { dsList.value = [] }
-}
-export async function saveDsList() {
-  const list = dsList.value
-    .filter((d: any) => (d.url || '').trim())
-    .map((d: any) => ({ name: d.name || '', url: d.url.trim().replace(/\/+$/, ''), jwt: d.jwt || '', priority: Number(d.priority) || 0 }))
-  dsSaving.value = true
-  try {
-    await adminApi.officeDsesSave(list)
-    toast.success('DS 列表已保存（已立即探测一次）')
-    await loadDsList()
-  } catch (e: any) { toast.error(e.message) }
-  finally { dsSaving.value = false }
-}
-export async function testDsRow(d: any) {
-  if (!d.url) { toast.error('请先填写地址'); return }
-  try {
-    const r = await adminApi.officeTest(d.url.trim().replace(/\/+$/, ''))
-    toast[r.ok ? 'success' : 'error'](r.msg)
-  } catch (e: any) { toast.error(e.message) }
-}

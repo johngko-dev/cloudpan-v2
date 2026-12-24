@@ -1,5 +1,5 @@
 <template>
-  <!-- 站点设置：基础 / 注册 / 登录 / ONLYOFFICE / 多 DS / WebDAV / 通知外发 / 转码 -->
+  <!-- 站点设置：基础 / 注册 / 登录 / WebDAV / 通知外发 / 转码；应用插件配置统一在应用中心 -->
   <h2 class="ac-h2">站点设置</h2>
   <div class="ac-card" style="padding: 20px 24px">
     <div class="ac-set-title">基础</div>
@@ -28,6 +28,10 @@
         <option value="deepin">Deepin（DDE）</option>
       </select>
     </div>
+    <div class="ac-set-row">
+      <div class="ac-set-lbl"><b>公开地址</b><span>用于生成分享链接与插件回调地址（须能被 Document Server 等外部服务访问，如 https://pan.example.com）；留空自动推导，也可用环境变量 CP_PUBLIC_URL 强制指定</span></div>
+      <input class="input" v-model="settings.public_url" style="width: 340px" placeholder="留空 = 自动推导" />
+    </div>
     <div class="ac-set-sep"></div>
     <div class="ac-set-title">注册</div>
     <div class="ac-set-row">
@@ -47,47 +51,6 @@
     <div class="ac-set-row">
       <div class="ac-set-lbl"><b>独立应用模式</b><span>允许通过 #/app/&lt;应用ID&gt; 链接直接全屏打开单个应用（如 #/app/calculator），未登录时显示极简登录；关闭后访问显示拦截页</span></div>
       <label class="ac-switch"><input type="checkbox" :checked="settings.standalone_apps !== 'false'" @change="settings.standalone_apps = ($event.target as HTMLInputElement).checked ? 'true' : 'false'" /><span class="ac-slider"></span></label>
-    </div>
-    <div class="ac-set-sep"></div>
-    <div class="ac-set-title">ONLYOFFICE 在线编辑</div>
-    <div class="ac-set-row">
-      <div class="ac-set-lbl"><b>Document Server 地址</b><span>如 https://office.johngko.com，留空则用内置预览</span></div>
-      <input class="input" v-model="settings.onlyoffice_url" style="width: 300px" />
-    </div>
-    <div class="ac-set-row">
-      <div class="ac-set-lbl"><b>公开地址</b><span>Document Server 回拉文件/回调用的本系统地址（须 DS 能访问，如 http://192.168.1.10:18322 或 https://pan.example.com）；留空按访客浏览器地址自动推导，也可用环境变量 CP_PUBLIC_URL 强制指定</span></div>
-      <input class="input" v-model="settings.public_url" style="width: 300px" placeholder="留空 = 自动推导" />
-    </div>
-    <div class="ac-set-row">
-      <div class="ac-set-lbl"><b>JWT Secret</b><span>留空表示 Document Server 未启用 JWT（如 Cloudreve 部署）；启用 JWT 时须与 local.json 一致</span></div>
-      <input class="input" v-model="settings.onlyoffice_jwt" style="width: 300px" placeholder="留空 = 免 JWT" />
-    </div>
-    <div class="ac-set-row">
-      <div class="ac-set-lbl"><b>连接测试</b><span>服务端探测 {{ settings.onlyoffice_url || '（未填地址）' }}/healthcheck；Document Server 必须能访问本系统地址（站点设置「公开地址」），否则编辑器无法回拉文件</span></div>
-      <button class="tool-btn" :disabled="officeTesting" @click="testOffice">{{ officeTesting ? '探测中…' : '测试连接' }}</button>
-      <span v-if="officeTestMsg" style="font-size: 12px; margin-left: 10px" :style="{ color: officeTestOk ? 'var(--accent)' : 'var(--danger)' }">{{ officeTestMsg }}</span>
-    </div>
-    <div class="ac-set-sep"></div>
-    <div class="ac-set-title">多 Document Server（健康检查 + 故障切换）</div>
-    <div class="ac-set-row" style="font-size: 12px; color: var(--text-3)">
-      列表非空时优先于上方单 DS 配置；编辑器自动选择「健康且优先级最高」的 DS，全部故障时回退第一台。每 60 秒自动探测 /healthcheck。
-    </div>
-    <div v-for="(d, i) in dsList" :key="i" class="ac-set-row" style="display: flex; gap: 8px; align-items: center">
-      <input class="input" v-model="d.name" placeholder="名称" style="width: 110px" />
-      <input class="input" v-model="d.url" placeholder="http://host:port" style="flex: 1" />
-      <input class="input" v-model="d.jwt" placeholder="JWT（可空）" style="width: 130px" />
-      <input class="input" v-model.number="d.priority" type="number" title="优先级（越小越优先）" style="width: 70px" />
-      <span style="font-size: 11.5px; white-space: nowrap" :style="{ color: d._healthy ? 'var(--success)' : d._checked ? 'var(--danger)' : 'var(--text-3)' }">
-        {{ d._healthy ? '● 健康' : d._checked ? '● 离线' : '○ 未检测' }}
-        <b v-if="d._active" style="margin-left: 4px">（使用中）</b>
-      </span>
-      <button class="tool-btn" title="测试该地址" @click="testDsRow(d)">测试</button>
-      <button class="tool-btn" title="移除" @click="dsList.splice(i, 1)">✕</button>
-    </div>
-    <div class="ac-set-row">
-      <button class="btn" @click="dsList.push({ name: '', url: '', jwt: '', priority: dsList.length + 1 })">＋ 添加 DS</button>
-      <button class="btn primary" :disabled="dsSaving" @click="saveDsList">{{ dsSaving ? '保存中…' : '保存 DS 列表' }}</button>
-      <button class="btn" @click="loadDsList">刷新状态</button>
     </div>
     <div class="ac-set-sep"></div>
     <div class="ac-set-title">WebDAV</div>
@@ -161,7 +124,6 @@
 <script setup lang="ts">
 import AppIcon from '../../components/AppIcon.vue'
 import {
-  settings, dsList, dsSaving, officeTesting, officeTestMsg, officeTestOk,
-  tcProbing, tcInfo, testOffice, saveSettings, testDsRow, saveDsList, loadDsList, probeTranscode
+  settings, tcProbing, tcInfo, saveSettings, probeTranscode
 } from './state'
 </script>
