@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"cloudpan/internal/appstore"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/model"
 )
@@ -23,6 +24,29 @@ func UserOrNil(c *gin.Context) *model.User {
 func AppGate(key string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		u := UserOrNil(c)
+		// 可选应用不再由核心 SystemApp 控制：功能 key 映射到插件，统一检查安装+启用+配置就绪+进程健康。
+		if pluginID, ok := appstore.FeaturePluginID(key); ok {
+			if appstore.Default == nil {
+				c.AbortWithStatusJSON(http.StatusOK, dto.R{Code: 503, Msg: "插件运行时未初始化"})
+				return
+			}
+			st, msg := appstore.Default.PluginStatus(pluginID)
+			if st != appstore.PluginReady {
+				text := "插件尚未就绪"
+				switch st {
+				case appstore.PluginNotInstalled:
+					text = "该应用尚未安装，请管理员在应用中心安装"
+				case appstore.PluginNeedsConfig:
+					text = "该应用等待管理员在应用中心完成配置并测试连接"
+				case appstore.PluginDisabled:
+					text = "该应用已被管理员停用"
+				case appstore.PluginError:
+					text = "应用启动失败：" + msg
+				}
+				c.AbortWithStatusJSON(http.StatusOK, dto.R{Code: 403, Msg: text})
+				return
+			}
+		}
 		if !model.AppAllowed(key, u) {
 			msg := "该功能已被管理员停用"
 			if model.AppEnabled(key) && u != nil && u.Role != "admin" {

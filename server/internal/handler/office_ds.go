@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"cloudpan/internal/appstore"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
@@ -53,6 +55,40 @@ func dsMark(url, key string, healthy bool, ms int) {
 
 // dsList 当前生效的 DS 列表（onlyoffice_dses 优先，回退单 DS 设置）
 func dsList() []OfficeDS {
+	// 首选插件配置（应用中心 Office 编辑器配置抽屉保存/测试通过的数据）；未安装或未就绪时不启用 Office。
+	if appstore.Default != nil {
+		if !appstore.Default.PluginReady("officeeditor") {
+			return nil
+		}
+		if cfg := appstore.Default.DecryptedConfig("officeeditor"); cfg != nil {
+			if arr, ok := cfg["dses"].([]any); ok {
+				out := make([]OfficeDS, 0, len(arr))
+				for i, it := range arr {
+					m, ok := it.(map[string]any)
+					if !ok {
+						continue
+					}
+					u := strings.TrimRight(strings.TrimSpace(fmt.Sprint(m["url"])), "/")
+					if u == "" || u == "<nil>" {
+						continue
+					}
+					name := strings.TrimSpace(fmt.Sprint(m["name"]))
+					if name == "" || name == "<nil>" {
+						name = "DS-" + strconv.Itoa(i+1)
+					}
+					jwt := ""
+					if v, ok := m["jwt"]; ok && v != nil {
+						jwt = fmt.Sprint(v)
+					}
+					out = append(out, OfficeDS{Name: name, URL: u, JWT: jwt, Priority: i})
+				}
+				if len(out) > 0 {
+					return out
+				}
+			}
+		}
+		return nil
+	}
 	s := GetSiteSettings()
 	raw := strings.TrimSpace(s["onlyoffice_dses"])
 	if raw != "" && raw != "[]" {

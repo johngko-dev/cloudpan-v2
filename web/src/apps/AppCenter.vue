@@ -60,6 +60,7 @@
             </button>
             <template v-else>
               <button v-if="r.updateAvailable" class="btn primary" :disabled="busyId === r.entry.id" @click="doInstall(r)">更新到 v{{ r.entry.version }}</button>
+              <button v-if="r.entry.configSchema || r.status === 'needs_config' || r.status === 'error'" class="btn" :class="{ primary: r.status === 'needs_config' || r.status === 'error' }" :disabled="busyId === r.entry.id" @click="openConfig(r)">配置</button>
               <button v-if="r.installedVersions.length > 1" class="btn" :disabled="busyId === r.entry.id" @click="doRollback(r)" title="切回上一已安装版本">回滚</button>
               <button class="btn" :disabled="busyId === r.entry.id" @click="doToggle(r)">{{ r.enabled ? '停用' : '启用' }}</button>
               <button class="btn ac-danger" :disabled="busyId === r.entry.id" @click="doUninstall(r)">卸载</button>
@@ -92,6 +93,54 @@
       <div v-if="!filteredFeatures.length" class="ac-empty">未找到匹配的功能</div>
     </div>
   </div>
+
+    <div v-if="configApp" class="ac-drawer-mask" @click.self="closeConfig">
+      <div class="ac-drawer">
+        <div class="ac-drawer-head">
+          <div>
+            <div class="ac-drawer-title">配置「{{ configApp.entry.name }}」</div>
+            <div class="ac-drawer-sub">安装后必须完成配置并通过连接测试，插件才会变为“就绪”并对用户开放入口。密钥不会回显。</div>
+          </div>
+          <button class="btn" @click="closeConfig">关闭</button>
+        </div>
+        <div v-if="configLoading" class="ac-empty">正在读取插件配置…</div>
+        <div v-else-if="configError" class="ac-error">{{ configError }}</div>
+        <div v-else class="ac-drawer-body">
+          <div v-if="!cfgFields.length" class="ac-note">该插件无需配置，进程健康检查通过后即可使用。</div>
+          <template v-for="f in cfgFields" :key="f.key">
+            <div class="ac-field">
+              <label class="ac-field-label">{{ f.label || f.key }} <span v-if="f.required" class="ac-req">*</span></label>
+              <div v-if="f.help" class="ac-field-help">{{ f.help }}</div>
+              <template v-if="f.type === 'list'">
+                <div v-for="(row, ri) in (cfgValues[f.key] || [])" :key="ri" class="ac-list-row">
+                  <div v-for="sf in f.fields || []" :key="sf.key" class="ac-list-cell">
+                    <div class="ac-list-label">{{ sf.label || sf.key }}<span v-if="sf.required"> *</span></div>
+                    <input class="input" :type="sf.type === 'password' ? 'password' : 'text'" v-model="row[sf.key]"
+                      :placeholder="sf.placeholder || sf.label || sf.key" autocomplete="off" />
+                  </div>
+                  <button class="btn ac-danger" @click="removeRow(f, ri)">删除</button>
+                </div>
+                <button class="btn" @click="addRow(f)">+ 添加{{ f.label || '一项' }}</button>
+              </template>
+              <label v-else-if="f.type === 'switch'" class="ac-switch-row">
+                <input type="checkbox" v-model="cfgValues[f.key]" /> <span>已确认并同意启用</span>
+              </label>
+              <select v-else-if="f.type === 'select'" class="input" v-model="cfgValues[f.key]">
+                <option v-for="o in f.options || []" :key="o" :value="o">{{ o }}</option>
+              </select>
+              <textarea v-else-if="f.type === 'textarea'" class="input ac-textarea" v-model="cfgValues[f.key]" :placeholder="f.placeholder"></textarea>
+              <input v-else class="input" :type="f.type === 'password' ? 'password' : (f.type === 'number' ? 'number' : 'text')"
+                v-model="cfgValues[f.key]" :placeholder="f.placeholder || f.label" autocomplete="off" />
+            </div>
+          </template>
+          <div v-if="configMessage" class="ac-config-msg" :class="{ err: configMessageErr }">{{ configMessage }}</div>
+          <div class="ac-drawer-actions">
+            <button class="btn" :disabled="configBusy" @click="testConfig">测试连接</button>
+            <button class="btn primary" :disabled="configBusy" @click="saveConfig">{{ configBusy ? '处理中…' : '保存并启用' }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
 </template>
 
 <script setup lang="ts">
@@ -100,7 +149,7 @@ import { useSession } from '../stores/session'
 import { useAppState } from '../stores/appstate'
 import { syncPackages } from '../stores/apps'
 import { useToast, useUiDialog } from '../stores/dialog'
-import { appStoreApi, appsApi, adminApi, type SysApp, type StoreCatalogRow, type StoreCatalogEntry } from '../api/modules'
+import { appStoreApi, appsApi, adminApi, type SysApp, type StoreCatalogRow, type StoreCatalogEntry, type ConfigField, type PluginConfigView } from '../api/modules'
 import AppIcon from '../components/AppIcon.vue'
 
 const session = useSession()
@@ -118,6 +167,14 @@ const rows = ref<StoreCatalogRow[]>([])
 const features = ref<SysApp[]>([])
 const busyId = ref('')
 const busyFeature = ref('')
+const configApp = ref<StoreCatalogRow | null>(null)
+const configLoading = ref(false)
+const configError = ref('')
+const configMessage = ref('')
+const configMessageErr = ref(false)
+const configBusy = ref(false)
+const cfgFields = ref<ConfigField[]>([])
+const cfgValues = ref<Record<string, any>>({})
 
 const installedCount = computed(() => appstate.packages.length)
 const totalCount = computed(() => rows.value.length || installedCount.value)
@@ -141,13 +198,17 @@ const filteredFeatures = computed(() => features.value.filter(a =>
 
 function statusText(r: StoreCatalogRow) {
   if (!r.installed) return '未安装'
-  if (!r.enabled) return '已停用'
+  if (!r.enabled || r.status === 'disabled') return '已停用'
+  if (r.status === 'needs_config') return '待配置'
+  if (r.status === 'error') return '启动失败'
   if (r.updateAvailable) return '可更新'
+  if (r.status === 'ready') return '就绪'
   return '已安装'
 }
 function statusClass(r: StoreCatalogRow) {
   if (!r.installed) return ''
-  if (!r.enabled) return 'off'
+  if (!r.enabled || r.status === 'disabled') return 'off'
+  if (r.status === 'needs_config' || r.status === 'error') return 'warn'
   if (r.updateAvailable) return 'update'
   return 'on'
 }
@@ -193,6 +254,10 @@ async function doInstall(r: StoreCatalogRow) {
     await appStoreApi.install(r.entry.id, r.entry.version)
     toast.show(`${r.installed ? '已更新' : '已安装'}「${r.entry.name}」v${r.entry.version}`, 'success')
     await afterChange()
+    const fresh = rows.value.find(x => x.entry.id === r.entry.id)
+    if (fresh && (fresh.status === 'needs_config' || fresh.entry.configSchema?.activation === 'config_required')) {
+      await openConfig(fresh)
+    }
   } catch (e: any) {
     toast.show(e?.message || '安装失败', 'error')
   } finally { busyId.value = '' }
@@ -225,6 +290,74 @@ async function doUninstall(r: StoreCatalogRow) {
     toast.show(`已卸载「${r.entry.name}」`, 'info')
     await afterChange()
   } catch (e: any) { toast.show(e?.message || '卸载失败', 'error') } finally { busyId.value = '' }
+}
+
+function ensureValue(f: ConfigField) {
+  if (f.type === 'list') {
+    if (!Array.isArray(cfgValues.value[f.key])) cfgValues.value[f.key] = []
+    for (const row of cfgValues.value[f.key]) ensureRow(row, f.fields || [])
+  } else if (cfgValues.value[f.key] === undefined || cfgValues.value[f.key] === null) {
+    cfgValues.value[f.key] = f.default ?? (f.type === 'switch' ? false : '')
+  }
+}
+function ensureRow(row: Record<string, any>, fields: ConfigField[]) {
+  for (const sf of fields) {
+    if (row[sf.key] === undefined || row[sf.key] === null) row[sf.key] = sf.default ?? ''
+  }
+}
+function defaultRow(f: ConfigField) {
+  const row: Record<string, any> = {}
+  ensureRow(row, f.fields || [])
+  return row
+}
+function addRow(f: ConfigField) {
+  if (!Array.isArray(cfgValues.value[f.key])) cfgValues.value[f.key] = []
+  cfgValues.value[f.key].push(defaultRow(f))
+}
+function removeRow(f: ConfigField, idx: number) {
+  cfgValues.value[f.key].splice(idx, 1)
+}
+async function openConfig(r: StoreCatalogRow) {
+  configApp.value = r
+  configLoading.value = true; configError.value = ''; configMessage.value = ''; configMessageErr.value = false
+  try {
+    const view: PluginConfigView = await appStoreApi.pluginConfig(r.entry.id)
+    cfgFields.value = view.schema?.fields || r.entry.configSchema?.fields || []
+    const vals: Record<string, any> = JSON.parse(JSON.stringify(view.values || {}))
+    cfgValues.value = vals
+    for (const f of cfgFields.value) ensureValue(f)
+    if (cfgFields.value.some(f => f.type === 'list') && Object.keys(vals).length === 0) {
+      for (const f of cfgFields.value) if (f.type === 'list' && cfgValues.value[f.key].length === 0) addRow(f)
+    }
+  } catch (e: any) {
+    configError.value = e?.message || '读取配置失败'
+  } finally { configLoading.value = false }
+}
+function closeConfig() {
+  if (configBusy.value) return
+  configApp.value = null
+}
+async function testConfig() {
+  if (!configApp.value || configBusy.value) return
+  configBusy.value = true; configMessage.value = ''; configMessageErr.value = false
+  try {
+    const res = await appStoreApi.pluginConfigTest(configApp.value.entry.id, cfgValues.value)
+    configMessage.value = res.message || '连接测试通过'
+  } catch (e: any) {
+    configMessageErr.value = true; configMessage.value = e?.message || '连接测试失败'
+  } finally { configBusy.value = false }
+}
+async function saveConfig() {
+  if (!configApp.value || configBusy.value) return
+  configBusy.value = true; configMessage.value = ''; configMessageErr.value = false
+  try {
+    await appStoreApi.pluginConfigSave(configApp.value.entry.id, cfgValues.value)
+    toast.show(`「${configApp.value.entry.name}」配置已保存并通过测试，应用已就绪`, 'success')
+    configApp.value = null
+    await afterChange()
+  } catch (e: any) {
+    configMessageErr.value = true; configMessage.value = e?.message || '保存失败'
+  } finally { configBusy.value = false }
 }
 
 function featureTitle(a: SysApp) {
@@ -297,6 +430,25 @@ onMounted(async () => {
 .ac-status.on { background: #dcfce7; color: #166534; }
 .ac-status.update { background: #dbeafe; color: #1d4ed8; }
 .ac-status.off { background: #fef3c7; color: #92400e; }
+.ac-status.warn { background: #ffedd5; color: #9a3412; }
+.ac-drawer-mask { position: absolute; inset: 0; background: rgba(15,23,42,.38); display: flex; justify-content: flex-end; z-index: 50; }
+.ac-drawer { width: min(560px, 96%); height: 100%; background: #fff; box-shadow: -8px 0 30px rgba(15,23,42,.18); display: flex; flex-direction: column; }
+.ac-drawer-head { display: flex; justify-content: space-between; gap: 12px; padding: 16px 18px; border-bottom: 1px solid #e5e7eb; }
+.ac-drawer-title { font-size: 15px; font-weight: 700; color: #0f172a; }
+.ac-drawer-sub { font-size: 11px; color: #64748b; margin-top: 4px; line-height: 1.6; }
+.ac-drawer-body { padding: 16px 18px 24px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+.ac-field { display: flex; flex-direction: column; gap: 6px; }
+.ac-field-label { font-size: 12px; font-weight: 600; color: #1e293b; }
+.ac-field-help { font-size: 11px; color: #64748b; line-height: 1.5; }
+.ac-req { color: #dc2626; }
+.ac-list-row { display: flex; gap: 8px; align-items: flex-end; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 8px; background: #f8fafc; }
+.ac-list-cell { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ac-list-label { font-size: 10px; color: #64748b; }
+.ac-textarea { min-height: 76px; resize: vertical; }
+.ac-switch-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #334155; }
+.ac-config-msg { font-size: 12px; color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 8px 10px; line-height: 1.5; }
+.ac-config-msg.err { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+.ac-drawer-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
 .ac-desc { font-size: 12px; line-height: 1.62; color: var(--text-2, #475569); flex: 1; }
 .ac-meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 10px; color: var(--text-3, #94a3b8); border-top: 1px dashed var(--stroke-b, #e5e7eb); padding-top: 8px; }
 .ac-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }

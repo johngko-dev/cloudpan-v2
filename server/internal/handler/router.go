@@ -392,6 +392,9 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ag.POST("/appstore/rollback", ad.AppStoreRollback)
 		ag.POST("/appstore/toggle", ad.AppStoreToggle)
 		ag.DELETE("/appstore/install/:id", ad.AppStoreUninstall)
+		ag.GET("/extensions/:id/config", ad.AdminPluginConfigGet)
+		ag.PUT("/extensions/:id/config", ad.AdminPluginConfigPut)
+		ag.POST("/extensions/:id/test", ad.AdminPluginConfigTest)
 	}
 	RegisterStoreStatic(r)
 }

@@ -82,9 +82,12 @@ sleep 3 && curl -s -o /dev/null -w "up:%{http_code}\n" https://yun.johngko.com/ 
 
 ## 6. Git 与发布
 
-项目**不得提交 / 推送到 GitHub**（含代码、构建产物、文档），除非用户明确要求。
-仓库：`github.com/johngko-dev/cloudpan`（2026-12-20 起仓库已改名迁移，旧地址 `johngko/cloudpan` 自动重定向，origin 已更新为新地址；2026-09-19 曾按用户授权全量推送并替换旧历史；此后每次推送仍须用户明确确认）。env.local / 备份/ / server/data/ / web/dist/ 已在 .gitignore，永不提交。
-本地改动只在 `server/` 与 `web/` 内演进；构建产物（`server/internal/web/dist`、`cloudpan` 二进制）一律不进版本库。
+**长期硬性规则（先阅读 `docs/PROJECT_DEVELOPMENT_RULES.md`）**：
+- `github.com/johngko-dev/cloudpan-v2` 只发布核心源码/核心发布物；旧仓库 `github.com/johngko-dev/cloudpan` 保持不变。
+- **插件源码、插件前端资源、`.cpapp`、插件二进制、构建缓存、商店私钥、生产配置/数据严禁提交或推送到 GitHub 或任何公开仓库**；插件由私有工作区编译为签名单文件二进制，经官方应用商店 `https://yun.johngko.com/appstore/v1` 分发。母程序和普通用户一样通过应用中心安装/配置/升级插件。
+- 以后无论使用任何开发工具、语言或 AI 助手都遵守上述规则；新成员/AI 接手先读 `docs/PROJECT_DEVELOPMENT_RULES.md`。
+- 项目默认不得提交/推送 GitHub，除非用户明确要求本次发布；推送前必须执行 `scripts/release-core.sh --check`（或带 `--push`），自动扫描插件源码/二进制/私钥/凭据，发现问题立即中止。
+- env.local / 备份/ / server/data/ / web/dist/ 已在 .gitignore，永不提交；核心推送通过用户提供的 HTTP 代理并使用一次性凭据，不落盘、不打印。
 
 ## 7. 验证习惯
 

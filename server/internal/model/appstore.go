@@ -37,3 +37,15 @@ type AppSession struct {
 	ExpiresAt   time.Time `gorm:"index" json:"expiresAt"`
 	CreatedAt   time.Time `json:"createdAt"`
 }
+
+
+// PluginConfig 单文件二进制插件的实例级配置；Values 为 JSON（secret 字段 AES-GCM 加密）。
+type PluginConfig struct {
+	AppID         string     `gorm:"primaryKey;size:64" json:"appId"`
+	Values        string     `gorm:"type:text" json:"-"`
+	SchemaVersion int        `json:"schemaVersion"`
+	Status        string     `gorm:"size:32" json:"status"` // ready / needs_config / error
+	LastError     string     `gorm:"type:text" json:"lastError,omitempty"`
+	LastTestAt    *time.Time `json:"lastTestAt,omitempty"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+}

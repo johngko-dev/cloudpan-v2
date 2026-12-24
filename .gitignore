@@ -40,3 +40,31 @@ server/cloudpan-linux
 
 # ---- ZCode 开发环境（MCP 服务器依赖不进仓库） ----
 .zcode/mcp/sqlite/node_modules/
+
+
+# ---- 插件源码/二进制/发布物与隐私凭据（长期门禁：绝不进入 GitHub） ----
+/extensions/
+/plugins/
+/cloudpan-extensions/
+/cloudpan-release/
+*.cpapp
+*.key
+*.pem
+*.p12
+*.pfx
+/server/data/
+server/data/
+server/data*/
+/data/
+*.sqlite
+*.sqlite3
+*.db
+/备份/
+/backups/
+/backup/
+.env
+.env.*
+env.local
+*pat*
+*_token*
+*.token

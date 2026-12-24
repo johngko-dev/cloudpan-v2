@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -102,11 +103,25 @@ func (s *Service) Install(ctx context.Context, id, version string, userID uint) 
 }
 
 func (s *Service) installVerifiedBytes(data []byte, e CatalogEntry, userID uint) (*InstalledView, error) {
+	platform := e.Platform
+	if platform == "" {
+		platform = "linux-amd64"
+	}
+	if platform != runtime.GOOS+"-"+runtime.GOARCH {
+		return nil, fmt.Errorf("插件 %s 的发布平台 %s 与当前核心平台 %s/%s 不匹配", e.ID, platform, runtime.GOOS, runtime.GOARCH)
+	}
+	if len(data) < 4 || !bytes.Equal(data[:4], []byte{0x7f, 'E', 'L', 'F'}) {
+		return nil, fmt.Errorf("应用包不是有效的 Linux 单文件原生二进制")
+	}
+	m := e.Manifest()
+	if err := ValidateManifest(&m); err != nil {
+		return nil, err
+	}
 	parent := filepath.Dir(s.AppDir(e.ID, e.Version))
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return nil, err
 	}
-	tmpDir, err := os.MkdirTemp(parent, ".unpack-")
+	tmpDir, err := os.MkdirTemp(parent, ".plugin-")
 	if err != nil {
 		return nil, err
 	}
@@ -116,34 +131,25 @@ func (s *Service) installVerifiedBytes(data []byte, e CatalogEntry, userID uint)
 			_ = os.RemoveAll(tmpDir)
 		}
 	}()
-	if err := safeUnzip(data, tmpDir); err != nil {
+	binPath := filepath.Join(tmpDir, "plugin")
+	if err := os.WriteFile(binPath, data, 0o755); err != nil {
 		return nil, err
 	}
-	rawMan, err := os.ReadFile(filepath.Join(tmpDir, "manifest.json"))
-	if err != nil {
-		return nil, fmt.Errorf("应用包缺少 manifest.json")
-	}
-	m, err := ParseManifest(rawMan)
-	if err != nil {
+	if err := os.Chmod(binPath, 0o755); err != nil {
 		return nil, err
 	}
-	if m.ID != e.ID || m.Version != e.Version {
-		return nil, fmt.Errorf("包内清单与商店目录不一致")
-	}
-	if m.Privileged != e.Privileged {
-		return nil, fmt.Errorf("包内特权标记与商店目录不一致")
-	}
-	if st, err := os.Stat(filepath.Join(tmpDir, filepath.FromSlash(m.Entry))); err != nil || st.IsDir() {
-		return nil, fmt.Errorf("包内入口文件 %s 不存在", m.Entry)
+	if err := s.ValidatePluginBinary(binPath, e); err != nil {
+		return nil, err
 	}
 	finalDir := s.AppDir(e.ID, e.Version)
-	if _, err := os.Stat(finalDir); err == nil {
+	if old, err := os.Stat(finalDir); err == nil && old.IsDir() {
 		_ = os.RemoveAll(finalDir)
 	}
 	if err := os.Rename(tmpDir, finalDir); err != nil {
 		return nil, err
 	}
 	cleanup = false
+	_ = os.MkdirAll(s.pluginRunDir(), 0o755)
 	manifestJSON, _ := json.Marshal(m)
 	relDir := filepath.ToSlash(filepath.Join("apps", e.ID, e.Version))
 	now := time.Now()
@@ -158,6 +164,11 @@ func (s *Service) installVerifiedBytes(data []byte, e CatalogEntry, userID uint)
 			}
 		} else if err != nil {
 			return err
+		} else {
+			if err := tx.Model(&rel).Updates(map[string]interface{}{"manifest": string(manifestJSON), "sha256": e.SHA256,
+				"signature": e.Signature, "source": s.StoreURL, "privileged": e.Privileged, "rel_dir": relDir}).Error; err != nil {
+				return err
+			}
 		}
 		var inst model.AppInstallation
 		err = tx.Where("app_id = ?", e.ID).First(&inst).Error
@@ -173,6 +184,10 @@ func (s *Service) installVerifiedBytes(data []byte, e CatalogEntry, userID uint)
 	if err != nil {
 		_ = os.RemoveAll(finalDir)
 		return nil, err
+	}
+	s.StopPlugin(e.ID)
+	if _, err := s.startPluginProc(e.ID, e.Version); err != nil {
+		return nil, fmt.Errorf("插件已安装但启动失败: %w", err)
 	}
 	return s.GetInstalled(e.ID)
 }
@@ -298,12 +313,20 @@ func (s *Service) Rollback(id, target string) (*InstalledView, error) {
 	if err := model.DB.Where("app_id = ? AND version = ?", id, target).First(&rel).Error; err != nil {
 		return nil, fmt.Errorf("目标版本未安装")
 	}
-	if st, err := os.Stat(filepath.Join(s.AppDir(id, target), "manifest.json")); err != nil || st.IsDir() {
-		return nil, fmt.Errorf("目标版本文件缺失")
+	if st, err := os.Stat(s.pluginBinary(id, target)); err != nil || st.IsDir() {
+		return nil, fmt.Errorf("目标版本插件二进制缺失（旧静态前端包不可回滚为二进制插件）")
 	}
+	oldVersion := cur.Version
 	now := time.Now()
 	if err := model.DB.Model(&model.AppInstallation{}).Where("app_id = ?", id).Updates(map[string]interface{}{"version": target, "updated_at": now}).Error; err != nil {
 		return nil, err
+	}
+	s.StopPlugin(id)
+	if _, err := s.startPluginProc(id, target); err != nil {
+		// 回滚启动失败：自动切回旧版本并恢复服务
+		_ = model.DB.Model(&model.AppInstallation{}).Where("app_id = ?", id).Update("version", oldVersion).Error
+		_, _ = s.startPluginProc(id, oldVersion)
+		return nil, fmt.Errorf("回滚版本启动失败，已恢复 v%s: %w", oldVersion, err)
 	}
 	return s.GetInstalled(id)
 }
@@ -316,16 +339,29 @@ func (s *Service) SetEnabled(id string, enabled bool) error {
 	if res.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}
+	if !enabled {
+		s.StopPlugin(id)
+	} else {
+		// 重新启用：零配置插件立即恢复进程；配置必填插件由状态机判定 needs_config
+		s.StopPlugin(id)
+	}
 	return nil
 }
 
-// Uninstall 删除本机版本文件和安装记录；不删除用户文件、权限与商店源。
+// Uninstall 删除二进制、版本记录、插件配置、全部会话和 app.<id>.* 用户偏好；不删除云盘文件。
 func (s *Service) Uninstall(id string) error {
 	if _, err := s.GetInstalled(id); err != nil {
 		return err
 	}
+	s.StopPlugin(id)
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("app_id = ?", id).Delete(&model.AppSession{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("app_id = ?", id).Delete(&model.PluginConfig{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("`key` LIKE ?", "app."+id+".%").Delete(&model.UserSetting{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("app_id = ?", id).Delete(&model.AppRelease{}).Error; err != nil {
@@ -337,6 +373,8 @@ func (s *Service) Uninstall(id string) error {
 		return err
 	}
 	_ = os.RemoveAll(filepath.Join(s.appRoot(), id))
+	_ = os.RemoveAll(filepath.Join(s.DataDir, "plugins", id))
+	_ = os.Remove(s.PluginSocket(id))
 	return nil
 }
 
@@ -345,6 +383,15 @@ func (s *Service) NewSession(userID uint, appID string) (string, *model.AppSessi
 	v, err := s.GetInstalled(appID)
 	if err != nil || !v.Enabled {
 		return "", nil, fmt.Errorf("应用未安装或已停用")
+	}
+	if st, msg := s.PluginStatus(appID); st != PluginReady {
+		if st == PluginNeedsConfig {
+			return "", nil, fmt.Errorf("应用待管理员在应用中心完成配置")
+		}
+		if msg != "" {
+			return "", nil, fmt.Errorf("应用尚未就绪: %s", msg)
+		}
+		return "", nil, fmt.Errorf("应用当前状态不可用: %s", st)
 	}
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {

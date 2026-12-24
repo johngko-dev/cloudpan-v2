@@ -46,13 +46,13 @@ type OfficeHandler struct {
 // kind=shared → ShareID+Rel（共享内容属创建者，回调保存走创建者隔离目录）
 // kind=pub → ShareToken+Rel（公开分享链接；token 本身即授权，保存走分享者隔离目录）
 type officeTarget struct {
-	Kind     string `json:"k"`
-	PolicyID uint   `json:"p"`
-	UID      uint   `json:"u"`
-	Path     string `json:"path"`
-	ShareID  uint   `json:"s"`
+	Kind       string `json:"k"`
+	PolicyID   uint   `json:"p"`
+	UID        uint   `json:"u"`
+	Path       string `json:"path"`
+	ShareID    uint   `json:"s"`
 	ShareToken string `json:"t"`
-	Rel      string `json:"r"`
+	Rel        string `json:"r"`
 	// Edit=false（view 签发）的 token 只允许拉取文件，回调保存一律拒绝——
 	// 否则只读组用户/只读共享查看者可持合法 token 伪造回调覆盖他人文件
 	Edit bool  `json:"e"`
@@ -801,7 +801,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				// 保存产物未落盘但响应已回 error:0——必须留日志，否则「编辑器显示已保存、文件却没变」无从排查
 				log.Printf("[office] 回调解析 shared 失败 share=%d: %v", t.ShareID, err)
 			} else {
-				h.saveCallbackBody(cb.URL, full, d, func(phys string) {
+				h.saveCallbackBody(c, cb.URL, full, d, func(phys string) {
 					fscore.SaveVersion(p.ID, sh.OwnerID, full, phys)
 				}, fmt.Sprintf("share:%d %s", t.ShareID, full))
 			}
@@ -811,7 +811,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				// 不打 token 本身（日志脱敏红线），只记事件类型
 				log.Printf("[office] 回调解析 pub 失败: %v", err)
 			} else {
-				h.saveCallbackBody(cb.URL, full, d, func(phys string) {
+				h.saveCallbackBody(c, cb.URL, full, d, func(phys string) {
 					fscore.SaveVersion(p.ID, sh.UserID, full, phys)
 				}, fmt.Sprintf("pubshare:%s %s", t.ShareToken, full))
 			}
@@ -826,7 +826,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 			} else if d, err := h.Site.Fs.DriverFor(&p, userOfID(t.UID)); err != nil {
 				log.Printf("[office] 回调取驱动失败 policy=%d path=%s: %v", t.PolicyID, t.Path, err)
 			} else {
-				h.saveCallbackBody(cb.URL, t.Path, d, func(phys string) {
+				h.saveCallbackBody(c, cb.URL, t.Path, d, func(phys string) {
 					fscore.SaveVersion(t.PolicyID, t.UID, t.Path, phys)
 				}, fmt.Sprintf("policy:%d %s", t.PolicyID, t.Path))
 			}
@@ -838,7 +838,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 // saveCallbackBody 拉取 DS 保存产物并覆盖原文件（覆盖前归档旧版本）。
 // 安全：cbURL 指向 ONLYOFFICE 文档服务器（DS）的受控地址，必须与站点配置的
 // onlyoffice_url 同 host 且仅 http/https，防止回调被利用发起对任意内网地址的请求（SSRF）。
-func (h *OfficeHandler) saveCallbackBody(cbURL, vp string, d fscore.Driver, archive func(phys string), auditDetail string) {
+func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fscore.Driver, archive func(phys string), auditDetail string) {
 	// host 白名单校验：仅允许拉取配置中 ONLYOFFICE 服务同源的地址
 	u, err := url.Parse(cbURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -849,6 +849,13 @@ func (h *OfficeHandler) saveCallbackBody(cbURL, vp string, d fscore.Driver, arch
 	allowed := map[string]struct{}{}
 	for _, host := range dsHosts() {
 		allowed[host] = struct{}{}
+	}
+	// 同源 DS 代理模式下，ONLYOFFICE 在保存回调里使用站点公开域名 + /api/appstore/content/<sid>/__ds/...；
+	// 该地址是本系统自己的受控路由，同样属于可信回调来源。
+	if c != nil {
+		if pb, perr := url.Parse(h.publicBase(c)); perr == nil && pb.Host != "" {
+			allowed[pb.Host] = struct{}{}
+		}
 	}
 	if len(allowed) == 0 {
 		log.Printf("[office] 未配置任何 ONLYOFFICE 主机，丢弃保存产物（%s）", auditDetail)

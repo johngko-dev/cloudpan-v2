@@ -329,16 +329,23 @@ export const appsApi = {
 // ---- 应用商店与应用包（宿主动态注册表 / 沙箱运行器 / 管理端商店）----
 export interface PackageWindow { width: number; height: number; multi?: boolean; heavy?: boolean; desktop?: boolean; pinned?: boolean; unmountOnMinimize?: boolean }
 export interface PackageFileHandler { ext: string[]; action: string }
+export interface ConfigField {
+  key: string; label: string; type: string; required?: boolean; secret?: boolean; help?: string; placeholder?: string
+  default?: any; options?: string[]; fields?: ConfigField[]
+}
+export interface ConfigSchema { version: number; activation: 'auto' | 'config_required'; fields: ConfigField[] }
 export interface PackageManifest {
   schemaVersion: number; id: string; name: string; summary?: string; version: string; hostApi: string; minCore?: string
-  runtime: 'web'; entry: string; icon?: string; iconKey?: string; featureKey?: string; window: PackageWindow
-  permissions: string[]; fileHandlers?: PackageFileHandler[]; privileged?: boolean; changelog?: string
+  runtime: 'web' | 'binary'; entry: string; icon?: string; iconKey?: string; featureKey?: string; window: PackageWindow
+  permissions: string[]; fileHandlers?: PackageFileHandler[]; privileged?: boolean; changelog?: string; platform?: string
+  configSchema?: ConfigSchema
 }
 export interface InstalledPackage { appId: string; version: string; enabled: boolean; manifest: PackageManifest; privileged: boolean; allowed: boolean }
 export interface StoreCatalogEntry extends PackageManifest {
   packageUrl: string; size: number; sha256: string; signature: string; publishedAt?: string
 }
-export interface StoreCatalogRow { entry: StoreCatalogEntry; installed: boolean; installedVersion: string; enabled: boolean; updateAvailable: boolean; installedVersions: string[] }
+export interface StoreCatalogRow { entry: StoreCatalogEntry; installed: boolean; installedVersion: string; enabled: boolean; status?: string; statusMessage?: string; updateAvailable: boolean; installedVersions: string[] }
+export interface PluginConfigView { appId: string; status: string; lastError?: string; schema: ConfigSchema | null; values: Record<string, any>; hasSaved: boolean; schemaVersion: number; lastTestAt?: string }
 export interface StoreCatalogResult { url: string; fromCache: boolean; generatedAt: string; apps: StoreCatalogRow[] }
 export const appStoreApi = {
   installed: () => get<InstalledPackage[]>('/appstore/apps'),
@@ -348,7 +355,10 @@ export const appStoreApi = {
   install: (id: string, version = '') => post<InstalledPackage>('/admin/appstore/install', { id, version }),
   rollback: (id: string, version = '') => post<InstalledPackage>('/admin/appstore/rollback', { id, version }),
   toggle: (id: string, enabled: boolean) => post('/admin/appstore/toggle', { id, enabled }),
-  uninstall: (id: string) => del(`/admin/appstore/install/${id}`)
+  uninstall: (id: string) => del(`/admin/appstore/install/${id}`),
+  pluginConfig: (id: string) => get<PluginConfigView>(`/admin/extensions/${id}/config`),
+  pluginConfigTest: (id: string, values: Record<string, any>) => post<{ ok: boolean; message: string; results?: any[] }>(`/admin/extensions/${id}/test`, { values }),
+  pluginConfigSave: (id: string, values: Record<string, any>) => put<PluginConfigView>(`/admin/extensions/${id}/config`, { values })
 }
 
 // 网络测速（内置应用；流式接口走 ?t= 令牌直连，避免 Bearer 头）

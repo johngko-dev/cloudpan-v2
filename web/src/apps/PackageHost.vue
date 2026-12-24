@@ -6,7 +6,7 @@
       class="pkg-frame"
       :src="frameSrc"
       :title="manifest?.name || appId"
-      sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock"
+      :sandbox="frameSandbox"
       allow="fullscreen; clipboard-write; clipboard-read"
       @load="onFrameLoad"
     />
@@ -51,6 +51,13 @@ let loadSeq = 0
 const primary = computed(() => {
   const f = props.props || null
   return f && f.policyId && f.path ? f : null
+})
+// ONLYOFFICE 编辑器在 sandbox(opaque-origin) 中会以 Origin: null 发子资源 XHR，
+// 被 DS 的 CORS 策略拦截（模板/语言包/cursors 全部 404），导致 DocsAPI 无法启动。
+// 官方签名的特权 Office 插件使用同源窗口（仍只拿 cpa_ 短会话），其余插件维持严格沙箱。
+const frameSandbox = computed(() => {
+  if (manifest.value?.privileged && manifest.value?.id === 'officeeditor') return undefined
+  return 'allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock'
 })
 const safeRaw = (pid: number, path: string) => `/api/fs/raw?policyId=${pid}&path=${encodeURIComponent(path)}&t=${encodeURIComponent(sid.value)}`
 

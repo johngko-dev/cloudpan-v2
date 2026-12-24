@@ -96,7 +96,9 @@ func main() {
 	cfg := config.Load()
 	appstore.Init(cfg.DataDir, cfg.AppStoreURL, cfg.AppStoreDir)
 	model.InitDB(cfg.DataDir)
-	model.LoadAppCache() // 应用中心：功能开关内存缓存
+	appstore.Default.MigrateLegacyPluginConfigs() // 幂等迁移旧 Office 站点设置到插件配置
+	appstore.Default.CleanupStalePluginProcs()    // 启动时回收上次留存的插件子进程
+	model.LoadAppCache()                          // 应用中心：功能开关内存缓存
 	// IP 定位离线库（天气卡「自动」模式数据源）：加载失败不崩站，定位降级 unknown、前端回落手动选城市
 	if err := geo.Init(); err != nil {
 		log.Printf("[CloudPan] geo 定位数据加载失败（天气自动定位将降级为手动选城市）: %v", err)
