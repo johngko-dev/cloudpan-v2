@@ -108,6 +108,21 @@ func (h *BrowserHandler) auth(c *gin.Context) {
 		tok = t
 	}
 	if tok != "" {
+		if strings.HasPrefix(tok, "cpa_") {
+			sess, u, ok := middleware.ResolveAppSession(tok)
+			if !ok {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, dto.R{Code: 401, Msg: "应用会话无效或已过期"})
+				return
+			}
+			if !middleware.AppSessionAllowed(sess, c.Request.Method, c.Request.URL.Path) {
+				c.AbortWithStatusJSON(http.StatusForbidden, dto.R{Code: 403, Msg: "应用未声明该能力或接口不允许由插件调用"})
+				return
+			}
+			c.Set("user", u)
+			c.Set("appSession", sess)
+			c.Next()
+			return
+		}
 		if claims, err := middleware.ParseToken(tok, h.Secret); err == nil && claims.Kind != middleware.TokenKindRefresh {
 			var u model.User
 			// 与 middleware.Auth 一致：同时校验禁用状态与令牌版本（改密后旧令牌/票据失效）
@@ -285,10 +300,11 @@ func toUTF8(body []byte, contentType string, html string) string {
 // Proxy 代取目标地址：:b64 是 base64url(目标绝对 URL)。
 // HTML 走重写分支，其余透传。
 func (h *BrowserHandler) Proxy(c *gin.Context) {
-	// 覆盖全局 SecurityHeaders：代理响应（含 400/502 错误 JSON）都要在 iframe 内渲染，
-	// 不能带 frame-ancestors 'none'/XFO DENY，否则错误页被 CSP 自锁成不透明的浏览器错误页
+	// 代理响应（含 400/502 错误 JSON）都要能在插件沙箱的嵌套 iframe 内渲染：
+	// 插件本身运行在 opaque-origin sandbox 中，XFO SAMEORIGIN/DENY 都会导致浏览器拒绝显示，
+	// 因此这里清除全局 SecurityHeaders 的 XFO 与 CSP frame 限制。
 	hdr := c.Writer.Header()
-	hdr.Set("X-Frame-Options", "SAMEORIGIN")
+	hdr.Del("X-Frame-Options")
 	hdr.Del("Content-Security-Policy")
 
 	enc := c.Param("b64")

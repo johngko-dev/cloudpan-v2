@@ -254,6 +254,16 @@ func appSessionAllowed(sess *model.AppSession, method, path string) bool {
 	return false
 }
 
+// ResolveAppSession / AppSessionAllowed 供使用独立鉴权路由组的管理器（如内置浏览器代理）
+// 复用应用商店沙箱凭据（cpa_）的校验与能力白名单，避免插件拿着短时会话却无法调用已授权接口。
+func ResolveAppSession(token string) (*model.AppSession, *model.User, bool) {
+	return resolveAppSession(token)
+}
+
+func AppSessionAllowed(sess *model.AppSession, method, path string) bool {
+	return appSessionAllowed(sess, method, path)
+}
+
 // CurrentUser 返回上下文中的登录用户；未经过 Auth（或 Auth 未挂载用户）时返回 nil。
 // 调用方必须判空——直接类型断言会在公开路由误用时 panic 成 500。
 func CurrentUser(c *gin.Context) *model.User {

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"cloudpan/internal/model"
 )
 
 // P1.1 防护：未经过 Auth（公开路由误用、中间件顺序错误）时，
@@ -40,4 +42,18 @@ func TestAuditWithoutUserDoesNotPanic(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	Audit(c, "noop", "detail") // 不应 panic（model.DB 保持 nil 也不会被触达）
+}
+
+func TestAppSessionAllowedBrowserProxy(t *testing.T) {
+	browser := &model.AppSession{AppID: "browser", Permissions: "net.proxy,ui.window"}
+	if !AppSessionAllowed(browser, http.MethodGet, "/api/browser/session") {
+		t.Fatal("浏览器插件应凭 net.proxy 权限访问浏览器会话接口")
+	}
+	if !AppSessionAllowed(browser, http.MethodGet, "/api/browser/p/aHR0cHM6") {
+		t.Fatal("浏览器插件应凭 net.proxy 权限访问浏览器代理接口")
+	}
+	other := &model.AppSession{AppID: "calculator", Permissions: "net.proxy"}
+	if AppSessionAllowed(other, http.MethodGet, "/api/browser/session") {
+		t.Fatal("非浏览器插件即使声明 net.proxy 也不能访问浏览器代理接口")
+	}
 }
