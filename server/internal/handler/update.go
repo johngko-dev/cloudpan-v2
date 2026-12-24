@@ -345,7 +345,7 @@ func (h *UpdateHandler) downloadAndReplace(rel *releaseInfo, log *model.UpdateLo
 		if now.Sub(lastTick) >= 300*time.Millisecond {
 			speed := int64(0)
 			if dt := now.Sub(lastTick).Seconds(); dt > 0 {
-				speed = (got - lastGot) / int64(dt)
+				speed = int64(float64(got-lastGot) / dt)
 			}
 			lastTick, lastGot = now, got
 			p := 0.0
