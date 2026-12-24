@@ -1,0 +1,3146 @@
+{
+ "US": {
+  "en": "United States",
+  "name": "美国",
+  "cities": [
+   {
+    "en": "Washington",
+    "zh": "华盛顿",
+    "lat": 38.89511,
+    "lon": -77.03637
+   },
+   {
+    "en": "New York",
+    "zh": "纽约",
+    "lat": 40.71427,
+    "lon": -74.00597
+   },
+   {
+    "en": "Los Angeles",
+    "zh": "洛杉矶",
+    "lat": 34.05223,
+    "lon": -118.24368
+   },
+   {
+    "en": "Chicago",
+    "zh": "芝加哥",
+    "lat": 41.85003,
+    "lon": -87.65005
+   },
+   {
+    "en": "Houston",
+    "zh": "休斯敦",
+    "lat": 29.76328,
+    "lon": -95.36327
+   },
+   {
+    "en": "Phoenix",
+    "zh": "菲尼克斯",
+    "lat": 33.44838,
+    "lon": -112.07404
+   },
+   {
+    "en": "Philadelphia",
+    "zh": "费城",
+    "lat": 39.95238,
+    "lon": -75.16362
+   }
+  ]
+ },
+ "GB": {
+  "en": "United Kingdom",
+  "name": "英国",
+  "cities": [
+   {
+    "en": "London",
+    "zh": "伦敦",
+    "lat": 51.50853,
+    "lon": -0.12574
+   },
+   {
+    "en": "Manchester",
+    "zh": "曼彻斯特",
+    "lat": 53.48095,
+    "lon": -2.23743
+   },
+   {
+    "en": "Birmingham",
+    "zh": "伯明翰",
+    "lat": 52.48142,
+    "lon": -1.89983
+   },
+   {
+    "en": "Leeds",
+    "zh": "利兹",
+    "lat": 53.79648,
+    "lon": -1.54785
+   },
+   {
+    "en": "Glasgow",
+    "zh": "格拉斯哥",
+    "lat": 55.86515,
+    "lon": -4.25763
+   },
+   {
+    "en": "Edinburgh",
+    "zh": "爱丁堡",
+    "lat": 55.95206,
+    "lon": -3.19648
+   }
+  ]
+ },
+ "JP": {
+  "en": "Japan",
+  "name": "日本",
+  "cities": [
+   {
+    "en": "Tokyo",
+    "zh": "东京",
+    "lat": 35.6895,
+    "lon": 139.69171
+   },
+   {
+    "en": "Osaka",
+    "zh": "大阪",
+    "lat": 34.69379,
+    "lon": 135.50107
+   },
+   {
+    "en": "Nagoya",
+    "zh": "名古屋",
+    "lat": 35.18147,
+    "lon": 136.9064
+   },
+   {
+    "en": "Yokohama",
+    "zh": "横滨",
+    "lat": 35.43333,
+    "lon": 139.65
+   },
+   {
+    "en": "Sapporo",
+    "zh": "札幌",
+    "lat": 43.06667,
+    "lon": 141.35
+   },
+   {
+    "en": "Fukuoka",
+    "zh": "福冈",
+    "lat": 33.6,
+    "lon": 130.41667
+   }
+  ]
+ },
+ "KR": {
+  "en": "South Korea",
+  "name": "韩国",
+  "cities": [
+   {
+    "en": "Seoul",
+    "zh": "首尔",
+    "lat": 37.566,
+    "lon": 126.9784
+   },
+   {
+    "en": "Busan",
+    "zh": "釜山",
+    "lat": 35.10168,
+    "lon": 129.03004
+   },
+   {
+    "en": "Incheon",
+    "zh": "仁川",
+    "lat": 37.45646,
+    "lon": 126.70515
+   },
+   {
+    "en": "Daegu",
+    "zh": "大邱",
+    "lat": 35.87102,
+    "lon": 128.60121
+   },
+   {
+    "en": "Daejeon",
+    "zh": "大田",
+    "lat": 36.35022,
+    "lon": 127.3848
+   },
+   {
+    "en": "Gwangju",
+    "zh": "光州",
+    "lat": 35.15472,
+    "lon": 126.91556
+   }
+  ]
+ },
+ "DE": {
+  "en": "Germany",
+  "name": "德国",
+  "cities": [
+   {
+    "en": "Berlin",
+    "zh": "柏林",
+    "lat": 52.52437,
+    "lon": 13.41053
+   },
+   {
+    "en": "Munich",
+    "zh": "慕尼黑",
+    "lat": 48.13743,
+    "lon": 11.57549
+   },
+   {
+    "en": "Hamburg",
+    "zh": "汉堡",
+    "lat": 53.55073,
+    "lon": 9.99302
+   },
+   {
+    "en": "Cologne",
+    "zh": "科隆",
+    "lat": 50.93333,
+    "lon": 6.95
+   },
+   {
+    "en": "Frankfurt",
+    "zh": "法兰克福",
+    "lat": 50.11552,
+    "lon": 8.68417
+   },
+   {
+    "en": "Stuttgart",
+    "zh": "斯图加特",
+    "lat": 48.78232,
+    "lon": 9.17702
+   }
+  ]
+ },
+ "FR": {
+  "en": "France",
+  "name": "法国",
+  "cities": [
+   {
+    "en": "Paris",
+    "zh": "巴黎",
+    "lat": 48.85341,
+    "lon": 2.3488
+   },
+   {
+    "en": "Marseille",
+    "zh": "马赛",
+    "lat": 43.29695,
+    "lon": 5.38107
+   },
+   {
+    "en": "Lyon",
+    "zh": "里昂",
+    "lat": 45.74906,
+    "lon": 4.84789
+   },
+   {
+    "en": "Toulouse",
+    "zh": "图卢兹",
+    "lat": 43.60426,
+    "lon": 1.44367
+   },
+   {
+    "en": "Nice",
+    "zh": "尼斯",
+    "lat": 43.70313,
+    "lon": 7.26608
+   },
+   {
+    "en": "Nantes",
+    "zh": "南特",
+    "lat": 47.21725,
+    "lon": -1.55336
+   }
+  ]
+ },
+ "IT": {
+  "en": "Italy",
+  "name": "意大利",
+  "cities": [
+   {
+    "en": "Rome",
+    "zh": "罗马",
+    "lat": 41.89193,
+    "lon": 12.51133
+   },
+   {
+    "en": "Milan",
+    "zh": "米兰",
+    "lat": 45.46427,
+    "lon": 9.18951
+   },
+   {
+    "en": "Naples",
+    "zh": "那不勒斯",
+    "lat": 40.85216,
+    "lon": 14.26811
+   },
+   {
+    "en": "Turin",
+    "zh": "都灵",
+    "lat": 45.07049,
+    "lon": 7.68682
+   },
+   {
+    "en": "Palermo",
+    "zh": "巴勒莫",
+    "lat": 38.1166,
+    "lon": 13.3636
+   },
+   {
+    "en": "Genoa",
+    "zh": "热那亚",
+    "lat": 44.40478,
+    "lon": 8.94439
+   }
+  ]
+ },
+ "ES": {
+  "en": "Spain",
+  "name": "西班牙",
+  "cities": [
+   {
+    "en": "Madrid",
+    "zh": "马德里",
+    "lat": 40.4165,
+    "lon": -3.70256
+   },
+   {
+    "en": "Barcelona",
+    "zh": "巴塞罗那",
+    "lat": 41.38879,
+    "lon": 2.15899
+   },
+   {
+    "en": "Valencia",
+    "zh": "瓦伦西亚",
+    "lat": 39.47391,
+    "lon": -0.37966
+   },
+   {
+    "en": "Seville",
+    "zh": "塞维利亚",
+    "lat": 37.38283,
+    "lon": -5.97317
+   },
+   {
+    "en": "Zaragoza",
+    "zh": "萨拉戈萨",
+    "lat": 41.65606,
+    "lon": -0.87734
+   },
+   {
+    "en": "Bilbao",
+    "zh": "毕尔巴鄂",
+    "lat": 43.26271,
+    "lon": -2.92528
+   }
+  ]
+ },
+ "RU": {
+  "en": "Russia",
+  "name": "俄罗斯",
+  "cities": [
+   {
+    "en": "Moscow",
+    "zh": "莫斯科",
+    "lat": 55.75204,
+    "lon": 37.61781
+   },
+   {
+    "en": "Saint Petersburg",
+    "zh": "圣彼得堡",
+    "lat": 59.93863,
+    "lon": 30.31413
+   },
+   {
+    "en": "Novosibirsk",
+    "zh": "新西伯利亚",
+    "lat": 55.02259,
+    "lon": 82.93175
+   },
+   {
+    "en": "Yekaterinburg",
+    "zh": "叶卡捷琳堡",
+    "lat": 56.85733,
+    "lon": 60.61529
+   },
+   {
+    "en": "Kazan",
+    "zh": "喀山",
+    "lat": 55.78874,
+    "lon": 49.12214
+   },
+   {
+    "en": "Nizhny Novgorod",
+    "zh": "下诺夫哥罗德",
+    "lat": 56.32867,
+    "lon": 44.00205
+   }
+  ]
+ },
+ "IN": {
+  "en": "India",
+  "name": "印度",
+  "cities": [
+   {
+    "en": "New Delhi",
+    "zh": "新德里",
+    "lat": 28.62137,
+    "lon": 77.2148
+   },
+   {
+    "en": "Mumbai",
+    "zh": "孟买",
+    "lat": 19.07283,
+    "lon": 72.88261
+   },
+   {
+    "en": "Bangalore",
+    "zh": "班加罗尔",
+    "lat": 12.97194,
+    "lon": 77.59369
+   },
+   {
+    "en": "Kolkata",
+    "zh": "加尔各答",
+    "lat": 22.56263,
+    "lon": 88.36304
+   },
+   {
+    "en": "Chennai",
+    "zh": "金奈",
+    "lat": 13.08784,
+    "lon": 80.27847
+   },
+   {
+    "en": "Hyderabad",
+    "zh": "海得拉巴",
+    "lat": 17.38405,
+    "lon": 78.45636
+   }
+  ]
+ },
+ "BR": {
+  "en": "Brazil",
+  "name": "巴西",
+  "cities": [
+   {
+    "en": "Brasilia",
+    "zh": "巴西利亚",
+    "lat": -15.77972,
+    "lon": -47.92972
+   },
+   {
+    "en": "Sao Paulo",
+    "zh": "圣保罗",
+    "lat": -23.5475,
+    "lon": -46.63611
+   },
+   {
+    "en": "Rio de Janeiro",
+    "zh": "里约热内卢",
+    "lat": -22.90642,
+    "lon": -43.18223
+   },
+   {
+    "en": "Salvador",
+    "zh": "萨尔瓦多",
+    "lat": -12.97563,
+    "lon": -38.49096
+   },
+   {
+    "en": "Fortaleza",
+    "zh": "福塔莱萨",
+    "lat": -3.71722,
+    "lon": -38.54306
+   },
+   {
+    "en": "Belo Horizonte",
+    "zh": "贝洛奥里藏特",
+    "lat": -19.92083,
+    "lon": -43.93778
+   }
+  ]
+ },
+ "AU": {
+  "en": "Australia",
+  "name": "澳大利亚",
+  "cities": [
+   {
+    "en": "Canberra",
+    "zh": "堪培拉",
+    "lat": -35.28346,
+    "lon": 149.12807
+   },
+   {
+    "en": "Sydney",
+    "zh": "悉尼",
+    "lat": -33.86785,
+    "lon": 151.20732
+   },
+   {
+    "en": "Melbourne",
+    "zh": "墨尔本",
+    "lat": -37.814,
+    "lon": 144.96332
+   },
+   {
+    "en": "Brisbane",
+    "zh": "布里斯班",
+    "lat": -27.46794,
+    "lon": 153.02809
+   },
+   {
+    "en": "Perth",
+    "zh": "珀斯",
+    "lat": -31.95224,
+    "lon": 115.8614
+   },
+   {
+    "en": "Adelaide",
+    "zh": "阿德莱德",
+    "lat": -34.92866,
+    "lon": 138.59863
+   }
+  ]
+ },
+ "CA": {
+  "en": "Canada",
+  "name": "加拿大",
+  "cities": [
+   {
+    "en": "Ottawa",
+    "zh": "渥太华",
+    "lat": 45.41117,
+    "lon": -75.69812
+   },
+   {
+    "en": "Toronto",
+    "zh": "多伦多",
+    "lat": 43.65333,
+    "lon": -79.38389
+   },
+   {
+    "en": "Vancouver",
+    "zh": "温哥华",
+    "lat": 49.24966,
+    "lon": -123.11934
+   },
+   {
+    "en": "Montreal",
+    "zh": "蒙特利尔",
+    "lat": 45.50884,
+    "lon": -73.58781
+   },
+   {
+    "en": "Calgary",
+    "zh": "卡尔加里",
+    "lat": 51.05011,
+    "lon": -114.08529
+   },
+   {
+    "en": "Edmonton",
+    "zh": "埃德蒙顿",
+    "lat": 53.55014,
+    "lon": -113.46871
+   }
+  ]
+ },
+ "SG": {
+  "en": "Singapore",
+  "name": "新加坡",
+  "cities": [
+   {
+    "en": "Singapore",
+    "zh": "新加坡",
+    "lat": 1.28967,
+    "lon": 103.85007
+   }
+  ]
+ },
+ "TH": {
+  "en": "Thailand",
+  "name": "泰国",
+  "cities": [
+   {
+    "en": "Bangkok",
+    "zh": "曼谷",
+    "lat": 13.75398,
+    "lon": 100.50144
+   },
+   {
+    "en": "Chiang Mai",
+    "zh": "清迈",
+    "lat": 18.79038,
+    "lon": 98.98468
+   },
+   {
+    "en": "Phuket",
+    "zh": "普吉",
+    "lat": 7.89059,
+    "lon": 98.3981
+   }
+  ]
+ },
+ "VN": {
+  "en": "Vietnam",
+  "name": "越南",
+  "cities": [
+   {
+    "en": "Hanoi",
+    "zh": "河内",
+    "lat": 21.0245,
+    "lon": 105.84117
+   },
+   {
+    "en": "Ho Chi Minh City",
+    "zh": "胡志明市",
+    "lat": 10.82302,
+    "lon": 106.62965
+   },
+   {
+    "en": "Da Nang",
+    "zh": "岘港",
+    "lat": 16.06778,
+    "lon": 108.22083
+   }
+  ]
+ },
+ "MY": {
+  "en": "Malaysia",
+  "name": "马来西亚",
+  "cities": [
+   {
+    "en": "Kuala Lumpur",
+    "zh": "吉隆坡",
+    "lat": 3.1412,
+    "lon": 101.68653
+   },
+   {
+    "en": "George Town",
+    "zh": "乔治市",
+    "lat": 5.41123,
+    "lon": 100.33543
+   },
+   {
+    "en": "Johor Bahru",
+    "zh": "新山",
+    "lat": 1.4655,
+    "lon": 103.7578
+   }
+  ]
+ },
+ "ID": {
+  "en": "Indonesia",
+  "name": "印度尼西亚",
+  "cities": [
+   {
+    "en": "Jakarta",
+    "zh": "雅加达",
+    "lat": -6.21462,
+    "lon": 106.84513
+   },
+   {
+    "en": "Surabaya",
+    "zh": "泗水",
+    "lat": -7.24917,
+    "lon": 112.75083
+   },
+   {
+    "en": "Bandung",
+    "zh": "万隆",
+    "lat": -6.92222,
+    "lon": 107.60694
+   },
+   {
+    "en": "Medan",
+    "zh": "棉兰",
+    "lat": 3.58333,
+    "lon": 98.66667
+   }
+  ]
+ },
+ "PH": {
+  "en": "Philippines",
+  "name": "菲律宾",
+  "cities": [
+   {
+    "en": "Manila",
+    "zh": "马尼拉",
+    "lat": 14.6042,
+    "lon": 120.9822
+   },
+   {
+    "en": "Cebu City",
+    "zh": "宿务",
+    "lat": 10.31672,
+    "lon": 123.89071
+   },
+   {
+    "en": "Davao City",
+    "zh": "达沃",
+    "lat": 7.07306,
+    "lon": 125.61278
+   }
+  ]
+ },
+ "NZ": {
+  "en": "New Zealand",
+  "name": "新西兰",
+  "cities": [
+   {
+    "en": "Wellington",
+    "zh": "惠灵顿",
+    "lat": -41.28664,
+    "lon": 174.77557
+   },
+   {
+    "en": "Auckland",
+    "zh": "奥克兰",
+    "lat": -36.84853,
+    "lon": 174.76349
+   },
+   {
+    "en": "Christchurch",
+    "zh": "克赖斯特彻奇",
+    "lat": -43.53333,
+    "lon": 172.63333
+   }
+  ]
+ },
+ "NL": {
+  "en": "Netherlands",
+  "name": "荷兰",
+  "cities": [
+   {
+    "en": "Amsterdam",
+    "zh": "阿姆斯特丹",
+    "lat": 52.37403,
+    "lon": 4.88969
+   },
+   {
+    "en": "Rotterdam",
+    "zh": "鹿特丹",
+    "lat": 51.9225,
+    "lon": 4.47917
+   },
+   {
+    "en": "The Hague",
+    "zh": "海牙",
+    "lat": 52.07667,
+    "lon": 4.29861
+   },
+   {
+    "en": "Utrecht",
+    "zh": "乌得勒支",
+    "lat": 52.09083,
+    "lon": 5.12222
+   }
+  ]
+ },
+ "CH": {
+  "en": "Switzerland",
+  "name": "瑞士",
+  "cities": [
+   {
+    "en": "Bern",
+    "zh": "伯尔尼",
+    "lat": 46.94809,
+    "lon": 7.44744
+   },
+   {
+    "en": "Zurich",
+    "zh": "苏黎世",
+    "lat": 47.36667,
+    "lon": 8.55
+   },
+   {
+    "en": "Geneva",
+    "zh": "日内瓦",
+    "lat": 46.20222,
+    "lon": 6.14569
+   },
+   {
+    "en": "Basel",
+    "zh": "巴塞尔",
+    "lat": 47.55839,
+    "lon": 7.57327
+   }
+  ]
+ },
+ "SE": {
+  "en": "Sweden",
+  "name": "瑞典",
+  "cities": [
+   {
+    "en": "Stockholm",
+    "zh": "斯德哥尔摩",
+    "lat": 59.32938,
+    "lon": 18.06871
+   },
+   {
+    "en": "Gothenburg",
+    "zh": "哥德堡",
+    "lat": 57.70716,
+    "lon": 11.96679
+   },
+   {
+    "en": "Malmö",
+    "zh": "马尔默",
+    "lat": 55.60587,
+    "lon": 13.00073
+   }
+  ]
+ },
+ "NO": {
+  "en": "Norway",
+  "name": "挪威",
+  "cities": [
+   {
+    "en": "Oslo",
+    "zh": "奥斯陆",
+    "lat": 59.91273,
+    "lon": 10.74609
+   },
+   {
+    "en": "Bergen",
+    "zh": "卑尔根",
+    "lat": 60.39299,
+    "lon": 5.32415
+   },
+   {
+    "en": "Trondheim",
+    "zh": "特隆赫姆",
+    "lat": 63.43049,
+    "lon": 10.39506
+   }
+  ]
+ },
+ "DK": {
+  "en": "Denmark",
+  "name": "丹麦",
+  "cities": [
+   {
+    "en": "Copenhagen",
+    "zh": "哥本哈根",
+    "lat": 55.67594,
+    "lon": 12.56553
+   },
+   {
+    "en": "Aarhus",
+    "zh": "奥胡斯",
+    "lat": 56.15674,
+    "lon": 10.21076
+   },
+   {
+    "en": "Odense",
+    "zh": "欧登塞",
+    "lat": 55.39594,
+    "lon": 10.38831
+   }
+  ]
+ },
+ "FI": {
+  "en": "Finland",
+  "name": "芬兰",
+  "cities": [
+   {
+    "en": "Helsinki",
+    "zh": "赫尔辛基",
+    "lat": 60.16952,
+    "lon": 24.93545
+   },
+   {
+    "en": "Espoo",
+    "zh": "埃斯波",
+    "lat": 60.2052,
+    "lon": 24.6522
+   },
+   {
+    "en": "Tampere",
+    "zh": "坦佩雷",
+    "lat": 61.49911,
+    "lon": 23.78712
+   }
+  ]
+ },
+ "PL": {
+  "en": "Poland",
+  "name": "波兰",
+  "cities": [
+   {
+    "en": "Warsaw",
+    "zh": "华沙",
+    "lat": 52.22977,
+    "lon": 21.01178
+   },
+   {
+    "en": "Krakow",
+    "zh": "克拉科夫",
+    "lat": 50.06143,
+    "lon": 19.93658
+   },
+   {
+    "en": "Lodz",
+    "zh": "罗兹",
+    "lat": 51.77058,
+    "lon": 19.47395
+   },
+   {
+    "en": "Wroclaw",
+    "zh": "弗罗茨瓦夫",
+    "lat": 51.10286,
+    "lon": 17.03006
+   }
+  ]
+ },
+ "CZ": {
+  "en": "Czech Republic",
+  "name": "捷克",
+  "cities": [
+   {
+    "en": "Prague",
+    "zh": "布拉格",
+    "lat": 50.08804,
+    "lon": 14.42076
+   },
+   {
+    "en": "Brno",
+    "zh": "布尔诺",
+    "lat": 49.19522,
+    "lon": 16.60796
+   },
+   {
+    "en": "Ostrava",
+    "zh": "俄斯特拉发",
+    "lat": 49.83465,
+    "lon": 18.28204
+   }
+  ]
+ },
+ "AT": {
+  "en": "Austria",
+  "name": "奥地利",
+  "cities": [
+   {
+    "en": "Vienna",
+    "zh": "维也纳",
+    "lat": 48.20849,
+    "lon": 16.37208
+   },
+   {
+    "en": "Graz",
+    "zh": "格拉茨",
+    "lat": 47.06733,
+    "lon": 15.44197
+   },
+   {
+    "en": "Linz",
+    "zh": "林茨",
+    "lat": 48.30639,
+    "lon": 14.28611
+   }
+  ]
+ },
+ "BE": {
+  "en": "Belgium",
+  "name": "比利时",
+  "cities": [
+   {
+    "en": "Brussels",
+    "zh": "布鲁塞尔",
+    "lat": 50.85045,
+    "lon": 4.34878
+   },
+   {
+    "en": "Antwerp",
+    "zh": "安特卫普",
+    "lat": 51.22047,
+    "lon": 4.40026
+   },
+   {
+    "en": "Ghent",
+    "zh": "根特",
+    "lat": 51.05,
+    "lon": 3.71667
+   }
+  ]
+ },
+ "HU": {
+  "en": "Hungary",
+  "name": "匈牙利",
+  "cities": [
+   {
+    "en": "Budapest",
+    "zh": "布达佩斯",
+    "lat": 47.49835,
+    "lon": 19.04045
+   },
+   {
+    "en": "Debrecen",
+    "zh": "德布勒森",
+    "lat": 47.53167,
+    "lon": 21.62444
+   }
+  ]
+ },
+ "RO": {
+  "en": "Romania",
+  "name": "罗马尼亚",
+  "cities": [
+   {
+    "en": "Bucharest",
+    "zh": "布加勒斯特",
+    "lat": 44.43225,
+    "lon": 26.10626
+   },
+   {
+    "en": "Cluj-Napoca",
+    "zh": "克卢日-纳波卡",
+    "lat": 46.76667,
+    "lon": 23.6
+   }
+  ]
+ },
+ "GR": {
+  "en": "Greece",
+  "name": "希腊",
+  "cities": [
+   {
+    "en": "Athens",
+    "zh": "雅典",
+    "lat": 37.98376,
+    "lon": 23.72784
+   },
+   {
+    "en": "Thessaloniki",
+    "zh": "塞萨洛尼基",
+    "lat": 40.64072,
+    "lon": 22.93493
+   }
+  ]
+ },
+ "PT": {
+  "en": "Portugal",
+  "name": "葡萄牙",
+  "cities": [
+   {
+    "en": "Lisbon",
+    "zh": "里斯本",
+    "lat": 38.72509,
+    "lon": -9.1498
+   },
+   {
+    "en": "Porto",
+    "zh": "波尔图",
+    "lat": 41.1485,
+    "lon": -8.61097
+   }
+  ]
+ },
+ "IE": {
+  "en": "Ireland",
+  "name": "爱尔兰",
+  "cities": [
+   {
+    "en": "Dublin",
+    "zh": "都柏林",
+    "lat": 53.33306,
+    "lon": -6.24889
+   },
+   {
+    "en": "Cork",
+    "zh": "科克",
+    "lat": 51.89797,
+    "lon": -8.47061
+   }
+  ]
+ },
+ "TR": {
+  "en": "Turkey",
+  "name": "土耳其",
+  "cities": [
+   {
+    "en": "Ankara",
+    "zh": "安卡拉",
+    "lat": 39.91987,
+    "lon": 32.85427
+   },
+   {
+    "en": "Istanbul",
+    "zh": "伊斯坦布尔",
+    "lat": 41.01384,
+    "lon": 28.94966
+   },
+   {
+    "en": "Izmir",
+    "zh": "伊兹密尔",
+    "lat": 38.41273,
+    "lon": 27.13838
+   },
+   {
+    "en": "Bursa",
+    "zh": "布尔萨",
+    "lat": 40.19559,
+    "lon": 29.06013
+   }
+  ]
+ },
+ "MX": {
+  "en": "Mexico",
+  "name": "墨西哥",
+  "cities": [
+   {
+    "en": "Mexico City",
+    "zh": "墨西哥城",
+    "lat": 19.42847,
+    "lon": -99.12766
+   },
+   {
+    "en": "Guadalajara",
+    "zh": "瓜达拉哈拉",
+    "lat": 20.67738,
+    "lon": -103.34749
+   },
+   {
+    "en": "Monterrey",
+    "zh": "蒙特雷",
+    "lat": 25.68435,
+    "lon": -100.31721
+   }
+  ]
+ },
+ "AR": {
+  "en": "Argentina",
+  "name": "阿根廷",
+  "cities": [
+   {
+    "en": "Buenos Aires",
+    "zh": "布宜诺斯艾利斯",
+    "lat": -34.61315,
+    "lon": -58.37723
+   },
+   {
+    "en": "Cordoba",
+    "zh": "科尔多瓦",
+    "lat": -31.40648,
+    "lon": -64.18853
+   },
+   {
+    "en": "Rosario",
+    "zh": "罗萨里奥",
+    "lat": -32.94682,
+    "lon": -60.63932
+   }
+  ]
+ },
+ "AE": {
+  "en": "United Arab Emirates",
+  "name": "阿联酋",
+  "cities": [
+   {
+    "en": "Abu Dhabi",
+    "zh": "阿布扎比",
+    "lat": 24.45118,
+    "lon": 54.39696
+   },
+   {
+    "en": "Dubai",
+    "zh": "迪拜",
+    "lat": 25.07725,
+    "lon": 55.30927
+   }
+  ]
+ },
+ "IL": {
+  "en": "Israel",
+  "name": "以色列",
+  "cities": [
+   {
+    "en": "Jerusalem",
+    "zh": "耶路撒冷",
+    "lat": 31.76904,
+    "lon": 35.21633
+   },
+   {
+    "en": "Tel Aviv",
+    "zh": "特拉维夫",
+    "lat": 32.08088,
+    "lon": 34.78057
+   },
+   {
+    "en": "Haifa",
+    "zh": "海法",
+    "lat": 32.81303,
+    "lon": 34.99928
+   }
+  ]
+ },
+ "EG": {
+  "en": "Egypt",
+  "name": "埃及",
+  "cities": [
+   {
+    "en": "Cairo",
+    "zh": "开罗",
+    "lat": 30.06263,
+    "lon": 31.24967
+   },
+   {
+    "en": "Alexandria",
+    "zh": "亚历山大",
+    "lat": 31.20176,
+    "lon": 29.91582
+   },
+   {
+    "en": "Giza",
+    "zh": "吉萨",
+    "lat": 30.00944,
+    "lon": 31.20861
+   }
+  ]
+ },
+ "ZA": {
+  "en": "South Africa",
+  "name": "南非",
+  "cities": [
+   {
+    "en": "Pretoria",
+    "zh": "比勒陀利亚",
+    "lat": -25.74486,
+    "lon": 28.18783
+   },
+   {
+    "en": "Cape Town",
+    "zh": "开普敦",
+    "lat": -33.92584,
+    "lon": 18.42322
+   },
+   {
+    "en": "Johannesburg",
+    "zh": "约翰内斯堡",
+    "lat": -26.20227,
+    "lon": 28.04363
+   },
+   {
+    "en": "Durban",
+    "zh": "德班",
+    "lat": -29.8579,
+    "lon": 31.0292
+   }
+  ]
+ },
+ "UA": {
+  "en": "Ukraine",
+  "name": "乌克兰",
+  "cities": [
+   {
+    "en": "Kyiv",
+    "zh": "基辅",
+    "lat": 50.45466,
+    "lon": 30.5238
+   },
+   {
+    "en": "Kharkiv",
+    "zh": "哈尔科夫",
+    "lat": 49.98177,
+    "lon": 36.25475
+   },
+   {
+    "en": "Odesa",
+    "zh": "敖德萨",
+    "lat": 46.48572,
+    "lon": 30.74383
+   }
+  ]
+ },
+ "KZ": {
+  "en": "Kazakhstan",
+  "name": "哈萨克斯坦",
+  "cities": [
+   {
+    "en": "Astana",
+    "zh": "阿斯塔纳",
+    "lat": 51.1801,
+    "lon": 71.44598
+   },
+   {
+    "en": "Almaty",
+    "zh": "阿拉木图",
+    "lat": 43.25249,
+    "lon": 76.9115
+   }
+  ]
+ },
+ "PK": {
+  "en": "Pakistan",
+  "name": "巴基斯坦",
+  "cities": [
+   {
+    "en": "Islamabad",
+    "zh": "伊斯兰堡",
+    "lat": 33.72148,
+    "lon": 73.04329
+   },
+   {
+    "en": "Karachi",
+    "zh": "卡拉奇",
+    "lat": 24.8608,
+    "lon": 67.0104
+   },
+   {
+    "en": "Lahore",
+    "zh": "拉合尔",
+    "lat": 31.558,
+    "lon": 74.35071
+   }
+  ]
+ },
+ "BD": {
+  "en": "Bangladesh",
+  "name": "孟加拉国",
+  "cities": [
+   {
+    "en": "Dhaka",
+    "zh": "达卡",
+    "lat": 23.7104,
+    "lon": 90.40744
+   },
+   {
+    "en": "Chattogram",
+    "zh": "吉大港",
+    "lat": 22.3384,
+    "lon": 91.83168
+   }
+  ]
+ },
+ "NG": {
+  "en": "Nigeria",
+  "name": "尼日利亚",
+  "cities": [
+   {
+    "en": "Abuja",
+    "zh": "阿布贾",
+    "lat": 9.05785,
+    "lon": 7.49508
+   },
+   {
+    "en": "Lagos",
+    "zh": "拉各斯",
+    "lat": 6.45407,
+    "lon": 3.39467
+   }
+  ]
+ },
+ "KE": {
+  "en": "Kenya",
+  "name": "肯尼亚",
+  "cities": [
+   {
+    "en": "Nairobi",
+    "zh": "内罗毕",
+    "lat": -1.28333,
+    "lon": 36.81667
+   },
+   {
+    "en": "Mombasa",
+    "zh": "蒙巴萨",
+    "lat": -4.05466,
+    "lon": 39.66359
+   }
+  ]
+ },
+ "CL": {
+  "en": "Chile",
+  "name": "智利",
+  "cities": [
+   {
+    "en": "Santiago",
+    "zh": "圣地亚哥",
+    "lat": -33.45694,
+    "lon": -70.64827
+   },
+   {
+    "en": "Valparaiso",
+    "zh": "瓦尔帕莱索",
+    "lat": -33.036,
+    "lon": -71.62963
+   }
+  ]
+ },
+ "CO": {
+  "en": "Colombia",
+  "name": "哥伦比亚",
+  "cities": [
+   {
+    "en": "Bogota",
+    "zh": "波哥大",
+    "lat": 4.60971,
+    "lon": -74.08175
+   },
+   {
+    "en": "Medellin",
+    "zh": "麦德林",
+    "lat": 6.245,
+    "lon": -75.57151
+   },
+   {
+    "en": "Cali",
+    "zh": "卡利",
+    "lat": 3.43054,
+    "lon": -76.5199
+   }
+  ]
+ },
+ "PE": {
+  "en": "Peru",
+  "name": "秘鲁",
+  "cities": [
+   {
+    "en": "Lima",
+    "zh": "利马",
+    "lat": -12.04318,
+    "lon": -77.02824
+   },
+   {
+    "en": "Arequipa",
+    "zh": "阿雷基帕",
+    "lat": -16.39899,
+    "lon": -71.53747
+   }
+  ]
+ },
+ "IR": {
+  "en": "Iran",
+  "name": "伊朗",
+  "cities": [
+   {
+    "en": "Tehran",
+    "zh": "德黑兰",
+    "lat": 35.69439,
+    "lon": 51.42151
+   },
+   {
+    "en": "Mashhad",
+    "zh": "马什哈德",
+    "lat": 36.29807,
+    "lon": 59.60567
+   }
+  ]
+ },
+ "IQ": {
+  "en": "Iraq",
+  "name": "伊拉克",
+  "cities": [
+   {
+    "en": "Baghdad",
+    "zh": "巴格达",
+    "lat": 33.34058,
+    "lon": 44.40088
+   },
+   {
+    "en": "Erbil",
+    "zh": "埃尔比勒",
+    "lat": 36.19117,
+    "lon": 44.00943
+   }
+  ]
+ },
+ "SA": {
+  "en": "Saudi Arabia",
+  "name": "沙特阿拉伯",
+  "cities": [
+   {
+    "en": "Riyadh",
+    "zh": "利雅得",
+    "lat": 24.68773,
+    "lon": 46.72185
+   },
+   {
+    "en": "Jeddah",
+    "zh": "吉达",
+    "lat": 21.49012,
+    "lon": 39.18624
+   },
+   {
+    "en": "Mecca",
+    "zh": "麦加",
+    "lat": 21.42664,
+    "lon": 39.82563
+   }
+  ]
+ },
+ "QA": {
+  "en": "Qatar",
+  "name": "卡塔尔",
+  "cities": [
+   {
+    "en": "Doha",
+    "zh": "多哈",
+    "lat": 25.28545,
+    "lon": 51.53096
+   }
+  ]
+ },
+ "AF": {
+  "en": "Afghanistan",
+  "name": "阿富汗",
+  "cities": [
+   {
+    "en": "Kabul",
+    "zh": "喀布尔",
+    "lat": 34.52813,
+    "lon": 69.17233
+   }
+  ]
+ },
+ "AL": {
+  "en": "Albania",
+  "name": "阿尔巴尼亚",
+  "cities": [
+   {
+    "en": "Tirana",
+    "zh": "地拉那",
+    "lat": 41.32744,
+    "lon": 19.81866
+   }
+  ]
+ },
+ "DZ": {
+  "en": "Algeria",
+  "name": "阿尔及利亚",
+  "cities": [
+   {
+    "en": "Algiers",
+    "zh": "阿尔及尔",
+    "lat": 36.73225,
+    "lon": 3.08746
+   }
+  ]
+ },
+ "AD": {
+  "en": "Andorra",
+  "name": "安道尔",
+  "cities": [
+   {
+    "en": "Andorra la Vella",
+    "zh": "安道尔城",
+    "lat": 42.50779,
+    "lon": 1.52109
+   }
+  ]
+ },
+ "AO": {
+  "en": "Angola",
+  "name": "安哥拉",
+  "cities": [
+   {
+    "en": "Luanda",
+    "zh": "罗安达",
+    "lat": -8.83682,
+    "lon": 13.23432
+   }
+  ]
+ },
+ "AG": {
+  "en": "Antigua and Barbuda",
+  "name": "安提瓜和巴布达",
+  "cities": [
+   {
+    "en": "St. John's",
+    "zh": "圣约翰",
+    "lat": 17.1274,
+    "lon": -61.8467
+   }
+  ]
+ },
+ "AM": {
+  "en": "Armenia",
+  "name": "亚美尼亚",
+  "cities": [
+   {
+    "en": "Yerevan",
+    "zh": "埃里温",
+    "lat": 40.17765,
+    "lon": 44.5126
+   }
+  ]
+ },
+ "AZ": {
+  "en": "Azerbaijan",
+  "name": "阿塞拜疆",
+  "cities": [
+   {
+    "en": "Baku",
+    "zh": "巴库",
+    "lat": 40.37767,
+    "lon": 49.89201
+   }
+  ]
+ },
+ "BS": {
+  "en": "Bahamas",
+  "name": "巴哈马",
+  "cities": [
+   {
+    "en": "Nassau",
+    "zh": "拿骚",
+    "lat": 25.05823,
+    "lon": -77.34306
+   }
+  ]
+ },
+ "BH": {
+  "en": "Bahrain",
+  "name": "巴林",
+  "cities": [
+   {
+    "en": "Manama",
+    "zh": "麦纳麦",
+    "lat": 26.22787,
+    "lon": 50.58565
+   }
+  ]
+ },
+ "BB": {
+  "en": "Barbados",
+  "name": "巴巴多斯",
+  "cities": [
+   {
+    "en": "Bridgetown",
+    "zh": "布里奇顿",
+    "lat": 13.10732,
+    "lon": -59.62021
+   }
+  ]
+ },
+ "BY": {
+  "en": "Belarus",
+  "name": "白俄罗斯",
+  "cities": [
+   {
+    "en": "Minsk",
+    "zh": "明斯克",
+    "lat": 53.90019,
+    "lon": 27.56653
+   }
+  ]
+ },
+ "BZ": {
+  "en": "Belize",
+  "name": "伯利兹",
+  "cities": [
+   {
+    "en": "Belmopan",
+    "zh": "贝尔莫潘",
+    "lat": 17.25376,
+    "lon": -88.76401
+   }
+  ]
+ },
+ "BJ": {
+  "en": "Benin",
+  "name": "贝宁",
+  "cities": [
+   {
+    "en": "Porto-Novo",
+    "zh": "波多诺伏",
+    "lat": 6.49646,
+    "lon": 2.60359
+   }
+  ]
+ },
+ "BT": {
+  "en": "Bhutan",
+  "name": "不丹",
+  "cities": [
+   {
+    "en": "Thimphu",
+    "zh": "廷布",
+    "lat": 27.46609,
+    "lon": 89.64191
+   }
+  ]
+ },
+ "BO": {
+  "en": "Bolivia",
+  "name": "玻利维亚",
+  "cities": [
+   {
+    "en": "La Paz",
+    "zh": "拉巴斯",
+    "lat": -16.5,
+    "lon": -68.15
+   }
+  ]
+ },
+ "BA": {
+  "en": "Bosnia and Herzegovina",
+  "name": "波黑",
+  "cities": [
+   {
+    "en": "Sarajevo",
+    "zh": "萨拉热窝",
+    "lat": 43.84864,
+    "lon": 18.35644
+   }
+  ]
+ },
+ "BW": {
+  "en": "Botswana",
+  "name": "博茨瓦纳",
+  "cities": [
+   {
+    "en": "Gaborone",
+    "zh": "哈博罗内",
+    "lat": -24.65451,
+    "lon": 25.90859
+   }
+  ]
+ },
+ "BN": {
+  "en": "Brunei",
+  "name": "文莱",
+  "cities": [
+   {
+    "en": "Bandar Seri Begawan",
+    "zh": "斯里巴加湾市",
+    "lat": 4.89035,
+    "lon": 114.94006
+   }
+  ]
+ },
+ "BG": {
+  "en": "Bulgaria",
+  "name": "保加利亚",
+  "cities": [
+   {
+    "en": "Sofia",
+    "zh": "索非亚",
+    "lat": 42.69751,
+    "lon": 23.32415
+   }
+  ]
+ },
+ "BF": {
+  "en": "Burkina Faso",
+  "name": "布基纳法索",
+  "cities": [
+   {
+    "en": "Ouagadougou",
+    "zh": "瓦加杜古",
+    "lat": 12.36566,
+    "lon": -1.53388
+   }
+  ]
+ },
+ "BI": {
+  "en": "Burundi",
+  "name": "布隆迪",
+  "cities": [
+   {
+    "en": "Gitega",
+    "zh": "基特加",
+    "lat": -3.42708,
+    "lon": 29.92463
+   }
+  ]
+ },
+ "KH": {
+  "en": "Cambodia",
+  "name": "柬埔寨",
+  "cities": [
+   {
+    "en": "Phnom Penh",
+    "zh": "金边",
+    "lat": 11.56245,
+    "lon": 104.91601
+   }
+  ]
+ },
+ "CM": {
+  "en": "Cameroon",
+  "name": "喀麦隆",
+  "cities": [
+   {
+    "en": "Yaoundé",
+    "zh": "雅温得",
+    "lat": 3.86667,
+    "lon": 11.51667
+   }
+  ]
+ },
+ "CV": {
+  "en": "Cape Verde",
+  "name": "佛得角",
+  "cities": [
+   {
+    "en": "Praia",
+    "zh": "普拉亚",
+    "lat": 14.93152,
+    "lon": -23.51254
+   }
+  ]
+ },
+ "CF": {
+  "en": "Central African Republic",
+  "name": "中非",
+  "cities": [
+   {
+    "en": "Bangui",
+    "zh": "班吉",
+    "lat": 4.36122,
+    "lon": 18.55496
+   }
+  ]
+ },
+ "TD": {
+  "en": "Chad",
+  "name": "乍得",
+  "cities": [
+   {
+    "en": "N'Djamena",
+    "zh": "恩贾梅纳",
+    "lat": 12.10672,
+    "lon": 15.0444
+   }
+  ]
+ },
+ "KM": {
+  "en": "Comoros",
+  "name": "科摩罗",
+  "cities": [
+   {
+    "en": "Moroni",
+    "zh": "莫罗尼",
+    "lat": -11.70216,
+    "lon": 43.25506
+   }
+  ]
+ },
+ "CG": {
+  "en": "Republic of the Congo",
+  "name": "刚果（布）",
+  "cities": [
+   {
+    "en": "Brazzaville",
+    "zh": "布拉柴维尔",
+    "lat": -4.26613,
+    "lon": 15.28318
+   }
+  ]
+ },
+ "CD": {
+  "en": "DR Congo",
+  "name": "刚果（金）",
+  "cities": [
+   {
+    "en": "Kinshasa",
+    "zh": "金沙萨",
+    "lat": -4.32758,
+    "lon": 15.31357
+   }
+  ]
+ },
+ "CR": {
+  "en": "Costa Rica",
+  "name": "哥斯达黎加",
+  "cities": [
+   {
+    "en": "San José",
+    "zh": "圣何塞",
+    "lat": 9.93388,
+    "lon": -84.08489
+   }
+  ]
+ },
+ "CI": {
+  "en": "Ivory Coast",
+  "name": "科特迪瓦",
+  "cities": [
+   {
+    "en": "Yamoussoukro",
+    "zh": "亚穆苏克罗",
+    "lat": 6.82055,
+    "lon": -5.27674
+   }
+  ]
+ },
+ "HR": {
+  "en": "Croatia",
+  "name": "克罗地亚",
+  "cities": [
+   {
+    "en": "Zagreb",
+    "zh": "萨格勒布",
+    "lat": 45.81444,
+    "lon": 15.97798
+   }
+  ]
+ },
+ "CU": {
+  "en": "Cuba",
+  "name": "古巴",
+  "cities": [
+   {
+    "en": "Havana",
+    "zh": "哈瓦那",
+    "lat": 23.13302,
+    "lon": -82.38304
+   }
+  ]
+ },
+ "CY": {
+  "en": "Cyprus",
+  "name": "塞浦路斯",
+  "cities": [
+   {
+    "en": "Nicosia",
+    "zh": "尼科西亚",
+    "lat": 35.17284,
+    "lon": 33.35397
+   }
+  ]
+ },
+ "DJ": {
+  "en": "Djibouti",
+  "name": "吉布提",
+  "cities": [
+   {
+    "en": "Djibouti",
+    "zh": "吉布提市",
+    "lat": 11.58901,
+    "lon": 43.14503
+   }
+  ]
+ },
+ "DM": {
+  "en": "Dominica",
+  "name": "多米尼克",
+  "cities": [
+   {
+    "en": "Roseau",
+    "zh": "罗索",
+    "lat": 15.30174,
+    "lon": -61.38808
+   }
+  ]
+ },
+ "DO": {
+  "en": "Dominican Republic",
+  "name": "多米尼加",
+  "cities": [
+   {
+    "en": "Santo Domingo",
+    "zh": "圣多明各",
+    "lat": 18.47186,
+    "lon": -69.89232
+   }
+  ]
+ },
+ "EC": {
+  "en": "Ecuador",
+  "name": "厄瓜多尔",
+  "cities": [
+   {
+    "en": "Quito",
+    "zh": "基多",
+    "lat": -0.22985,
+    "lon": -78.52495
+   }
+  ]
+ },
+ "SV": {
+  "en": "El Salvador",
+  "name": "萨尔瓦多",
+  "cities": [
+   {
+    "en": "San Salvador",
+    "zh": "圣萨尔瓦多",
+    "lat": 13.68935,
+    "lon": -89.18718
+   }
+  ]
+ },
+ "GQ": {
+  "en": "Equatorial Guinea",
+  "name": "赤道几内亚",
+  "cities": [
+   {
+    "en": "Malabo",
+    "zh": "马拉博",
+    "lat": 3.75578,
+    "lon": 8.78166
+   }
+  ]
+ },
+ "ER": {
+  "en": "Eritrea",
+  "name": "厄立特里亚",
+  "cities": [
+   {
+    "en": "Asmara",
+    "zh": "阿斯马拉",
+    "lat": 15.33805,
+    "lon": 38.93184
+   }
+  ]
+ },
+ "EE": {
+  "en": "Estonia",
+  "name": "爱沙尼亚",
+  "cities": [
+   {
+    "en": "Tallinn",
+    "zh": "塔林",
+    "lat": 59.43696,
+    "lon": 24.75353
+   }
+  ]
+ },
+ "SZ": {
+  "en": "Eswatini",
+  "name": "埃斯瓦蒂尼",
+  "cities": [
+   {
+    "en": "Mbabane",
+    "zh": "姆巴巴内",
+    "lat": -26.31667,
+    "lon": 31.13333
+   }
+  ]
+ },
+ "ET": {
+  "en": "Ethiopia",
+  "name": "埃塞俄比亚",
+  "cities": [
+   {
+    "en": "Addis Ababa",
+    "zh": "亚的斯亚贝巴",
+    "lat": 9.02497,
+    "lon": 38.74689
+   }
+  ]
+ },
+ "FJ": {
+  "en": "Fiji",
+  "name": "斐济",
+  "cities": [
+   {
+    "en": "Suva",
+    "zh": "苏瓦",
+    "lat": -18.13683,
+    "lon": 178.42531
+   }
+  ]
+ },
+ "GA": {
+  "en": "Gabon",
+  "name": "加蓬",
+  "cities": [
+   {
+    "en": "Libreville",
+    "zh": "利伯维尔",
+    "lat": 0.39241,
+    "lon": 9.45356
+   }
+  ]
+ },
+ "GM": {
+  "en": "Gambia",
+  "name": "冈比亚",
+  "cities": [
+   {
+    "en": "Banjul",
+    "zh": "班珠尔",
+    "lat": 13.45274,
+    "lon": -16.57803
+   }
+  ]
+ },
+ "GE": {
+  "en": "Georgia",
+  "name": "格鲁吉亚",
+  "cities": [
+   {
+    "en": "Tbilisi",
+    "zh": "第比利斯",
+    "lat": 41.69143,
+    "lon": 44.83412
+   }
+  ]
+ },
+ "GH": {
+  "en": "Ghana",
+  "name": "加纳",
+  "cities": [
+   {
+    "en": "Accra",
+    "zh": "阿克拉",
+    "lat": 5.55602,
+    "lon": -0.1969
+   }
+  ]
+ },
+ "GD": {
+  "en": "Grenada",
+  "name": "格林纳达",
+  "cities": [
+   {
+    "en": "St. George's",
+    "zh": "圣乔治",
+    "lat": 12.05288,
+    "lon": -61.75226
+   }
+  ]
+ },
+ "GT": {
+  "en": "Guatemala",
+  "name": "危地马拉",
+  "cities": [
+   {
+    "en": "Guatemala City",
+    "zh": "危地马拉城",
+    "lat": 14.64072,
+    "lon": -90.51327
+   }
+  ]
+ },
+ "GN": {
+  "en": "Guinea",
+  "name": "几内亚",
+  "cities": [
+   {
+    "en": "Conakry",
+    "zh": "科纳克里",
+    "lat": 9.53795,
+    "lon": -13.67729
+   }
+  ]
+ },
+ "GW": {
+  "en": "Guinea-Bissau",
+  "name": "几内亚比绍",
+  "cities": [
+   {
+    "en": "Bissau",
+    "zh": "比绍",
+    "lat": 11.86357,
+    "lon": -15.59767
+   }
+  ]
+ },
+ "GY": {
+  "en": "Guyana",
+  "name": "圭亚那",
+  "cities": [
+   {
+    "en": "Georgetown",
+    "zh": "乔治敦",
+    "lat": 6.80448,
+    "lon": -58.15527
+   }
+  ]
+ },
+ "HT": {
+  "en": "Haiti",
+  "name": "海地",
+  "cities": [
+   {
+    "en": "Port-au-Prince",
+    "zh": "太子港",
+    "lat": 18.54349,
+    "lon": -72.33881
+   }
+  ]
+ },
+ "HN": {
+  "en": "Honduras",
+  "name": "洪都拉斯",
+  "cities": [
+   {
+    "en": "Tegucigalpa",
+    "zh": "特古西加尔巴",
+    "lat": 14.0818,
+    "lon": -87.20681
+   }
+  ]
+ },
+ "IS": {
+  "en": "Iceland",
+  "name": "冰岛",
+  "cities": [
+   {
+    "en": "Reykjavik",
+    "zh": "雷克雅未克",
+    "lat": 64.13548,
+    "lon": -21.89541
+   }
+  ]
+ },
+ "JM": {
+  "en": "Jamaica",
+  "name": "牙买加",
+  "cities": [
+   {
+    "en": "Kingston",
+    "zh": "金斯敦",
+    "lat": 17.99702,
+    "lon": -76.79358
+   }
+  ]
+ },
+ "JO": {
+  "en": "Jordan",
+  "name": "约旦",
+  "cities": [
+   {
+    "en": "Amman",
+    "zh": "安曼",
+    "lat": 31.95522,
+    "lon": 35.94503
+   }
+  ]
+ },
+ "KW": {
+  "en": "Kuwait",
+  "name": "科威特",
+  "cities": [
+   {
+    "en": "Kuwait City",
+    "zh": "科威特城",
+    "lat": 29.367,
+    "lon": 47.97429
+   }
+  ]
+ },
+ "KG": {
+  "en": "Kyrgyzstan",
+  "name": "吉尔吉斯斯坦",
+  "cities": [
+   {
+    "en": "Bishkek",
+    "zh": "比什凯克",
+    "lat": 42.87,
+    "lon": 74.59
+   }
+  ]
+ },
+ "LA": {
+  "en": "Laos",
+  "name": "老挝",
+  "cities": [
+   {
+    "en": "Vientiane",
+    "zh": "万象",
+    "lat": 17.96667,
+    "lon": 102.6
+   }
+  ]
+ },
+ "LV": {
+  "en": "Latvia",
+  "name": "拉脱维亚",
+  "cities": [
+   {
+    "en": "Riga",
+    "zh": "里加",
+    "lat": 56.946,
+    "lon": 24.10589
+   }
+  ]
+ },
+ "LB": {
+  "en": "Lebanon",
+  "name": "黎巴嫩",
+  "cities": [
+   {
+    "en": "Beirut",
+    "zh": "贝鲁特",
+    "lat": 33.89332,
+    "lon": 35.50157
+   }
+  ]
+ },
+ "LS": {
+  "en": "Lesotho",
+  "name": "莱索托",
+  "cities": [
+   {
+    "en": "Maseru",
+    "zh": "马塞卢",
+    "lat": -29.31667,
+    "lon": 27.48333
+   }
+  ]
+ },
+ "LR": {
+  "en": "Liberia",
+  "name": "利比里亚",
+  "cities": [
+   {
+    "en": "Monrovia",
+    "zh": "蒙罗维亚",
+    "lat": 6.30054,
+    "lon": -10.7969
+   }
+  ]
+ },
+ "LY": {
+  "en": "Libya",
+  "name": "利比亚",
+  "cities": [
+   {
+    "en": "Tripoli",
+    "zh": "的黎波里",
+    "lat": 32.88743,
+    "lon": 13.18733
+   }
+  ]
+ },
+ "LI": {
+  "en": "Liechtenstein",
+  "name": "列支敦士登",
+  "cities": [
+   {
+    "en": "Vaduz",
+    "zh": "瓦杜兹",
+    "lat": 47.14151,
+    "lon": 9.52154
+   }
+  ]
+ },
+ "LT": {
+  "en": "Lithuania",
+  "name": "立陶宛",
+  "cities": [
+   {
+    "en": "Vilnius",
+    "zh": "维尔纽斯",
+    "lat": 54.68916,
+    "lon": 25.2798
+   }
+  ]
+ },
+ "LU": {
+  "en": "Luxembourg",
+  "name": "卢森堡",
+  "cities": [
+   {
+    "en": "Luxembourg",
+    "zh": "卢森堡市",
+    "lat": 49.75,
+    "lon": 6.16667
+   }
+  ]
+ },
+ "MG": {
+  "en": "Madagascar",
+  "name": "马达加斯加",
+  "cities": [
+   {
+    "en": "Antananarivo",
+    "zh": "塔那那利佛",
+    "lat": -18.91368,
+    "lon": 47.53613
+   }
+  ]
+ },
+ "MW": {
+  "en": "Malawi",
+  "name": "马拉维",
+  "cities": [
+   {
+    "en": "Lilongwe",
+    "zh": "利隆圭",
+    "lat": -13.96692,
+    "lon": 33.78725
+   }
+  ]
+ },
+ "MV": {
+  "en": "Maldives",
+  "name": "马尔代夫",
+  "cities": [
+   {
+    "en": "Malé",
+    "zh": "马累",
+    "lat": 4.17521,
+    "lon": 73.50916
+   }
+  ]
+ },
+ "ML": {
+  "en": "Mali",
+  "name": "马里",
+  "cities": [
+   {
+    "en": "Bamako",
+    "zh": "巴马科",
+    "lat": 12.60915,
+    "lon": -7.97522
+   }
+  ]
+ },
+ "MT": {
+  "en": "Malta",
+  "name": "马耳他",
+  "cities": [
+   {
+    "en": "Valletta",
+    "zh": "瓦莱塔",
+    "lat": 35.89968,
+    "lon": 14.5148
+   }
+  ]
+ },
+ "MR": {
+  "en": "Mauritania",
+  "name": "毛里塔尼亚",
+  "cities": [
+   {
+    "en": "Nouakchott",
+    "zh": "努瓦克肖特",
+    "lat": 18.08581,
+    "lon": -15.9785
+   }
+  ]
+ },
+ "MU": {
+  "en": "Mauritius",
+  "name": "毛里求斯",
+  "cities": [
+   {
+    "en": "Port Louis",
+    "zh": "路易港",
+    "lat": -20.16194,
+    "lon": 57.49889
+   }
+  ]
+ },
+ "FM": {
+  "en": "Micronesia",
+  "name": "密克罗尼西亚",
+  "cities": [
+   {
+    "en": "Palikir",
+    "zh": "帕利基尔",
+    "lat": 6.92477,
+    "lon": 158.16109
+   }
+  ]
+ },
+ "MD": {
+  "en": "Moldova",
+  "name": "摩尔多瓦",
+  "cities": [
+   {
+    "en": "Chisinau",
+    "zh": "基希讷乌",
+    "lat": 47.00902,
+    "lon": 28.85938
+   }
+  ]
+ },
+ "MC": {
+  "en": "Monaco",
+  "name": "摩纳哥",
+  "cities": [
+   {
+    "en": "Monaco",
+    "zh": "摩纳哥城",
+    "lat": 43.73718,
+    "lon": 7.42145
+   }
+  ]
+ },
+ "MN": {
+  "en": "Mongolia",
+  "name": "蒙古",
+  "cities": [
+   {
+    "en": "Ulaanbaatar",
+    "zh": "乌兰巴托",
+    "lat": 47.90771,
+    "lon": 106.88324
+   }
+  ]
+ },
+ "ME": {
+  "en": "Montenegro",
+  "name": "黑山",
+  "cities": [
+   {
+    "en": "Podgorica",
+    "zh": "波德戈里察",
+    "lat": 42.44124,
+    "lon": 19.26309
+   }
+  ]
+ },
+ "MA": {
+  "en": "Morocco",
+  "name": "摩洛哥",
+  "cities": [
+   {
+    "en": "Rabat",
+    "zh": "拉巴特",
+    "lat": 34.01325,
+    "lon": -6.83255
+   }
+  ]
+ },
+ "MZ": {
+  "en": "Mozambique",
+  "name": "莫桑比克",
+  "cities": [
+   {
+    "en": "Maputo",
+    "zh": "马普托",
+    "lat": -25.96553,
+    "lon": 32.58322
+   }
+  ]
+ },
+ "MM": {
+  "en": "Myanmar",
+  "name": "缅甸",
+  "cities": [
+   {
+    "en": "Naypyidaw",
+    "zh": "内比都",
+    "lat": 19.73661,
+    "lon": 96.20719
+   }
+  ]
+ },
+ "NA": {
+  "en": "Namibia",
+  "name": "纳米比亚",
+  "cities": [
+   {
+    "en": "Windhoek",
+    "zh": "温得和克",
+    "lat": -22.55941,
+    "lon": 17.08323
+   }
+  ]
+ },
+ "NP": {
+  "en": "Nepal",
+  "name": "尼泊尔",
+  "cities": [
+   {
+    "en": "Kathmandu",
+    "zh": "加德满都",
+    "lat": 27.70169,
+    "lon": 85.3206
+   }
+  ]
+ },
+ "NI": {
+  "en": "Nicaragua",
+  "name": "尼加拉瓜",
+  "cities": [
+   {
+    "en": "Managua",
+    "zh": "马那瓜",
+    "lat": 12.13282,
+    "lon": -86.2504
+   }
+  ]
+ },
+ "NE": {
+  "en": "Niger",
+  "name": "尼日尔",
+  "cities": [
+   {
+    "en": "Niamey",
+    "zh": "尼亚美",
+    "lat": 13.51366,
+    "lon": 2.1098
+   }
+  ]
+ },
+ "MK": {
+  "en": "North Macedonia",
+  "name": "北马其顿",
+  "cities": [
+   {
+    "en": "Skopje",
+    "zh": "斯科普里",
+    "lat": 41.99646,
+    "lon": 21.43141
+   }
+  ]
+ },
+ "OM": {
+  "en": "Oman",
+  "name": "阿曼",
+  "cities": [
+   {
+    "en": "Muscat",
+    "zh": "马斯喀特",
+    "lat": 23.58413,
+    "lon": 58.40778
+   }
+  ]
+ },
+ "PW": {
+  "en": "Palau",
+  "name": "帕劳",
+  "cities": [
+   {
+    "en": "Ngerulmud",
+    "zh": "恩格鲁穆德",
+    "lat": 7.50077,
+    "lon": 134.6238
+   }
+  ]
+ },
+ "PA": {
+  "en": "Panama",
+  "name": "巴拿马",
+  "cities": [
+   {
+    "en": "Panama City",
+    "zh": "巴拿马城",
+    "lat": 8.9936,
+    "lon": -79.51973
+   }
+  ]
+ },
+ "PG": {
+  "en": "Papua New Guinea",
+  "name": "巴布亚新几内亚",
+  "cities": [
+   {
+    "en": "Port Moresby",
+    "zh": "莫尔兹比港",
+    "lat": -9.47723,
+    "lon": 147.1509
+   }
+  ]
+ },
+ "PY": {
+  "en": "Paraguay",
+  "name": "巴拉圭",
+  "cities": [
+   {
+    "en": "Asuncion",
+    "zh": "亚松森",
+    "lat": -25.28646,
+    "lon": -57.647
+   }
+  ]
+ },
+ "RW": {
+  "en": "Rwanda",
+  "name": "卢旺达",
+  "cities": [
+   {
+    "en": "Kigali",
+    "zh": "基加利",
+    "lat": -1.94995,
+    "lon": 30.05885
+   }
+  ]
+ },
+ "KN": {
+  "en": "Saint Kitts and Nevis",
+  "name": "圣基茨和尼维斯",
+  "cities": [
+   {
+    "en": "Basseterre",
+    "zh": "巴斯特尔",
+    "lat": 17.2955,
+    "lon": -62.72499
+   }
+  ]
+ },
+ "LC": {
+  "en": "Saint Lucia",
+  "name": "圣卢西亚",
+  "cities": [
+   {
+    "en": "Castries",
+    "zh": "卡斯特里",
+    "lat": 13.9957,
+    "lon": -61.00614
+   }
+  ]
+ },
+ "VC": {
+  "en": "Saint Vincent and the Grenadines",
+  "name": "圣文森特和格林纳丁斯",
+  "cities": [
+   {
+    "en": "Kingstown",
+    "zh": "金斯顿",
+    "lat": 13.15527,
+    "lon": -61.22742
+   }
+  ]
+ },
+ "WS": {
+  "en": "Samoa",
+  "name": "萨摩亚",
+  "cities": [
+   {
+    "en": "Apia",
+    "zh": "阿皮亚",
+    "lat": -13.83333,
+    "lon": -171.76666
+   }
+  ]
+ },
+ "SM": {
+  "en": "San Marino",
+  "name": "圣马力诺",
+  "cities": [
+   {
+    "en": "San Marino",
+    "zh": "圣马力诺",
+    "lat": 43.93667,
+    "lon": 12.44639
+   }
+  ]
+ },
+ "ST": {
+  "en": "São Tomé and Príncipe",
+  "name": "圣多美和普林西比",
+  "cities": [
+   {
+    "en": "São Tomé",
+    "zh": "圣多美",
+    "lat": 0.33756,
+    "lon": 6.7299
+   }
+  ]
+ },
+ "SN": {
+  "en": "Senegal",
+  "name": "塞内加尔",
+  "cities": [
+   {
+    "en": "Dakar",
+    "zh": "达喀尔",
+    "lat": 14.6937,
+    "lon": -17.44406
+   }
+  ]
+ },
+ "RS": {
+  "en": "Serbia",
+  "name": "塞尔维亚",
+  "cities": [
+   {
+    "en": "Belgrade",
+    "zh": "贝尔格莱德",
+    "lat": 44.80401,
+    "lon": 20.46513
+   }
+  ]
+ },
+ "SC": {
+  "en": "Seychelles",
+  "name": "塞舌尔",
+  "cities": [
+   {
+    "en": "Victoria",
+    "zh": "维多利亚",
+    "lat": -4.6167,
+    "lon": 55.45
+   }
+  ]
+ },
+ "SL": {
+  "en": "Sierra Leone",
+  "name": "塞拉利昂",
+  "cities": [
+   {
+    "en": "Freetown",
+    "zh": "弗里敦",
+    "lat": 8.48714,
+    "lon": -13.2356
+   }
+  ]
+ },
+ "SK": {
+  "en": "Slovakia",
+  "name": "斯洛伐克",
+  "cities": [
+   {
+    "en": "Bratislava",
+    "zh": "布拉迪斯拉发",
+    "lat": 48.14816,
+    "lon": 17.10674
+   }
+  ]
+ },
+ "SI": {
+  "en": "Slovenia",
+  "name": "斯洛文尼亚",
+  "cities": [
+   {
+    "en": "Ljubljana",
+    "zh": "卢布尔雅那",
+    "lat": 46.05108,
+    "lon": 14.50513
+   }
+  ]
+ },
+ "SB": {
+  "en": "Solomon Islands",
+  "name": "所罗门群岛",
+  "cities": [
+   {
+    "en": "Honiara",
+    "zh": "霍尼亚拉",
+    "lat": -9.43333,
+    "lon": 159.95
+   }
+  ]
+ },
+ "SO": {
+  "en": "Somalia",
+  "name": "索马里",
+  "cities": [
+   {
+    "en": "Mogadishu",
+    "zh": "摩加迪沙",
+    "lat": 2.03711,
+    "lon": 45.34375
+   }
+  ]
+ },
+ "SS": {
+  "en": "South Sudan",
+  "name": "南苏丹",
+  "cities": [
+   {
+    "en": "Juba",
+    "zh": "朱巴",
+    "lat": 4.85165,
+    "lon": 31.58247
+   }
+  ]
+ },
+ "LK": {
+  "en": "Sri Lanka",
+  "name": "斯里兰卡",
+  "cities": [
+   {
+    "en": "Colombo",
+    "zh": "科伦坡",
+    "lat": 6.93548,
+    "lon": 79.84868
+   }
+  ]
+ },
+ "SD": {
+  "en": "Sudan",
+  "name": "苏丹",
+  "cities": [
+   {
+    "en": "Khartoum",
+    "zh": "喀土穆",
+    "lat": 15.55177,
+    "lon": 32.53241
+   }
+  ]
+ },
+ "SR": {
+  "en": "Suriname",
+  "name": "苏里南",
+  "cities": [
+   {
+    "en": "Paramaribo",
+    "zh": "帕拉马里博",
+    "lat": 5.86638,
+    "lon": -55.16682
+   }
+  ]
+ },
+ "SY": {
+  "en": "Syria",
+  "name": "叙利亚",
+  "cities": [
+   {
+    "en": "Damascus",
+    "zh": "大马士革",
+    "lat": 33.5102,
+    "lon": 36.29128
+   }
+  ]
+ },
+ "TJ": {
+  "en": "Tajikistan",
+  "name": "塔吉克斯坦",
+  "cities": [
+   {
+    "en": "Dushanbe",
+    "zh": "杜尚别",
+    "lat": 38.53575,
+    "lon": 68.77905
+   }
+  ]
+ },
+ "TZ": {
+  "en": "Tanzania",
+  "name": "坦桑尼亚",
+  "cities": [
+   {
+    "en": "Dodoma",
+    "zh": "多多马",
+    "lat": -6.17221,
+    "lon": 35.73947
+   }
+  ]
+ },
+ "TL": {
+  "en": "Timor-Leste",
+  "name": "东帝汶",
+  "cities": [
+   {
+    "en": "Dili",
+    "zh": "帝力",
+    "lat": -8.55861,
+    "lon": 125.57361
+   }
+  ]
+ },
+ "TG": {
+  "en": "Togo",
+  "name": "多哥",
+  "cities": [
+   {
+    "en": "Lomé",
+    "zh": "洛美",
+    "lat": 6.12874,
+    "lon": 1.22154
+   }
+  ]
+ },
+ "TO": {
+  "en": "Tonga",
+  "name": "汤加",
+  "cities": [
+   {
+    "en": "Nuku'alofa",
+    "zh": "努库阿洛法",
+    "lat": -21.13683,
+    "lon": -175.20114
+   }
+  ]
+ },
+ "TT": {
+  "en": "Trinidad and Tobago",
+  "name": "特立尼达和多巴哥",
+  "cities": [
+   {
+    "en": "Port of Spain",
+    "zh": "西班牙港",
+    "lat": 10.66668,
+    "lon": -61.51889
+   }
+  ]
+ },
+ "TN": {
+  "en": "Tunisia",
+  "name": "突尼斯",
+  "cities": [
+   {
+    "en": "Tunis",
+    "zh": "突尼斯市",
+    "lat": 36.81897,
+    "lon": 10.16579
+   }
+  ]
+ },
+ "TM": {
+  "en": "Turkmenistan",
+  "name": "土库曼斯坦",
+  "cities": [
+   {
+    "en": "Ashgabat",
+    "zh": "阿什哈巴德",
+    "lat": 37.95,
+    "lon": 58.38333
+   }
+  ]
+ },
+ "TV": {
+  "en": "Tuvalu",
+  "name": "图瓦卢",
+  "cities": [
+   {
+    "en": "Funafuti",
+    "zh": "富纳富提",
+    "lat": -8.52425,
+    "lon": 179.19417
+   }
+  ]
+ },
+ "UG": {
+  "en": "Uganda",
+  "name": "乌干达",
+  "cities": [
+   {
+    "en": "Kampala",
+    "zh": "坎帕拉",
+    "lat": 0.31628,
+    "lon": 32.58219
+   }
+  ]
+ },
+ "UY": {
+  "en": "Uruguay",
+  "name": "乌拉圭",
+  "cities": [
+   {
+    "en": "Montevideo",
+    "zh": "蒙得维的亚",
+    "lat": -34.90328,
+    "lon": -56.18816
+   }
+  ]
+ },
+ "UZ": {
+  "en": "Uzbekistan",
+  "name": "乌兹别克斯坦",
+  "cities": [
+   {
+    "en": "Tashkent",
+    "zh": "塔什干",
+    "lat": 41.26465,
+    "lon": 69.21627
+   }
+  ]
+ },
+ "VU": {
+  "en": "Vanuatu",
+  "name": "瓦努阿图",
+  "cities": [
+   {
+    "en": "Port Vila",
+    "zh": "维拉港",
+    "lat": -17.73648,
+    "lon": 168.31366
+   }
+  ]
+ },
+ "VA": {
+  "en": "Vatican City",
+  "name": "梵蒂冈",
+  "cities": [
+   {
+    "en": "Vatican City",
+    "zh": "梵蒂冈城",
+    "lat": 41.90268,
+    "lon": 12.45414
+   }
+  ]
+ },
+ "VE": {
+  "en": "Venezuela",
+  "name": "委内瑞拉",
+  "cities": [
+   {
+    "en": "Caracas",
+    "zh": "加拉加斯",
+    "lat": 10.48801,
+    "lon": -66.87919
+   }
+  ]
+ },
+ "YE": {
+  "en": "Yemen",
+  "name": "也门",
+  "cities": [
+   {
+    "en": "Sana'a",
+    "zh": "萨那",
+    "lat": 15.47626,
+    "lon": 44.21974
+   }
+  ]
+ },
+ "ZM": {
+  "en": "Zambia",
+  "name": "赞比亚",
+  "cities": [
+   {
+    "en": "Lusaka",
+    "zh": "卢萨卡",
+    "lat": -15.40669,
+    "lon": 28.28713
+   }
+  ]
+ },
+ "ZW": {
+  "en": "Zimbabwe",
+  "name": "津巴布韦",
+  "cities": [
+   {
+    "en": "Harare",
+    "zh": "哈拉雷",
+    "lat": -17.82772,
+    "lon": 31.05337
+   }
+  ]
+ },
+ "PS": {
+  "en": "Palestine",
+  "name": "巴勒斯坦",
+  "cities": [
+   {
+    "en": "Ramallah",
+    "zh": "拉姆安拉",
+    "lat": 31.89964,
+    "lon": 35.20422
+   }
+  ]
+ },
+ "KP": {
+  "en": "North Korea",
+  "name": "朝鲜",
+  "cities": [
+   {
+    "en": "Pyongyang",
+    "zh": "平壤",
+    "lat": 39.03385,
+    "lon": 125.75432
+   }
+  ]
+ },
+ "NR": {
+  "en": "Nauru",
+  "name": "瑙鲁",
+  "cities": [
+   {
+    "en": "Yaren",
+    "zh": "亚伦",
+    "lat": -0.55085,
+    "lon": 166.9252
+   }
+  ]
+ },
+ "MH": {
+  "en": "Marshall Islands",
+  "name": "马绍尔群岛",
+  "cities": [
+   {
+    "en": "Majuro",
+    "zh": "马朱罗",
+    "lat": 7.08971,
+    "lon": 171.38026
+   }
+  ]
+ }
+}

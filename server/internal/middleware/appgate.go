@@ -1,0 +1,81 @@
+package middleware
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"cloudpan/internal/appstore"
+	"cloudpan/internal/dto"
+	"cloudpan/internal/model"
+)
+
+// UserOrNil 取当前登录用户；未登录/无 Auth 中间件（如公开分享链接）返回 nil
+func UserOrNil(c *gin.Context) *model.User {
+	if v, ok := c.Get("user"); ok && v != nil {
+		if u, ok := v.(*model.User); ok {
+			return u
+		}
+	}
+	return nil
+}
+
+// AppGate 功能门控：全局停用、或当前用户（组/个人）无权限时返回 403
+func AppGate(key string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := UserOrNil(c)
+		// 可选应用不再由核心 SystemApp 控制：功能 key 映射到插件，统一检查安装+启用+配置就绪+进程健康。
+		if pluginID, ok := appstore.FeaturePluginID(key); ok {
+			if appstore.Default == nil {
+				c.AbortWithStatusJSON(http.StatusOK, dto.R{Code: 503, Msg: "插件运行时未初始化"})
+				return
+			}
+			st, msg := appstore.Default.PluginStatus(pluginID)
+			if st != appstore.PluginReady {
+				text := "插件尚未就绪"
+				switch st {
+				case appstore.PluginNotInstalled:
+					text = "该应用尚未安装，请管理员在应用中心安装"
+				case appstore.PluginNeedsConfig:
+					text = "该应用等待管理员在应用中心完成配置并测试连接"
+				case appstore.PluginDisabled:
+					text = "该应用已被管理员停用"
+				case appstore.PluginError:
+					text = "应用启动失败：" + msg
+				}
+				c.AbortWithStatusJSON(http.StatusOK, dto.R{Code: 403, Msg: text})
+				return
+			}
+		}
+		if !model.AppAllowed(key, u) {
+			msg := "该功能已被管理员停用"
+			if model.AppEnabled(key) && u != nil && u.Role != "admin" {
+				msg = "你的账号无权使用此功能"
+			}
+			c.AbortWithStatusJSON(http.StatusOK, dto.R{Code: 403, Msg: msg})
+			return
+		}
+		c.Next()
+	}
+}
+
+// AppGateAny 任一 key 对当前用户放行即通过（如离线下载 = HTTP 或 BT 任一开启）
+func AppGateAny(keys ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := UserOrNil(c)
+		for _, k := range keys {
+			if model.AppAllowed(k, u) {
+				c.Next()
+				return
+			}
+		}
+		msg := "该功能已被管理员停用"
+		for _, k := range keys {
+			if model.AppEnabled(k) {
+				msg = "你的账号无权使用此功能"
+				break
+			}
+		}
+		c.AbortWithStatusJSON(http.StatusOK, dto.R{Code: 403, Msg: msg})
+	}
+}

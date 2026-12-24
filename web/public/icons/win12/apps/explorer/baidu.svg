@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Baidu Netdisk icon: blue cloud with upward arrow -->
+  <defs>
+    <linearGradient id="baiduGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#2468f2;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#0052d9;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <!-- Cloud shape -->
+  <path d="M 16 38 Q 12 38 10 35 Q 8 32 10 29 Q 12 26 16 26 Q 16 22 20 20 Q 24 18 28 20 Q 30 16 34 15 Q 38 14 42 16 Q 46 18 48 22 Q 52 22 54 25 Q 56 28 54 31 Q 52 34 48 34 L 48 38 Z"
+        fill="url(#baiduGrad)" stroke="#003cab" stroke-width="1.5"/>
+  <!-- Upload arrow -->
+  <path d="M 32 42 L 32 28 M 26 34 L 32 28 L 38 34"
+        stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>
