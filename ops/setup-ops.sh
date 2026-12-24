@@ -66,11 +66,11 @@ if [ "$DO_CRON" = "1" ]; then
     crontab -l 2>/dev/null | grep -vE "(${ROOT//./\\.}/ops/|${ROOT//./\\.}/start\\.sh|^LANG=|^LC_ALL=|^# CloudPan 运维)" > "$TMP" || true
     cat >> "$TMP" <<CRON
 # CloudPan 运维（由 ops/setup-ops.sh 管理）
-30 3 * * * $ROOT/ops/backup-cloudpan.sh >> /var/log/cloudpan/backup.log 2>&1
-0 4 * * * $ROOT/ops/backup-private.sh >> /var/log/cloudpan/backup-private.log 2>&1
-30 4 * * * $ROOT/ops/backup-storage.sh >> /var/log/cloudpan/backup-storage.log 2>&1
-*/10 * * * * $ROOT/ops/check-disk-cloudpan.sh >> /var/log/cloudpan/disk-alert.log 2>&1
-* * * * * $ROOT/start.sh ensure >> /var/log/cloudpan/watchdog.log 2>&1
+30 3 * * * umask 077; $ROOT/ops/backup-cloudpan.sh >> /var/log/cloudpan/backup.log 2>&1
+0 4 * * * umask 077; $ROOT/ops/backup-private.sh >> /var/log/cloudpan/backup-private.log 2>&1
+30 4 * * * umask 077; $ROOT/ops/backup-storage.sh >> /var/log/cloudpan/backup-storage.log 2>&1
+*/10 * * * * umask 077; $ROOT/ops/check-disk-cloudpan.sh >> /var/log/cloudpan/disk-alert.log 2>&1
+* * * * * umask 077; $ROOT/start.sh ensure >> /var/log/cloudpan/watchdog.log 2>&1
 CRON
     crontab "$TMP"
     rm -f "$TMP"

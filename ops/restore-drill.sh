@@ -95,7 +95,7 @@ SNAP_FILES="$(find "$SNAP" -type f | wc -l)"
 echo "快照包含文件数: $SNAP_FILES"
 [ "$SNAP_FILES" -gt 0 ] || { echo "快照为空，判定失败"; exit 1; }
 # 挑一个最小文件实际 rsync 恢复到临时目录，核对内容与校验和
-SAMPLE_REL="$(cd "$SNAP" && find . -type f -printf '%s %P\n' | sort -n | head -1 | cut -d' ' -f2-)"
+SAMPLE_REL="$(cd "$SNAP" && find . -type f -printf '%s %P\n' | sort -n | awk 'NR == 1 { sub(/^[0-9]+ /, ""); first = $0 } END { print first }')"
 [ -n "$SAMPLE_REL" ] || { echo "无法选取样例文件"; exit 1; }
 mkdir -p "$TMP/storage-restore/$(dirname "$SAMPLE_REL")"
 rsync -a "$SNAP/$SAMPLE_REL" "$TMP/storage-restore/$SAMPLE_REL"
