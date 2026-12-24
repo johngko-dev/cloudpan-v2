@@ -8,6 +8,7 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance } from 'vue'
 import { useSession } from '../stores/session'
+import { CUSTOM_APP_ICONS } from './appCustomIcons'
 
 const props = withDefaults(defineProps<{ name: string; size?: number }>(), { size: 24 })
 
@@ -26,7 +27,6 @@ const WIN12_ICONS: Record<string, string> = {
   admin: 'defender.svg',
   office: 'office.png',
   media: 'files/music.png',
-  image: 'files/img.png',
   video: 'files/vidio.png',
   music: 'files/music.png',
   user: 'user.svg',
@@ -60,14 +60,13 @@ const WIN12_ICONS: Record<string, string> = {
   flowchart: 'files/flowchart.svg',     // 流程图
   archive: 'files/zip.svg',             // 压缩包浏览器
   pdfreader: 'files/pdf.svg',           // PDF 阅读器
-  gallery: 'files/picture.png',         // 图库
-  imageedit: 'files/img.png',           // 图片编辑器
   mediacenter: 'files/vidio.png',       // 媒体中心
   folderPlain: 'apps/explorer/folder.svg',
   // fileIcon(win12) 对未知扩展名的兜底名，对应 Windows 的通用文档图标
   file: 'files/none.png',
   // 刻意不登记（仓库内没有合适的 Windows 原生素材，保留自绘 tile）：
   //   book / cad / mail / ps / share / share2 / speedtest / vector / wallpapers / link / star / starFill
+  //   image / gallery / imageedit 已使用 appCustomIcons 重绘的高质感矢量图标，所有主题统一显示。
   //   —— Windows 11 的应用图标本身就是彩色圆角方块，tile 与原生素材混排不违和；
   //      新增素材后再往这里补即可（登记表 + 单一分发点，是本次统一的核心）
 }
@@ -174,6 +173,8 @@ const apps: Record<string, string> = {
   // 品牌 logo（开机/登录/菜单栏）：自由形态云朵，非 tile
   cloud: `<defs><linearGradient id="__G__" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fd0ff"/><stop offset="1" stop-color="#2f86d6"/></linearGradient></defs><path d="M7 18.6a4.4 4.4 0 0 1-.6-8.7 5.7 5.7 0 0 1 11.2 1.2 3.8 3.8 0 0 1-.4 7.5H7z" fill="url(#__G__)"/>`,
 }
+
+Object.assign(apps, CUSTOM_APP_ICONS)
 
 // ---- 单色 UI 图标：描边宽度由 CSS .i-sw { stroke-width: var(--icon-sw) } 按主题控制 ----
 // 子元素自带的 stroke-width 属性（如 info/pause 的加粗笔画）优先于继承，保留强调
