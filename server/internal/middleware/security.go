@@ -134,19 +134,26 @@ func SecurityHeaders() gin.HandlerFunc {
 			// Office 编辑器包在沙箱内渲染 DocsAPI，其余包不强制使用这些来源。
 			host := c.Request.Host
 			proto := "http"
-			if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") { proto = "https" }
+			if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+				proto = "https"
+			}
 			hostOrigin := ""
-			if host != "" && !strings.ContainsAny(host, " ;'\"<>") { hostOrigin = proto + "://" + host }
+			if host != "" && !strings.ContainsAny(host, " ;'\"<>") {
+				hostOrigin = proto + "://" + host
+			}
 			ds := strings.Join(dsOrigins(), " ")
 			net := "'self' " + hostOrigin + " " + ds + " data: blob:"
 			media := "'self' " + hostOrigin + " " + ds + " blob:"
+			// 官方天气插件（weather）在沙箱内直连 Open-Meteo 公共气象接口（服务端返回 ACAO:*）。
+			// 仅精确放行这两个域名的 connect-src，其余沙箱隔离策略不变。
+			wxNet := "https://api.open-meteo.com https://air-quality-api.open-meteo.com"
 			apsp := "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads; " +
 				"default-src " + net + "; " +
 				"script-src " + net + " 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; " +
 				"style-src " + net + " 'unsafe-inline'; " +
 				"img-src " + media + " data:; " +
 				"media-src " + media + "; " +
-				"connect-src " + media + "; " +
+				"connect-src " + media + " " + wxNet + "; " +
 				"font-src " + media + "; " +
 				"worker-src " + net + "; " +
 				"frame-src " + media + "; " +

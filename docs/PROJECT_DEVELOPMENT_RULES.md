@@ -6,7 +6,7 @@
 
 1. **插件源码是私有资产**：所有官方应用插件的源码、资源、构建脚本、构建缓存、签名私钥，只保存在作者母服务器/私有开发工作区（如 `/www/cloudpan-extensions/`、`/www/cloudpan-release/`），**禁止提交、推送、上传到 GitHub 或任何公开仓库/公开文件分享**。
 2. **GitHub 只发布核心**：`github.com/johngko-dev/cloudpan-v2` 只允许包含核心网盘源码、核心文档、核心构建/安装脚本、核心发布清单和必要的核心测试；不包含任何插件源码、插件二进制、插件构建产物、`.cpapp` 包、商店签名私钥、生产数据库/配置/证书。
-3. **插件只分发单文件二进制**：每个插件在私有构建区编译为单个原生可执行文件（`go build -trimpath -ldflags="-s -w"`，内嵌前端 UI 与 `manifest.json`），经 Ed25519 签名后发布到官方应用商店 `https://yun.johngko.com/appstore/v1`（`catalog.json` + `catalog.sig` + `packages/<id>/<version>/<platform>/...`）。用户和母程序都只安装/升级官方签名的插件二进制。
+3. **插件只分发已签名产物（单文件二进制，或“单文件启动器 + 签名资源包”）**：每个插件在私有构建区编译为单个原生可执行文件（`go build -trimpath -ldflags="-s -w"`，内嵌最小兜底 UI 与 `manifest.json`）；大型插件的完整前端/素材可拆为独立 `resources.zip` 资源包，由 `release-plugin.py` 与启动器分别计算大小、SHA-256、Ed25519 签名并发布到官方应用商店 `https://yun.johngko.com/appstore/v1`。资源包源码与插件源码同样只保留在作者私有工作区，禁止上传 GitHub 或任何公开仓库。用户和母程序都只安装/升级官方签名的插件产物。
 4. **母程序与用户程序同一规则**：`yun.johngko.com`（绑定 `110.81.153.109`）是作者私人母网盘 + 官方应用商店，但母程序自身也必须在应用中心按“安装 → 配置/测试 → 保存 → 就绪 → 启停/升级/回滚”的官方插件模式运行，不存在直接加载插件源码或绕过配置状态的特权路径。
 5. **跨工具长期生效**：以后无论更换哪种开发工具、语言、框架或 AI 开发工具，都必须继续遵守“插件源码禁止公开、GitHub 只发核心、插件对外只发已签名单文件二进制”的规则。
 
@@ -26,7 +26,7 @@
 
 ## 4. 发布流程与防泄漏门禁
 
-- **插件发布**：在私有目录修改源码 → 构建单文件二进制 → `release-plugin <id>` 签名并发布 catalog → 母程序应用中心升级 → 真机验证。旧版本产物保留用于回滚。
+- **插件发布**：在私有目录修改源码 → 构建启动器二进制（存在 `resources/` 时自动打包 `resources.zip`）→ `release-plugin <id>` 分别签名并发布 catalog → 母程序应用中心升级 → 真机验证。旧版本产物保留用于回滚。大型插件分发设计见 `docs/PLUGIN_RESOURCE_PACK_DESIGN.md`。
 - **核心发布**：修改核心 → 本地构建/测试（Go 测试、前端构建、关键 E2E）→ 提交后用 `scripts/release-core.sh --release <版本> --push` 做防泄漏扫描、构建校验、生成 `release-artifacts/cloudpan-linux-amd64-v<版本>.tar.gz` 并推送 `github.com/johngko-dev/cloudpan-v2` 与 tag（旧仓库 `johngko-dev/cloudpan` 保持不变）→ 把发布包作为资产上传到对应 GitHub Release，核心在线更新器默认读取 `johngko-dev/cloudpan-v2` 的最新 Release 完成升级。
 - **防泄漏检查必须阻断**：`extensions/`、根级 `plugins/` 插件源码目录、`*.cpapp`、`.key`/证书私钥、插件 ELF 二进制、`server/data/`、`env.local`、构建缓存、数据库导出、代理解密后凭据/令牌；任何一项出现在待提交文件或被 Git 跟踪文件中，`release-core.sh` 必须中止。
 - 推送 GitHub 和下载海外资源使用用户提供的 HTTP 代理（凭据仅存于用户偏好记忆/环境，不写入仓库文件、不打印日志）。GitHub 凭据仅通过环境变量或受保护的服务器凭据文件临时注入，不落入提交历史。

@@ -159,7 +159,12 @@ func (s *Service) startPluginProc(id, version string) (*pluginProc, error) {
 	}
 	dataDir := filepath.Join(s.DataDir, "plugins", id)
 	_ = os.MkdirAll(dataDir, 0o700)
-	cmd := exec.Command(bin, "--socket", sock, "--app-id", id, "--data-dir", dataDir)
+	args := []string{"--socket", sock, "--app-id", id, "--data-dir", dataDir}
+	resDir := filepath.Join(s.AppDir(id, version), "resources")
+	if st, err := os.Stat(resDir); err == nil && st.IsDir() {
+		args = append(args, "--resources-dir", resDir)
+	}
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = dataDir
 	cmd.Stdout = logf
 	cmd.Stderr = logf

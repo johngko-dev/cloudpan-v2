@@ -22,6 +22,7 @@ const (
 	DefaultStoreURL   = "https://yun.johngko.com/appstore/v1"
 	MaxCatalogBytes   = 4 << 20
 	MaxPackageBytes   = 150 << 20
+	MaxResourceBytes  = 512 << 20
 )
 
 type Service struct {
@@ -161,6 +162,11 @@ func (s *Service) verifyCatalog(raw, sig []byte, sigText string) (Catalog, error
 		}
 		if len(e.SHA256) != 64 || strings.TrimSpace(e.Signature) == "" {
 			return cat, fmt.Errorf("应用 %s 缺少完整性信息", e.ID)
+		}
+		if e.ResourceURL != "" {
+			if strings.HasPrefix(e.ResourceURL, "/") || strings.Contains(e.ResourceURL, "..") || e.ResourceSize <= 0 || len(e.ResourceSHA256) != 64 || strings.TrimSpace(e.ResourceSignature) == "" {
+				return cat, fmt.Errorf("应用 %s 资源包声明非法", e.ID)
+			}
 		}
 	}
 	return cat, nil

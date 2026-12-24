@@ -69,33 +69,42 @@ type Manifest struct {
 	Changelog     string        `json:"changelog,omitempty"`
 	Platform      string        `json:"platform,omitempty"`
 	ConfigSchema  *ConfigSchema `json:"configSchema,omitempty"`
+	// Resource 可选插件资源包（大型前端/素材与启动器二进制分离分发）。
+	ResourceURL       string `json:"resourceUrl,omitempty"`
+	ResourceSize      int64  `json:"resourceSize,omitempty"`
+	ResourceSHA256    string `json:"resourceSha256,omitempty"`
+	ResourceSignature string `json:"resourceSignature,omitempty"`
 }
 
 // CatalogEntry 商店目录中的一个可安装版本。
 type CatalogEntry struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Summary      string        `json:"summary,omitempty"`
-	Version      string        `json:"version"`
-	HostAPI      string        `json:"hostApi"`
-	MinCore      string        `json:"minCore,omitempty"`
-	Runtime      string        `json:"runtime"`
-	Entry        string        `json:"entry"`
-	Icon         string        `json:"icon,omitempty"`
-	IconKey      string        `json:"iconKey,omitempty"`
-	FeatureKey   string        `json:"featureKey,omitempty"`
-	Window       Window        `json:"window"`
-	Permissions  []string      `json:"permissions"`
-	FileHandlers []FileHandler `json:"fileHandlers,omitempty"`
-	Privileged   bool          `json:"privileged,omitempty"`
-	Changelog    string        `json:"changelog,omitempty"`
-	Platform     string        `json:"platform,omitempty"`
-	ConfigSchema *ConfigSchema `json:"configSchema,omitempty"`
-	PackageURL   string        `json:"packageUrl"`
-	Size         int64         `json:"size"`
-	SHA256       string        `json:"sha256"`
-	Signature    string        `json:"signature"`
-	PublishedAt  string        `json:"publishedAt,omitempty"`
+	ID                string        `json:"id"`
+	Name              string        `json:"name"`
+	Summary           string        `json:"summary,omitempty"`
+	Version           string        `json:"version"`
+	HostAPI           string        `json:"hostApi"`
+	MinCore           string        `json:"minCore,omitempty"`
+	Runtime           string        `json:"runtime"`
+	Entry             string        `json:"entry"`
+	Icon              string        `json:"icon,omitempty"`
+	IconKey           string        `json:"iconKey,omitempty"`
+	FeatureKey        string        `json:"featureKey,omitempty"`
+	Window            Window        `json:"window"`
+	Permissions       []string      `json:"permissions"`
+	FileHandlers      []FileHandler `json:"fileHandlers,omitempty"`
+	Privileged        bool          `json:"privileged,omitempty"`
+	Changelog         string        `json:"changelog,omitempty"`
+	Platform          string        `json:"platform,omitempty"`
+	ConfigSchema      *ConfigSchema `json:"configSchema,omitempty"`
+	PackageURL        string        `json:"packageUrl"`
+	Size              int64         `json:"size"`
+	SHA256            string        `json:"sha256"`
+	Signature         string        `json:"signature"`
+	ResourceURL       string        `json:"resourceUrl,omitempty"`
+	ResourceSize      int64         `json:"resourceSize,omitempty"`
+	ResourceSHA256    string        `json:"resourceSha256,omitempty"`
+	ResourceSignature string        `json:"resourceSignature,omitempty"`
+	PublishedAt       string        `json:"publishedAt,omitempty"`
 }
 
 type Catalog struct {
@@ -108,7 +117,8 @@ func (e CatalogEntry) Manifest() Manifest {
 	return Manifest{SchemaVersion: 1, ID: e.ID, Name: e.Name, Summary: e.Summary, Version: e.Version, HostAPI: e.HostAPI, MinCore: e.MinCore,
 		Runtime: e.Runtime, Entry: e.Entry, Icon: e.Icon, IconKey: e.IconKey, FeatureKey: e.FeatureKey, Window: e.Window,
 		Permissions: e.Permissions, FileHandlers: e.FileHandlers, Privileged: e.Privileged, Changelog: e.Changelog,
-		Platform: e.Platform, ConfigSchema: e.ConfigSchema}
+		Platform: e.Platform, ConfigSchema: e.ConfigSchema, ResourceURL: e.ResourceURL, ResourceSize: e.ResourceSize,
+		ResourceSHA256: e.ResourceSHA256, ResourceSignature: e.ResourceSignature}
 }
 
 var idRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,47}$`)
@@ -166,6 +176,15 @@ func ValidateManifest(m *Manifest) error {
 	}
 	if m.Platform == "" {
 		m.Platform = "linux-amd64"
+	}
+	hasRes := m.ResourceURL != "" || m.ResourceSize > 0 || m.ResourceSHA256 != "" || m.ResourceSignature != ""
+	if hasRes {
+		if m.ResourceURL == "" || m.ResourceSize <= 0 || len(m.ResourceSHA256) != 64 || strings.TrimSpace(m.ResourceSignature) == "" {
+			return fmt.Errorf("资源包完整性信息不完整")
+		}
+		if strings.HasPrefix(m.ResourceURL, "/") || strings.Contains(m.ResourceURL, "..") {
+			return fmt.Errorf("资源包路径非法")
+		}
 	}
 	if err := validateConfigSchema(m.ConfigSchema); err != nil {
 		return err

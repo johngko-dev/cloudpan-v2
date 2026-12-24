@@ -1,5 +1,5 @@
 <template>
-  <div class="wg-card wg-item wg-wx">
+  <div v-if="weatherEnabled" class="wg-card wg-item wg-wx">
     <p class="wg-tit">天气
       <span class="wx-right">
         <button class="wx-refresh" title="刷新" @click="store.refresh()"><AppIcon name="refresh" :size="12" /></button>
@@ -56,13 +56,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import AppIcon from '../../../components/AppIcon.vue'
 import { useWeatherStore, AUTO_CITY } from '../../../stores/weather'
 import { CITIES } from '../../../utils/weather'
+import { hasApp } from '../../../stores/apps'
 
 // 数据源 = 共享 weather store（城市与桌面天气卡/日历天气条全局同步，30min TTL）
 const store = useWeatherStore()
+const weatherEnabled = computed(() => hasApp('weather'))
 // 下拉 = 模式（自动/手动）+ 手动城市名；选具体城市即切 manual（与桌面卡/日历条全局同步）
 function onSel(v: string) {
   if (v === AUTO_CITY) store.setMode('auto')
@@ -89,7 +91,8 @@ const aqiColor = computed(() => {
   if (a <= 300) return '#af52de'
   return '#7d2a2a'
 })
-onMounted(() => { store.load() })
+onMounted(() => { if (weatherEnabled.value) store.load() })
+watch(weatherEnabled, on => { if (on) store.load() })
 </script>
 
 <style scoped>

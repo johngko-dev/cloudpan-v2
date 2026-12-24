@@ -164,4 +164,46 @@ export const CUSTOM_APP_ICONS: Record<string, string> = {
 </g>
 
 </g>`,
+  weather: `<g transform="scale(0.1875)">
+<defs>
+<linearGradient id="__G__" x1="16" y1="8" x2="112" y2="122" gradientUnits="userSpaceOnUse"><stop stop-color="#38BDF8"/><stop offset=".55" stop-color="#3B82F6"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient>
+<radialGradient id="__G__hl" cx="34" cy="20" r="96" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".36"/><stop offset=".55" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="__H__" x1="64" y1="5" x2="64" y2="123" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".18"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>
+<radialGradient id="__G__sun" cx="46" cy="38" r="34" gradientUnits="userSpaceOnUse"><stop stop-color="#FFF4B8"/><stop offset=".55" stop-color="#FDE047"/><stop offset="1" stop-color="#F59E0B"/></radialGradient>
+<linearGradient id="__G__cloud" x1="46" y1="50" x2="90" y2="98" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#DBEAFE"/></linearGradient>
+<linearGradient id="__G__rain" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#BAE6FD"/><stop offset="1" stop-color="#38BDF8"/></linearGradient>
+</defs>
+<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__G__)"/>
+<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__G__hl)"/>
+<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__H__)"/>
+<rect x="5.75" y="5.75" width="116.5" height="116.5" rx="26.25" fill="none" stroke="#fff" stroke-opacity=".26" stroke-width="1.5"/>
+<g stroke="#FDE68A" stroke-width="5.5" stroke-linecap="round"><path d="M39 14v9M39 53v9M18 38h9M51 38h9M24.1 23.1l6.4 6.4M47.5 46.5l6.4 6.4M53.9 23.1l-6.4 6.4M30.5 46.5l-6.4 6.4"/></g>
+<circle cx="39" cy="38" r="17" fill="url(#__G__sun)"/>
+<circle cx="33.5" cy="32" r="6" fill="#fff" opacity=".28"/>
+<path d="M42 95h40.5c11.9 0 20.5-7.8 20.5-18.4 0-9.8-7.6-17.2-17.8-18.1-3.5-10.3-12.6-17.5-23.8-17.5-12.2 0-22.2 8.3-24.8 19.7C26.7 62.1 20 69.1 20 78.1 20 87.9 29.1 95 42 95Z" fill="#1D4ED8" opacity=".22"/>
+<path d="M42 92h40.5c11.9 0 20.5-7.8 20.5-18.4 0-9.8-7.6-17.2-17.8-18.1-3.5-10.3-12.6-17.5-23.8-17.5-12.2 0-22.2 8.3-24.8 19.7C26.7 59.1 20 66.1 20 75.1 20 84.9 29.1 92 42 92Z" fill="url(#__G__cloud)"/>
+<path d="M42 88h38c8 0 14.5-4.5 16.5-11.5" fill="none" stroke="#fff" stroke-opacity=".65" stroke-width="2.2" stroke-linecap="round"/>
+<g stroke="url(#__G__rain)" stroke-width="5" stroke-linecap="round"><path d="M42 102l-3 9M57 102l-3 9M72 102l-3 9"/></g>
+</g>`,
+  premiere: `<g transform="scale(0.1875)">
+<defs>
+<linearGradient id="__G__" x1="14" y1="8" x2="116" y2="122" gradientUnits="userSpaceOnUse"><stop stop-color="#A78BFA"/><stop offset=".48" stop-color="#7C3AED"/><stop offset="1" stop-color="#3B0F86"/></linearGradient>
+<radialGradient id="__G__hl" cx="36" cy="22" r="96" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".38"/><stop offset=".55" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="__G__frame" x1="24" y1="36" x2="104" y2="96" gradientUnits="userSpaceOnUse"><stop stop-color="#24124D"/><stop offset="1" stop-color="#120A2B"/></linearGradient>
+<linearGradient id="__G__play" x1="50" y1="42" x2="88" y2="88" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#DDD6FE"/></linearGradient>
+<linearGradient id="__G__accent" x1="24" y1="102" x2="104" y2="102" gradientUnits="userSpaceOnUse"><stop stop-color="#F0ABFC"/><stop offset=".5" stop-color="#C4B5FD"/><stop offset="1" stop-color="#67E8F9"/></linearGradient>
+</defs>
+<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__G__)"/>
+<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__G__hl)"/>
+<rect x="5.75" y="5.75" width="116.5" height="116.5" rx="26.25" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/>
+<rect x="20" y="30" width="88" height="62" rx="12" fill="url(#__G__frame)"/>
+<rect x="20.75" y="30.75" width="86.5" height="60.5" rx="11.25" fill="none" stroke="#C4B5FD" stroke-opacity=".35" stroke-width="1.5"/>
+<g fill="#C4B5FD" opacity=".9"><rect x="29" y="37" width="11" height="7" rx="2"/><rect x="45" y="37" width="11" height="7" rx="2"/><rect x="61" y="37" width="11" height="7" rx="2"/><rect x="77" y="37" width="11" height="7" rx="2"/><rect x="93" y="37" width="6" height="7" rx="2"/><rect x="29" y="78" width="11" height="7" rx="2"/><rect x="45" y="78" width="11" height="7" rx="2"/><rect x="61" y="78" width="11" height="7" rx="2"/><rect x="77" y="78" width="11" height="7" rx="2"/><rect x="93" y="78" width="6" height="7" rx="2"/></g>
+<circle cx="64" cy="61" r="23" fill="#8B5CF6" opacity=".22"/>
+<path d="M55 45.8c0-2.4 2.6-3.9 4.7-2.7l24 13.5c2.1 1.2 2.1 4.2 0 5.4l-24 13.5c-2.1 1.2-4.7-.3-4.7-2.7V45.8Z" fill="url(#__G__play)"/>
+<rect x="20" y="99" width="88" height="7" rx="3.5" fill="#0F0824" opacity=".55"/>
+<rect x="26" y="99" width="34" height="7" rx="3.5" fill="url(#__G__accent)"/>
+<rect x="66" y="99" width="16" height="7" rx="3.5" fill="#F0ABFC" opacity=".85"/>
+<circle cx="101" cy="102.5" r="4.5" fill="#fff"/>
+</g>`,
 }

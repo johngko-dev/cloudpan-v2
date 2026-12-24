@@ -30,19 +30,22 @@ type manifestMeta struct {
 }
 
 type server struct {
-	ui       fs.FS
-	manifest []byte
-	meta     manifestMeta
-	mu       sync.RWMutex
-	config   map[string]any
+	ui        fs.FS
+	resources fs.FS
+	manifest  []byte
+	meta      manifestMeta
+	mu        sync.RWMutex
+	config    map[string]any
 }
 
 // Main 启动插件 sidecar（由每个插件自己的 main 调用，传入嵌入的 UI 与 manifest.json）。
+// 可选资源包目录通过核心的 --resources-dir 传入；资源包中的文件优先于二进制内嵌 UI。
 func Main(ui fs.FS, manifest []byte) {
-	var sock, appID, dataDir string
+	var sock, appID, dataDir, resourcesDir string
 	flag.StringVar(&sock, "socket", "", "unix socket path")
 	flag.StringVar(&appID, "app-id", "", "plugin id")
 	flag.StringVar(&dataDir, "data-dir", "", "plugin data dir")
+	flag.StringVar(&resourcesDir, "resources-dir", "", "optional plugin resource pack dir")
 	flag.Parse()
 	if sock == "" {
 		log.Fatal("pluginsdk: --socket is required")
@@ -58,6 +61,11 @@ func Main(ui fs.FS, manifest []byte) {
 		_ = os.MkdirAll(dataDir, 0o700)
 	}
 	s := &server{ui: ui, manifest: manifest, meta: m}
+	if resourcesDir != "" {
+		if st, err := os.Stat(resourcesDir); err == nil && st.IsDir() {
+			s.resources = os.DirFS(resourcesDir)
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__cp/health", s.health)
 	mux.HandleFunc("/__cp/manifest", s.manifestHandler)
@@ -295,6 +303,15 @@ func contentType(name string) string {
 	return "application/octet-stream"
 }
 
+func (s *server) readAsset(rel string) ([]byte, error) {
+	if s.resources != nil {
+		if data, err := fs.ReadFile(s.resources, rel); err == nil {
+			return data, nil
+		}
+	}
+	return fs.ReadFile(s.ui, rel)
+}
+
 func (s *server) static(w http.ResponseWriter, r *http.Request) {
 	clean := path.Clean("/" + r.URL.Path)
 	rel := strings.TrimPrefix(clean, "/")
@@ -305,11 +322,11 @@ func (s *server) static(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := fs.ReadFile(s.ui, rel)
+	data, err := s.readAsset(rel)
 	if err != nil {
 		// SPA fallback for paths without extension
 		if !strings.Contains(path.Base(rel), ".") {
-			if idx, e2 := fs.ReadFile(s.ui, "index.html"); e2 == nil {
+			if idx, e2 := s.readAsset("index.html"); e2 == nil {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				_, _ = w.Write(idx)
 				return

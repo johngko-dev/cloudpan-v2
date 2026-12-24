@@ -25,8 +25,10 @@ import (
 )
 
 const (
-	MaxUnpackedBytes = 350 << 20
-	MaxPackageFiles  = 20000
+	MaxUnpackedBytes         = 350 << 20
+	MaxResourceUnpackedBytes = 800 << 20
+	MaxPackageFiles          = 20000
+	MaxResourceFiles         = 50000
 )
 
 type InstalledView struct {
@@ -99,10 +101,28 @@ func (s *Service) Install(ctx context.Context, id, version string, userID uint) 
 	if err := s.Verify(data, e.Signature); err != nil {
 		return nil, fmt.Errorf("应用包签名无效: %w", err)
 	}
-	return s.installVerifiedBytes(data, e, userID)
+	var resData []byte
+	if e.ResourceURL != "" {
+		resURL := s.StoreURL + "/" + strings.TrimLeft(e.ResourceURL, "/")
+		resData, err = s.getBytes(ctx, resURL, MaxResourceBytes)
+		if err != nil {
+			return nil, fmt.Errorf("下载插件资源包失败: %w", err)
+		}
+		if e.ResourceSize > 0 && int64(len(resData)) != e.ResourceSize {
+			return nil, fmt.Errorf("插件资源包大小不一致")
+		}
+		resSum := sha256.Sum256(resData)
+		if !strings.EqualFold(hex.EncodeToString(resSum[:]), e.ResourceSHA256) {
+			return nil, fmt.Errorf("插件资源包 SHA-256 不一致")
+		}
+		if err := s.Verify(resData, e.ResourceSignature); err != nil {
+			return nil, fmt.Errorf("插件资源包签名无效: %w", err)
+		}
+	}
+	return s.installVerifiedBytes(data, resData, e, userID)
 }
 
-func (s *Service) installVerifiedBytes(data []byte, e CatalogEntry, userID uint) (*InstalledView, error) {
+func (s *Service) installVerifiedBytes(data, resData []byte, e CatalogEntry, userID uint) (*InstalledView, error) {
 	platform := e.Platform
 	if platform == "" {
 		platform = "linux-amd64"
@@ -140,6 +160,15 @@ func (s *Service) installVerifiedBytes(data []byte, e CatalogEntry, userID uint)
 	}
 	if err := s.ValidatePluginBinary(binPath, e); err != nil {
 		return nil, err
+	}
+	if len(resData) > 0 {
+		resDir := filepath.Join(tmpDir, "resources")
+		if err := os.MkdirAll(resDir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := safeUnzip(resData, resDir, MaxResourceFiles, MaxResourceUnpackedBytes); err != nil {
+			return nil, fmt.Errorf("插件资源包解压失败: %w", err)
+		}
 	}
 	finalDir := s.AppDir(e.ID, e.Version)
 	if old, err := os.Stat(finalDir); err == nil && old.IsDir() {
@@ -192,12 +221,12 @@ func (s *Service) installVerifiedBytes(data []byte, e CatalogEntry, userID uint)
 	return s.GetInstalled(e.ID)
 }
 
-func safeUnzip(data []byte, dest string) error {
+func safeUnzip(data []byte, dest string, maxFiles int, maxUnpacked uint64) error {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return fmt.Errorf("应用包不是有效 ZIP: %w", err)
 	}
-	if len(zr.File) == 0 || len(zr.File) > MaxPackageFiles {
+	if len(zr.File) == 0 || len(zr.File) > maxFiles {
 		return fmt.Errorf("应用包文件数量非法")
 	}
 	var total uint64
@@ -220,7 +249,7 @@ func safeUnzip(data []byte, dest string) error {
 		}
 		seen[name] = true
 		total += f.UncompressedSize64
-		if total > MaxUnpackedBytes {
+		if total > maxUnpacked {
 			return fmt.Errorf("解压后体积超过限制")
 		}
 		outPath := filepath.Join(dest, filepath.FromSlash(name))

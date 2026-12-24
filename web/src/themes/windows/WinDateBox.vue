@@ -22,9 +22,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { dayInfo, type DayInfo } from '../../utils/lunar'
 import { useWeatherStore } from '../../stores/weather'
+import { hasApp } from '../../stores/apps'
 
 defineProps<{ shown: boolean; left?: number }>()
 
@@ -66,7 +67,9 @@ const cells = computed(() => {
 
 // 天气条（共享 store；面板打开=组件挂载，load() 带 30min TTL）
 const weather = useWeatherStore()
+const weatherEnabled = computed(() => hasApp('weather'))
 const wxText = computed(() => {
+  if (!weatherEnabled.value) return ''
   if (weather.status === 'loading') return '获取天气中…'
   if (weather.status === 'error') return '天气暂不可用'
   if (weather.status !== 'ok') return ''
@@ -76,5 +79,6 @@ const wxText = computed(() => {
   const etc = weather.isCountry ? ` 等${weather.places.length}城` : ''
   return `${c.icon} ${c.temp}° ${c.desc}${hl} · ${weather.cityName}${etc}`
 })
-onMounted(() => { weather.load() })
+onMounted(() => { if (weatherEnabled.value) weather.load() })
+watch(weatherEnabled, on => { if (on) weather.load() })
 </script>

@@ -1,7 +1,7 @@
 <template>
   <!-- 桌面天气卡：各主题桌面右上角（中等卡片：当前天气 + 体感/风/湿度 + 5 天预报）；
        数据走共享 weather store（与日历天气条/小组件 WxCard 城市同步，30min TTL） -->
-  <div class="wx-widget" @mousedown.stop @contextmenu.stop @click.stop>
+  <div v-if="weatherEnabled" class="wx-widget" @mousedown.stop @contextmenu.stop @click.stop>
     <div class="wxw-head">
       <span class="wxw-city"
         :title="store.isCountry ? 'IP 定位到国家级，显示主要城市' : (store.locInfo?.fallback ? '无法自动定位，显示所选城市' : '')">{{ store.cityName }}</span>
@@ -55,12 +55,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useWeatherStore, AUTO_CITY } from '../stores/weather'
 import { CITIES } from '../utils/weather'
+import { hasApp } from '../stores/apps'
 
 const store = useWeatherStore()
+// 天气已插件化：仅当官方商店的 weather 插件已安装并就绪时才显示桌面天气卡
+const weatherEnabled = computed(() => hasApp('weather'))
 // 下拉 = 模式（自动/手动）+ 手动城市名；选具体城市即切 manual 模式（store 持久化，跨组件同步）
 function onSel(v: string) {
   if (v === AUTO_CITY) store.setMode('auto')
@@ -87,7 +90,8 @@ const aqiColor = computed(() => {
   if (a <= 300) return '#af52de'
   return '#7d2a2a'
 })
-onMounted(() => { store.load() })
+onMounted(() => { if (weatherEnabled.value) store.load() })
+watch(weatherEnabled, on => { if (on) store.load() })
 </script>
 
 <style scoped>

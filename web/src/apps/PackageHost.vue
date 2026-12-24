@@ -30,6 +30,7 @@
 // 3) 文件、偏好、通知与窗口控制全部经 MessageChannel RPC，由宿主按会话权限白名单执行。
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { appStoreApi, fsApi, settingsApi, type PackageManifest, type Policy } from '../api/modules'
+import { get } from '../api/http'
 import { requestFilePick, saveBlob } from '../webapp/bridge'
 import { useWindows } from '../stores/windows'
 import { useToast } from '../stores/dialog'
@@ -165,6 +166,10 @@ async function handleRpc(method: string, params: any): Promise<any> {
       if (!def || !appstate.isAvailable(def.feature || '')) throw new Error('应用未安装或当前账号不可用')
       await windows.open(id, params.props || null)
       return true
+    }
+    case 'weather.locate': {
+      if (!allowed.has('weather.read')) throw new Error('应用无天气定位权限')
+      return await get('/weather/locate')
     }
     default:
       throw new Error('宿主未授权该操作：' + method)
