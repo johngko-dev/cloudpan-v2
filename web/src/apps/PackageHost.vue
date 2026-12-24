@@ -1,0 +1,241 @@
+<template>
+  <div class="pkg-host">
+    <iframe
+      v-if="frameSrc"
+      ref="frameEl"
+      class="pkg-frame"
+      :src="frameSrc"
+      :title="manifest?.name || appId"
+      sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock"
+      allow="fullscreen; clipboard-write; clipboard-read"
+      @load="onFrameLoad"
+    />
+    <div v-else-if="error" class="pkg-state">
+      <div class="pkg-state-ico">!</div>
+      <div class="pkg-state-title">「{{ appId }}」暂时无法启动</div>
+      <div class="pkg-state-desc">{{ error }}</div>
+      <button class="btn primary" @click="init">重试</button>
+    </div>
+    <div v-else class="pkg-state">
+      <div class="pkg-spinner"></div>
+      <div class="pkg-state-desc">正在为应用创建隔离会话…</div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+// 商店应用隔离运行容器：
+// 1) 向宿主申请 cpa_ 短时会话，绝不把登录 JWT 交给应用；
+// 2) iframe 启用 sandbox 且不含 allow-same-origin → opaque origin，无法读取宿主 DOM/Cookie/存储；
+// 3) 文件、偏好、通知与窗口控制全部经 MessageChannel RPC，由宿主按会话权限白名单执行。
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { appStoreApi, fsApi, settingsApi, type PackageManifest, type Policy } from '../api/modules'
+import { requestFilePick, saveBlob } from '../webapp/bridge'
+import { useWindows } from '../stores/windows'
+import { useToast } from '../stores/dialog'
+import { useAppState } from '../stores/appstate'
+import { appDef } from '../stores/apps'
+
+const props = defineProps<{ winId: number; props: any; appId: string }>()
+const windows = useWindows()
+const toast = useToast()
+const appstate = useAppState()
+
+const manifest = ref<PackageManifest | null>(null)
+const sid = ref('')
+const error = ref('')
+const frameEl = ref<HTMLIFrameElement | null>(null)
+let channel: MessageChannel | null = null
+let loadSeq = 0
+
+const primary = computed(() => {
+  const f = props.props || null
+  return f && f.policyId && f.path ? f : null
+})
+const safeRaw = (pid: number, path: string) => `/api/fs/raw?policyId=${pid}&path=${encodeURIComponent(path)}&t=${encodeURIComponent(sid.value)}`
+
+function encodeBoot(obj: any) {
+  const bytes = new TextEncoder().encode(JSON.stringify(obj || {}))
+  let bin = ''
+  bytes.forEach(b => { bin += String.fromCharCode(b) })
+  return btoa(bin)
+}
+
+const frameSrc = computed(() => {
+  if (!sid.value || !manifest.value) return ''
+  const entry = (manifest.value.entry || 'index.html').replace(/^\/+/, '')
+  const p = new URLSearchParams()
+  p.set('winId', String(props.winId))
+  const f = primary.value
+  const boot: any = {}
+  if (f) {
+    boot.policyId = f.policyId
+    boot.path = f.path
+    boot.name = f.name || ''
+    boot.ext = (f.ext || '').toLowerCase()
+  }
+  p.set('boot', encodeBoot(boot))
+  if (f) {
+    p.set('action', 'open'); p.set('pid', String(f.policyId)); p.set('path', f.path)
+    p.set('name', f.name || ''); p.set('ext', (f.ext || '').toLowerCase())
+    p.set('url', safeRaw(f.policyId, f.path))
+  }
+  return `/api/appstore/content/${encodeURIComponent(sid.value)}/${entry}?${p.toString()}`
+})
+
+let pickQueue: any[] = []
+function emitEvent(name: string, data: any) {
+  channel?.port1.postMessage({ type: 'cp:event', name, data })
+}
+
+async function handleRpc(method: string, params: any): Promise<any> {
+  const m = manifest.value
+  const allowed = new Set(m?.permissions || [])
+  switch (method) {
+    case 'file.pick': {
+      if (!allowed.has('fs.pick') && !allowed.has('fs.read')) throw new Error('应用无文件选择权限')
+      const r = await requestFilePick({ title: params.title || '选择文件', filter: params.filter || null, folder: !!params.folder, initial: {} })
+      if (!r) return null
+      const out: any = { policyId: r.policyId, path: r.path, name: r.name, ext: r.ext, size: r.size }
+      out.url = params.folder ? '' : safeRaw(r.policyId, r.path)
+      return out
+    }
+    case 'file.saveAs': {
+      if (!allowed.has('fs.write')) throw new Error('应用无文件写入权限')
+      const r = await requestFilePick({ title: params.title || '保存文件', folder: true })
+      if (!r) return false
+      const blob = params.blob
+      if (!blob || !(blob instanceof Blob) || blob.size === 0) return true
+      const name = String(params.name || 'untitled').replace(/[\\/]/g, '_')
+      const dir = (r.path || '').replace(/\/+$/, '')
+      await saveBlob(r.policyId, (dir ? dir + '/' : '') + name, blob)
+      toast.show(`已保存 ${name}`, 'success')
+      return true
+    }
+    case 'file.save': {
+      if (!allowed.has('fs.write')) throw new Error('应用无文件写入权限')
+      const blob = params.blob
+      if (!blob || !(blob instanceof Blob)) return false
+      const target = typeof params.target === 'string' ? { path: params.target } : (params.target || {})
+      const cur = params.file || {}
+      let pid = Number(target.policyId) || Number(cur.policyId) || 0
+      if (!pid) {
+        const ps: Policy[] = await fsApi.policies()
+        pid = ps[0]?.id || 0
+      }
+      if (!pid) throw new Error('没有可用云盘')
+      const path = target.path || cur.path || ''
+      await saveBlob(pid, path, blob)
+      return true
+    }
+    case 'storage.get': {
+      const key = `app.${props.appId}.${String(params.key || '')}`
+      const got: any = await settingsApi.get([key])
+      const raw = got && got[key]
+      if (raw == null) return null
+      try { return JSON.parse(raw) } catch { return raw }
+    }
+    case 'storage.set': {
+      const key = `app.${props.appId}.${String(params.key || '')}`
+      await settingsApi.set(key, JSON.stringify(params.val))
+      return params.val
+    }
+    case 'ui.toast': {
+      toast.show(String(params.text || ''), params.kind === 'error' ? 'error' : params.kind === 'success' ? 'success' : 'info')
+      return true
+    }
+    case 'ui.close': {
+      windows.close(props.winId)
+      return true
+    }
+    case 'ui.title': {
+      windows.setTitle(props.winId, String(params.title || '应用'))
+      return true
+    }
+    case 'ui.open': {
+      const id = String(params.appId || '')
+      const def = appDef(id)
+      if (!def || !appstate.isAvailable(def.feature || '')) throw new Error('应用未安装或当前账号不可用')
+      await windows.open(id, params.props || null)
+      return true
+    }
+    default:
+      throw new Error('宿主未授权该操作：' + method)
+  }
+}
+
+function onChannelMessage(ev: MessageEvent) {
+  const d = ev.data || {}
+  if (d.type === 'cp:ready') return
+  if (d.type === 'cp:rpc') {
+    const id = d.id
+    Promise.resolve().then(() => handleRpc(d.method, d.params || {})).then(result => {
+      channel?.port1.postMessage({ type: 'cp:rpc', id, ok: true, result })
+    }).catch(e => {
+      channel?.port1.postMessage({ type: 'cp:rpc', id, ok: false, error: e?.message || String(e) })
+    })
+  }
+}
+
+function postOpenFiles() {
+  // picasa 灯箱同类翻页：使用安全的 cpa_ 资源 URL，旧 addOpenFiles 通道在包内经 SDK 转事件
+  const list = Array.isArray(props.props?.list) ? props.props.list : []
+  if (props.appId !== 'picasa' || !list.length || !sid.value || !frameEl.value?.contentWindow) return
+  const items = list.filter((x: any) => x && x.policyId && x.path).map((x: any) => ({
+    policyId: x.policyId, path: x.path, name: x.name, ext: (x.ext || '').toLowerCase(), url: safeRaw(x.policyId, x.path)
+  }))
+  if (!items.length) return
+  const cur = primary.value
+  const curItem = cur ? items.find((x: any) => x.path === cur.path) : null
+  const expand = curItem ? items.map((x: any) => ({ ...x, default: x === curItem })) : items
+  frameEl.value.contentWindow.postMessage({ action: 'addOpenFiles', files: [curItem ? { ...curItem, expandFiles: expand } : { expandFiles: expand }] }, '*')
+  emitEvent('addOpenFiles', { files: expand })
+}
+
+let didReady = false
+function onFrameLoad() {
+  if (!frameEl.value?.contentWindow) return
+  if (didReady) return
+  didReady = true
+  channel = new MessageChannel()
+  channel.port1.onmessage = onChannelMessage
+  channel.port1.start?.()
+  frameEl.value.contentWindow.postMessage({ type: 'cp:init', appId: props.appId, winId: props.winId }, '*', [channel.port2])
+  window.setTimeout(postOpenFiles, 120)
+}
+
+async function init() {
+  const seq = ++loadSeq
+  error.value = ''; manifest.value = null; sid.value = ''; didReady = false
+  channel?.port1.close(); channel = null
+  try {
+    const s = await appStoreApi.createSession(props.appId)
+    if (seq !== loadSeq) return
+    manifest.value = s.manifest
+    sid.value = s.sid
+    if (!props.props?.appTitle) windows.setTitle(props.winId, s.manifest?.name || props.appId)
+  } catch (e: any) {
+    if (seq !== loadSeq) return
+    const msg = e?.message || '无法创建应用会话'
+    error.value = /403|无权|禁用|未安装|过期/.test(msg) ? msg : `请确认应用已安装且处于启用状态。${msg}`
+  }
+}
+
+watch(() => props.appId, init)
+init().catch(() => {})
+onBeforeUnmount(() => {
+  loadSeq++
+  channel?.port1.close(); channel = null
+})
+</script>
+
+<style scoped>
+.pkg-host { display: flex; flex: 1; min-height: 0; background: #fff; position: relative; }
+.pkg-frame { flex: 1; width: 100%; height: 100%; border: none; background: #fff; }
+.pkg-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 30px; color: var(--text-2); font-size: 13px; text-align: center; }
+.pkg-state-ico { width: 42px; height: 42px; border-radius: 50%; background: #fee2e2; color: #b91c1c; display: grid; place-items: center; font-weight: 800; font-size: 22px; }
+.pkg-state-title { font-size: 15px; font-weight: 600; color: var(--text-1); }
+.pkg-state-desc { max-width: 420px; line-height: 1.6; }
+.pkg-spinner { width: 28px; height: 28px; border: 3px solid var(--stroke-b); border-top-color: #2563eb; border-radius: 50%; animation: pkgspin .8s linear infinite; }
+@keyframes pkgspin { to { transform: rotate(360deg); } }
+</style>
