@@ -1,6 +1,6 @@
 # CloudPan 大型插件“单文件启动器 + 签名资源包”分发与调用设计
 
-> 适用范围：CloudPan 官方应用插件（特别是 Premiere 视频剪辑、Office 编辑器及其他体积较大的前端/素材型插件）。
+> 适用范围：CloudPan 官方应用插件（特别是云幕剪辑 CloudMuse Studio `yunmu`、Office 编辑器及其他体积较大的前端/素材型插件）。
 > 适用范围长期约束：插件源码与资源包源码只保留在作者私有开发工作区，禁止上传 GitHub 或任何公开仓库；对外只通过官方应用商店分发签名后的产物。
 
 ## 1. 背景与目标
@@ -227,3 +227,24 @@ bash scripts/release-core.sh --release <version> --push
 3. **启动器瘦身**：将 `pluginsdk` 最小运行时保持在 3–8 MB 量级，把非必要调试/遥测能力移出；
 4. **跨平台**：`catalog` 条目按 `platform` 提供 `linux-amd64`/`windows-amd64`/`linux-arm64` 启动器与对应资源包（资源包可跨平台共享同一份）；
 5. **可观测性**：在插件健康检查中上报资源来源（external/fallback）与资源版本，便于应用中心展示“资源包已就绪/兜底模式”。
+
+
+## 13. Vue 构建型插件（云幕剪辑 yunmu）的构建与资源包
+
+`yunmu` 是首个完整采用 Vue 3 + TypeScript + Pinia + Vite 构建的插件：前端位于 `frontend/`，时间线交互层本地化 vendor 在 `vendor/vue-clip-track/`（MIT；已移除嵌套 `.git`，上游历史备份在 `/www/cloudpan-release/source-backups/vue-clip-track-upstream.git`），资源输出目录为插件根下的 `resources/`。
+
+构建链路（`/www/cloudpan-extensions/yunmu/build.sh`）：
+
+1. 若 `frontend/node_modules` 不存在则执行 `npm ci`（锁定 `frontend/package-lock.json`）；
+2. 执行 `cd frontend && npm run build`，Vite 将产物写入 `../resources/`（`index.html`、`assets/index-*.js`、`assets/index-*.css`、`icon.svg` 等）；
+3. 执行 `go build -mod=mod -trimpath -ldflags "-s -w" -o /www/cloudpan-release/out/yunmu/2.0.0/linux-amd64 .`（必须 `-mod=mod`，避免顶层 JS `vendor/` 干扰 Go vendor 机制）；
+4. `release-plugin.py yunmu` 把 `resources/` 打成 `resources.zip`（约 0.10MB），与约 7MB 的启动器二进制分别计算 size/SHA-256/Ed25519 签名并写入 catalog；
+5. 核心安装时分别验签并解包到插件数据目录，插件启动通过 `--resources-dir` 挂载，SDK 优先读取外部资源包，缺失时回退到内嵌 `fallback/index.html`。
+
+二次开发规则：修改前端源码后必须重新 `npm run build` 并走 `release-plugin.py yunmu` 重新签名发布（`yunmu/resources/` 是再生成物，已列入私有 Git `.gitignore`）；新增依赖必须提交更新后的 `package-lock.json`；不得为插件提供独立运行入口或独立 dev server，所有验收均在 CloudPan PackageHost 内完成。
+
+### 插件源码基线与发布前校验
+
+- 全部 28 个插件（27 个 `go:embed ui` 静态插件 + yunmu）均本地化到 `/www/cloudpan-extensions`，并建立无 remote 的私有 Git 仓库；
+- `/www/cloudpan-release/plugin-sources.json` 是机器可读索引；`/www/cloudpan-release/verify-plugin-sources.sh` 是发布前置校验脚本（要求每个插件包含 `manifest.json`、`README.md`、`THIRD_PARTY_NOTICES.md`、可执行 `build.sh`、源码目录与自检脚本，且不得有越界符号链接）；
+- `release-plugin.py` 在发布任何插件前自动执行上述校验，缺项即阻断签名发布。

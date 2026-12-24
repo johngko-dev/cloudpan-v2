@@ -185,25 +185,18 @@ export const CUSTOM_APP_ICONS: Record<string, string> = {
 <path d="M42 88h38c8 0 14.5-4.5 16.5-11.5" fill="none" stroke="#fff" stroke-opacity=".65" stroke-width="2.2" stroke-linecap="round"/>
 <g stroke="url(#__G__rain)" stroke-width="5" stroke-linecap="round"><path d="M42 102l-3 9M57 102l-3 9M72 102l-3 9"/></g>
 </g>`,
-  premiere: `<g transform="scale(0.1875)">
+  yunmu: `<g transform="scale(0.1875)">
 <defs>
-<linearGradient id="__G__" x1="14" y1="8" x2="116" y2="122" gradientUnits="userSpaceOnUse"><stop stop-color="#A78BFA"/><stop offset=".48" stop-color="#7C3AED"/><stop offset="1" stop-color="#3B0F86"/></linearGradient>
-<radialGradient id="__G__hl" cx="36" cy="22" r="96" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".38"/><stop offset=".55" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-<linearGradient id="__G__frame" x1="24" y1="36" x2="104" y2="96" gradientUnits="userSpaceOnUse"><stop stop-color="#24124D"/><stop offset="1" stop-color="#120A2B"/></linearGradient>
-<linearGradient id="__G__play" x1="50" y1="42" x2="88" y2="88" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#DDD6FE"/></linearGradient>
-<linearGradient id="__G__accent" x1="24" y1="102" x2="104" y2="102" gradientUnits="userSpaceOnUse"><stop stop-color="#F0ABFC"/><stop offset=".5" stop-color="#C4B5FD"/><stop offset="1" stop-color="#67E8F9"/></linearGradient>
+<linearGradient id="__G__bg" x1="6" y1="6" x2="122" y2="122" gradientUnits="userSpaceOnUse"><stop stop-color="#173A7A"/><stop offset=".55" stop-color="#2563D9"/><stop offset="1" stop-color="#16B8A6"/></linearGradient>
+<linearGradient id="__G__play" x1="52" y1="40" x2="92" y2="88" gradientUnits="userSpaceOnUse"><stop stop-color="#FFE08A"/><stop offset="1" stop-color="#FFB31F"/></linearGradient>
+<linearGradient id="__G__hl" x1="18" y1="8" x2="110" y2="124" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".34"/><stop offset=".55" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
 </defs>
-<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__G__)"/>
+<rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__G__bg)"/>
 <rect x="5" y="5" width="118" height="118" rx="27" fill="url(#__G__hl)"/>
 <rect x="5.75" y="5.75" width="116.5" height="116.5" rx="26.25" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/>
-<rect x="20" y="30" width="88" height="62" rx="12" fill="url(#__G__frame)"/>
-<rect x="20.75" y="30.75" width="86.5" height="60.5" rx="11.25" fill="none" stroke="#C4B5FD" stroke-opacity=".35" stroke-width="1.5"/>
-<g fill="#C4B5FD" opacity=".9"><rect x="29" y="37" width="11" height="7" rx="2"/><rect x="45" y="37" width="11" height="7" rx="2"/><rect x="61" y="37" width="11" height="7" rx="2"/><rect x="77" y="37" width="11" height="7" rx="2"/><rect x="93" y="37" width="6" height="7" rx="2"/><rect x="29" y="78" width="11" height="7" rx="2"/><rect x="45" y="78" width="11" height="7" rx="2"/><rect x="61" y="78" width="11" height="7" rx="2"/><rect x="77" y="78" width="11" height="7" rx="2"/><rect x="93" y="78" width="6" height="7" rx="2"/></g>
-<circle cx="64" cy="61" r="23" fill="#8B5CF6" opacity=".22"/>
-<path d="M55 45.8c0-2.4 2.6-3.9 4.7-2.7l24 13.5c2.1 1.2 2.1 4.2 0 5.4l-24 13.5c-2.1 1.2-4.7-.3-4.7-2.7V45.8Z" fill="url(#__G__play)"/>
-<rect x="20" y="99" width="88" height="7" rx="3.5" fill="#0F0824" opacity=".55"/>
-<rect x="26" y="99" width="34" height="7" rx="3.5" fill="url(#__G__accent)"/>
-<rect x="66" y="99" width="16" height="7" rx="3.5" fill="#F0ABFC" opacity=".85"/>
-<circle cx="101" cy="102.5" r="4.5" fill="#fff"/>
+<rect x="20" y="36" width="88" height="60" rx="12" fill="none" stroke="#fff" stroke-opacity=".86" stroke-width="4.6"/>
+<g stroke="#fff" stroke-opacity=".7" stroke-width="4.2" stroke-linecap="round"><path d="M30 36v60M98 36v60M20 52h10M20 80h10M98 52h10M98 80h10"/></g>
+<path d="M54 50.5c0-2.4 2.6-3.8 4.6-2.6l24.4 14.9c2 1.2 2 4 0 5.2L58.6 83c-2 1.2-4.6-.2-4.6-2.6V50.5Z" fill="url(#__G__play)"/>
+<g stroke="#7EF0D8" stroke-width="3.6" stroke-linecap="round" fill="none" opacity=".86"><path d="M34 89c6 7 13 11 20 12M34 76c10 5 16 7 24 8"/></g>
 </g>`,
 }

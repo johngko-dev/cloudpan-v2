@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -936,6 +937,52 @@ func (s *Service) MigrateLegacyPluginConfigs() {
 		_ = model.DB.Create(&model.PluginConfig{AppID: "officeeditor", Values: string(raw), SchemaVersion: 1, Status: PluginReady, LastTestAt: &now, UpdatedAt: now}).Error
 	} else {
 		_ = model.DB.Model(&row).Where("app_id = ?", "officeeditor").Updates(map[string]any{"values": string(raw), "schema_version": 1, "status": PluginReady, "last_test_at": &now, "updated_at": now}).Error
+	}
+}
+
+// MigratePremiereToYunmu 幂等迁移旧 Premiere 插件用户数据到云幕剪辑 yunmu 命名空间。
+// 旧键 app.premiere.* 永久保留作备份；仅当目标 app.yunmu.* 不存在时复制。
+// 旧自动保存键 app.premiere.autosave_v1 映射为 app.yunmu.autosave_v2（由 yunmu 启动时按 v1→v2 兼容迁移）。
+func (s *Service) MigratePremiereToYunmu() {
+	if model.DB == nil {
+		return
+	}
+	var rows []model.UserSetting
+	if err := model.DB.Where("`key` LIKE ?", "app.premiere.%").Find(&rows).Error; err != nil {
+		log.Printf("[migrate] read premiere settings failed: %v", err)
+		return
+	}
+	migrated := 0
+	for _, r := range rows {
+		suffix := strings.TrimPrefix(r.Key, "app.premiere.")
+		if suffix == "" || suffix == r.Key {
+			continue
+		}
+		target := "app.yunmu." + suffix
+		if suffix == "autosave_v1" {
+			target = "app.yunmu.autosave_v2"
+		}
+		// 空值/null 不迁移，避免把无效旧值覆盖成“已有项目”
+		if strings.TrimSpace(r.Value) == "" || strings.TrimSpace(r.Value) == "null" {
+			continue
+		}
+		var cnt int64
+		if err := model.DB.Model(&model.UserSetting{}).Where("user_id = ? AND `key` = ?", r.UserID, target).Count(&cnt).Error; err != nil {
+			log.Printf("[migrate] count %s failed: %v", target, err)
+			continue
+		}
+		if cnt > 0 {
+			continue
+		}
+		row := model.UserSetting{UserID: r.UserID, Key: target, Value: r.Value}
+		if err := model.DB.Create(&row).Error; err != nil {
+			log.Printf("[migrate] copy %s -> %s failed: %v", r.Key, target, err)
+			continue
+		}
+		migrated++
+	}
+	if migrated > 0 {
+		log.Printf("[migrate] MigratePremiereToYunmu: copied %d settings rows (old keys kept as backup)", migrated)
 	}
 }
 

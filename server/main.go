@@ -97,6 +97,7 @@ func main() {
 	appstore.Init(cfg.DataDir, cfg.AppStoreURL, cfg.AppStoreDir)
 	model.InitDB(cfg.DataDir)
 	appstore.Default.MigrateLegacyPluginConfigs() // 幂等迁移旧 Office 站点设置到插件配置
+	appstore.Default.MigratePremiereToYunmu()     // 幂等迁移旧 Premiere 自动保存等到 yunmu 命名空间（保留旧键备份）
 	appstore.Default.CleanupStalePluginProcs()    // 启动时回收上次留存的插件子进程
 	model.LoadAppCache()                          // 应用中心：功能开关内存缓存
 	// IP 定位离线库（天气卡「自动」模式数据源）：加载失败不崩站，定位降级 unknown、前端回落手动选城市
