@@ -30,7 +30,7 @@ var Version = "dev"
 // ---- 系统版本更新（管理台「系统更新」）----
 //
 // 两种来源（站点设置）：
-//   - GitHub 仓库模式（默认）：update_repo=owner/repo → api.github.com 拉 latest release，
+//   - GitHub 仓库模式（默认）：update_repo=owner/repo（默认 johngko-dev/cloudpan-v2） → api.github.com 拉 latest release，
 //     自动挑选 linux 资产；update_proxy 可选下载前缀（如 https://ghproxy.com/ 或自建镜像）
 //   - 直链模式：update_url 直接指向二进制/压缩包，update_version 填版本号（可选）
 //
@@ -54,7 +54,7 @@ var upState = struct {
 	Progress float64 // 0-100
 	Received int64
 	Total    int64
-	Speed    int64 // B/s
+	Speed    int64  // B/s
 	Target   string // 目标版本
 	Msg      string
 	Started  time.Time
@@ -85,19 +85,25 @@ func compareVersion(a, b string) int {
 		for i := 1; i <= 3; i++ {
 			xa, xb := atoiDef(ma[i]), atoiDef(mb[i])
 			if xa != xb {
-				if xa < xb { return -1 }
+				if xa < xb {
+					return -1
+				}
 				return 1
 			}
 		}
 		return 0
 	}
-	if a == b { return 0 }
+	if a == b {
+		return 0
+	}
 	return strings.Compare(a, b)
 }
 func atoiDef(s string) int {
 	n := 0
 	for _, c := range s {
-		if c < '0' || c > '9' { break }
+		if c < '0' || c > '9' {
+			break
+		}
 		n = n*10 + int(c-'0')
 	}
 	return n
@@ -141,7 +147,7 @@ func (h *UpdateHandler) latestRelease(s map[string]string) (*releaseInfo, error)
 	}
 	repo := strings.TrimSpace(s["update_repo"])
 	if repo == "" {
-		repo = "johngko/cloudpan"
+		repo = "johngko-dev/cloudpan-v2"
 	}
 	api := "https://api.github.com/repos/" + repo + "/releases/latest"
 	req, err := http.NewRequest("GET", api, nil)
@@ -345,7 +351,9 @@ func (h *UpdateHandler) downloadAndReplace(rel *releaseInfo, log *model.UpdateLo
 			p := 0.0
 			if total > 0 {
 				p = float64(got) / float64(total) * 100
-				if p > 100 { p = 100 }
+				if p > 100 {
+					p = 100
+				}
 			}
 			upProgress(p, got, total, speed)
 			if rerr == io.EOF {

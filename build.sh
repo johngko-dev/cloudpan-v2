@@ -18,6 +18,7 @@ touch server/internal/web/dist/.keep
 
 echo "[3/3] building..."
 # -s -w 去符号表瘦身（355MB→约 330MB，嵌入的 dist 占大头）；Version 注入与 start.sh do_build 对齐
-cd server && go build -ldflags "-s -w -X cloudpan/internal/handler.Version=$(git -C .. rev-parse --short HEAD 2>/dev/null || echo dev)" -o cloudpan .
+VER="${CP_VERSION:-$(git -C .. describe --tags --always 2>/dev/null || echo dev)}"
+cd server && go build -ldflags "-s -w -X cloudpan/internal/handler.Version=$VER" -o cloudpan .
 
-echo "BUILD OK: server/cloudpan"
+echo "BUILD OK: server/cloudpan (version=$VER)"

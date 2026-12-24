@@ -1,10 +1,24 @@
 #!/usr/bin/env bash
-# CloudPan 核心安全发布脚本：先做防泄漏扫描与基础校验，再按需推送 GitHub cloudpan-v2。
+# CloudPan 核心安全发布脚本：
+#   bash scripts/release-core.sh --check                 防泄漏扫描 + 前端构建 + Go 测试
+#   bash scripts/release-core.sh --push                  check 后推送当前 HEAD 到 cloudpan-v2 main
+#   bash scripts/release-core.sh --release 2.0.1         额外构建 Linux 核心发布包 release-artifacts/cloudpan-linux-amd64-v2.0.1.tar.gz
+#   bash scripts/release-core.sh --release 2.0.1 --push  构建发布包 + 推送 main + 推送 tag v2.0.1（仍需把发布包上传到对应 GitHub Release）
 # 插件源码/二进制/私钥永不进入本仓库；旧仓库 cloudpan 不触碰。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-MODE="${1:---check}"
+PUSH=0
+RELEASE_VER=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check) ;;
+    --push) PUSH=1 ;;
+    --release) shift; [ $# -gt 0 ] || { echo "missing version for --release" >&2; exit 2; }; RELEASE_VER="${1#v}" ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
 fail() { echo "[release-core] BLOCKED: $*" >&2; exit 1; }
 
 echo "[release-core] repo: $ROOT ($(git rev-parse --short HEAD 2>/dev/null || echo no-commit))"
@@ -41,13 +55,46 @@ if [ -d server ]; then
 fi
 echo "[release-core] leak scan + build/tests OK"
 
-if [ "$MODE" = "--push" ]; then
+# 5) 可选：构建核心发布包（供 GitHub Release 资产与核心在线升级器下载）
+if [ -n "$RELEASE_VER" ]; then
+  mkdir -p release-artifacts
+  rm -rf release-artifacts/.tmp
+  mkdir -p release-artifacts/.tmp
+  # 嵌入最新前端 dist
+  rm -rf server/internal/web/dist
+  cp -r web/dist server/internal/web/dist
+  touch server/internal/web/dist/.keep
+  (cd server && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X cloudpan/internal/handler.Version=$RELEASE_VER" -o ../release-artifacts/.tmp/cloudpan .) \
+    || fail "release binary build failed"
+  magic="$(head -c 4 release-artifacts/.tmp/cloudpan | od -An -tx1 | tr -d ' \n')"
+  [ "$magic" = "7f454c46" ] || fail "release binary is not an ELF executable"
+  OUT="release-artifacts/cloudpan-linux-amd64-v${RELEASE_VER}.tar.gz"
+  rm -f "$OUT"
+  tar -czf "$OUT" -C release-artifacts/.tmp cloudpan
+  rm -rf release-artifacts/.tmp
+  echo "[release-core] release bundle: $OUT ($(du -h "$OUT" | awk '{print $1}'))"
+  echo "[release-core] sha256: $(sha256sum "$OUT" | awk '{print $1}')"
+  echo "[release-core] upload this asset to GitHub Release v${RELEASE_VER}; core updater downloads it for online upgrades"
+fi
+
+# 6) 可选：推送 GitHub
+if [ "$PUSH" = "1" ]; then
+  git diff --quiet && git diff --cached --quiet || fail "working tree has uncommitted changes; commit before pushing"
   git remote get-url v2 >/dev/null 2>&1 || fail "remote 'v2' not configured"
-  # 推送前再次确认目标仓库不是旧 cloudpan
   url="$(git remote get-url v2)"
   case "$url" in *cloudpan-v2*) ;; *) fail "v2 remote must point to cloudpan-v2, got $url" ;; esac
   git push v2 HEAD:main
   echo "[release-core] pushed HEAD to cloudpan-v2 main"
+  if [ -n "$RELEASE_VER" ]; then
+    tag="v${RELEASE_VER}"
+    if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+      [ "$(git rev-list -n1 "$tag")" = "$(git rev-parse HEAD)" ] || fail "tag $tag already exists and does not point to HEAD"
+    else
+      git tag -a "$tag" -m "CloudPan v${RELEASE_VER}"
+    fi
+    git push v2 "refs/tags/$tag"
+    echo "[release-core] pushed tag $tag"
+  fi
 else
-  echo "[release-core] check mode complete (use --push to push)"
+  echo "[release-core] push skipped (use --push; release mode bundles asset locally)"
 fi

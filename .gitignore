@@ -43,6 +43,7 @@ server/cloudpan-linux
 
 
 # ---- 插件源码/二进制/发布物与隐私凭据（长期门禁：绝不进入 GitHub） ----
+/release-artifacts/
 /extensions/
 /plugins/
 /cloudpan-extensions/

@@ -27,7 +27,7 @@
 ## 4. 发布流程与防泄漏门禁
 
 - **插件发布**：在私有目录修改源码 → 构建单文件二进制 → `release-plugin <id>` 签名并发布 catalog → 母程序应用中心升级 → 真机验证。旧版本产物保留用于回滚。
-- **核心发布**：修改核心 → 本地构建/测试（Go 测试、前端构建、关键 E2E）→ 执行 `scripts/release-core.sh` 做防泄漏扫描与构建校验 → 提交并推送 `github.com/johngko-dev/cloudpan-v2`（旧仓库 `johngko-dev/cloudpan` 保持不变）→ 打 tag/Release 供核心在线升级。
+- **核心发布**：修改核心 → 本地构建/测试（Go 测试、前端构建、关键 E2E）→ 提交后用 `scripts/release-core.sh --release <版本> --push` 做防泄漏扫描、构建校验、生成 `release-artifacts/cloudpan-linux-amd64-v<版本>.tar.gz` 并推送 `github.com/johngko-dev/cloudpan-v2` 与 tag（旧仓库 `johngko-dev/cloudpan` 保持不变）→ 把发布包作为资产上传到对应 GitHub Release，核心在线更新器默认读取 `johngko-dev/cloudpan-v2` 的最新 Release 完成升级。
 - **防泄漏检查必须阻断**：`extensions/`、根级 `plugins/` 插件源码目录、`*.cpapp`、`.key`/证书私钥、插件 ELF 二进制、`server/data/`、`env.local`、构建缓存、数据库导出、代理解密后凭据/令牌；任何一项出现在待提交文件或被 Git 跟踪文件中，`release-core.sh` 必须中止。
 - 推送 GitHub 和下载海外资源使用用户提供的 HTTP 代理（凭据仅存于用户偏好记忆/环境，不写入仓库文件、不打印日志）。GitHub 凭据仅通过环境变量或受保护的服务器凭据文件临时注入，不落入提交历史。
 
