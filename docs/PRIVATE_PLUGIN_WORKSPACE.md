@@ -37,10 +37,12 @@ bash scripts/verify-plugins.sh
 cd private/plugins/yunmu
 # 前端源码 frontend/src，构建产物 resources/ 可再生，不进入私有 Git
 
-# 3. 从核心项目根发布指定插件（自动 npm ci/build、打包 resources.zip、签名、更新 catalog）
+# 3. 从核心项目根一键完成插件构建、签名发布与 catalog 更新
 cd /www/wwwroot/yun.johngko.com
-bash scripts/release-plugin.sh yunmu
-# 一次发布多个：bash scripts/release-plugin.sh yunmu weather
+bash start.sh plugin-release yunmu
+# 一次发布多个：bash start.sh plugin-release yunmu weather
+# 或分步：bash start.sh plugin-build yunmu && bash start.sh plugin-publish yunmu
+# 兼容旧入口：bash scripts/release-plugin.sh yunmu
 
 # 4. 私有 Git 提交与离线备份（无 GitHub remote）
 cd private/plugins
@@ -63,13 +65,16 @@ git bundle create ../release/source-backups/cloudpan-extensions-$(date +%Y%m%d).
 3. 同步私有目录 `private/`（插件源码、发布工具、商店目录、签名私钥）到新服务器同目录；可排除 `private/plugins/**/node_modules`，首次构建会自动 `npm ci`。保留 `private/appstore/keys` 权限 700、文件 600。
 4. 同步 `env.local`、`server/data/`（含 `server/data/apps` 已安装插件、用户文件）以及 MySQL 数据库导入。
 5. 更新 `env.local` 中的 `CP_DATA`、`CP_APPSTORE_DIR` 等绝对路径到新根目录；如域名变化，同步更新 `CP_APPSTORE_URL` 与官方公钥分发策略。
-6. 构建并启动：
+6. 安装软件与依赖，构建核心并启动（根目录统一脚本会自动补齐 PATH）：
    ```bash
    cd /www/wwwroot/yun.johngko.com
+   bash start.sh software        # 安装 Go/Node/Python/ffmpeg/MySQL 客户端等系统软件
+   bash start.sh deps            # 安装核心与私有插件依赖
    bash scripts/verify-plugins.sh
    bash scripts/release-core.sh --check
-   PATH=/usr/local/go/bin:$PATH bash start.sh build
-   bash start.sh restart
+   bash start.sh build           # 一键构建核心（build.sh 同样委托此命令）
+   bash start.sh start
+   # 之后插件更新/发布/应用中心同步：bash start.sh pipeline
    ```
 7. 验收：公网 `/appstore/v1/catalog.json`、`catalog.sig`、`packages/**` 可下载并验签；应用中心 28 个应用、`yunmu`/`weather` ready；从 GitHub 重新克隆的临时实例能在线安装 `yunmu` 并打开。
 

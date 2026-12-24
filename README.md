@@ -341,9 +341,19 @@ bash start.sh         # 无参数运行进入数字菜单（启动/停止/重启
 ./start.sh test-db       # 测试 MySQL 连接（库不存在会自动创建）
 ./start.sh set db mysql  # 切换数据库等配置项（改 env.local，重启生效）
 ./start.sh ensure        # watchdog 健康拉起（cron 每分钟调用）
-./start.sh deps          # 依赖检查
+./start.sh software --check      # 检查项目所需系统软件与工具链（去掉 --check 自动安装）
+./start.sh deps          # 安装项目依赖（核心 web/Go + 私有插件 Go/npm）
 ./start.sh config        # 查看配置
 ./start.sh reset-admin <新密码>  # 重置管理员密码
+
+# 插件制作与应用中心（作者母程序；公开核心无 private/ 时自动跳过）
+./start.sh plugin-list              # 查看 28 个插件的构建与上架状态
+./start.sh plugin-build [all|id...] # 一键构建插件单文件二进制
+./start.sh plugin-publish [all|id...] # 打包资源包、签名并更新官方商店 catalog
+./start.sh plugin-release [all|id...] # 构建 + 签名发布一步完成
+./start.sh appstore refresh         # 刷新母程序应用中心目录
+./start.sh appstore update [all|id...] # 刷新并安装/升级插件到母程序（需管理员密码）
+./start.sh pipeline                 # 一键全流程：软件→依赖→核心构建→全部插件发布→重启→更新应用中心
 ```
 
 - 运行配置存放在 `env.local`（含数据库密码，已被 .gitignore 排除，绝不提交）：安装向导会自动生成，也可手动 `cp env.example env.local` 后修改；模板里每项都有注释（端口 / 数据目录 / SQLite 或 MySQL / 管理员账号 / 反代网段等）
