@@ -92,7 +92,7 @@
             </div>
           </button>
         </div>
-        <div v-else class="w12-tj-empty">在文件资源管理器中右键文件夹即可收藏</div>
+        <div v-else class="w12-tj-empty">在“此电脑”中右键文件夹即可收藏</div>
       </div>
     </div>
   </div>
@@ -144,7 +144,7 @@ onMounted(async () => {
 onBeforeUnmount(() => clearInterval(timer))
 
 function launch(id: string) {
-  if (id === 'explorer') store.open('explorer', null, { title: '文件资源管理器' })
+  if (id === 'explorer') store.open('explorer', null, { title: '此电脑', icon: 'thispc' })
   else store.open(id)
   emit('close')
 }
@@ -162,8 +162,8 @@ function onTileCtx(a: AppDef, e: MouseEvent) {
     onCreate: () => { appstate.addShortcut(a.id); emit('close') },
   }))
 }
-function openFolder(_f?: { name: string; icon: string }) { store.open('explorer', null, { title: '文件资源管理器' }); emit('close') }
-function openExplorer() { store.open('explorer', null, { title: '文件资源管理器' }); emit('close') }
+function openFolder(_f?: { name: string; icon: string }) { store.open('explorer', null, { title: '此电脑', icon: 'thispc' }); emit('close') }
+function openExplorer() { store.open('explorer', null, { title: '此电脑', icon: 'thispc' }); emit('close') }
 function openAll() { store.open('appcenter'); emit('close') }
 function openStar(s: any) {
   store.open('explorer', { policyId: s.policyId, path: s.path }, { title: s.name, icon: 'explorer', w: 1000, h: 640 })

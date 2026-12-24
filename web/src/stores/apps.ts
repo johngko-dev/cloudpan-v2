@@ -33,7 +33,7 @@ export interface AppDef {
 // GitHub 核心只保留 9 个桌面应用。26 个可选应用全部来自本机已安装的 .cpapp，
 // 由 syncPackages() 在登录后根据 /api/appstore/apps 动态并入；不得在此重新硬编码。
 const CORE_APPS: AppDef[] = [
-  { id: 'explorer', name: '文件资源管理器', icon: 'explorer', w: 1000, h: 640, pinned: true, multi: true },
+  { id: 'explorer', name: '此电脑', icon: 'thispc', w: 1000, h: 640, pinned: true, multi: true },
   { id: 'thispc', name: '此电脑', icon: 'thispc', w: 1000, h: 640, desktop: true, pinned: true },
   { id: 'recycle', name: '回收站', icon: 'recycle', w: 960, h: 600, desktop: true, pinned: true },
   { id: 'tasks', name: '任务中心', icon: 'tasks', w: 780, h: 580, desktop: true, pinned: true },

@@ -195,7 +195,7 @@ export function useGlobalSearch(handlers: GlobalSearchHandlers = {}) {
   function selFile(f: SearchFile, i: number) { sel.value = { kind: 'file', item: f, idx: i } }
 
   function openApp(a: any) {
-    if (a.id === 'explorer') store.open('explorer', null, { title: '文件资源管理器' })
+    if (a.id === 'explorer') store.open('explorer', null, { title: '此电脑', icon: 'thispc' })
     else if (a.id === 'settings') store.open('settings')
     else store.open(a.id)
     handlers.onClose?.()

@@ -117,7 +117,7 @@ export const useWindows = defineStore('windows', {
       const w = area ? area.w : Math.min(ww, maxW - 40), h = area ? area.h : Math.min(wh, maxH - 40)
       const off = (this.wins.length % 6) * 28
       const win: WinState = {
-        id: nextId++, app, title: opts.title || appDef(app)?.name || app, icon: opts.icon || app,
+        id: nextId++, app, title: opts.title || appDef(app)?.name || app, icon: opts.icon || appDef(app)?.icon || app,
         desktop: this.currentDesktop,
         x: area ? area.x : Math.max(g.left + 8, Math.round(g.left + (maxW - w) / 2) - 80 + off),
         y: area ? area.y : Math.max(g.top + 8, Math.round(g.top + (maxH - h) / 2) - 30 + off),

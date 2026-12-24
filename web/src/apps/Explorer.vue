@@ -1140,7 +1140,7 @@ async function load() {
     if (activeTab.value !== tab || path.value !== wantPath) return
     items.value = []
     if (tab) { tab.items = []; tab.itemsPath = wantPath }
-    store.setTitle(props.winId, '文件资源管理器')
+    store.setTitle(props.winId, '此电脑')
     if (path.value !== '/') { path.value = '/'; load() }
   } finally {
     // 只有"仍是本次导航"时才熄 loading：迟到的旧 fetch 不能把新导航的加载态抹掉
