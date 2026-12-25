@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // 构建前三方对账（任何一项漂移即构建失败）：
 // ① APPS（stores/apps.ts）每个应用 id 必须在 themes/registry.ts 的 APP_LOADERS 有加载器，
-//    否则该应用窗口会静默回落成记事本（appComponent 的 notepad 兜底）——photopea 曾
-//    因删除 birdpaper 时被连带误删而触发此事故（2026-09-19）。
+//    否则该应用窗口会静默回落成记事本（appComponent 的 notepad 兜底）（曾因删除 birdpaper 时连带误删加载器触发过回退事故，2026-09-19）。
 // ② router.go 挂的 AppGate/AppGateAny key 必须在 server/internal/apps/manifest.go 清单内，
 //    否则 AppEnabled 对未知 key 默认放行 → 门控永远关不掉、应用中心也不显示
 //    （2026-12-22 发现 clip/ocr/preview/push/totp/webhook 六键漂移，已补录）。

@@ -175,7 +175,6 @@ CloudPan 的 Windows 12 主题不仅仅是外观模仿，而是提供了完整�
 
 **创意与设计**
 - **图片查看器与图库**（Picasa）：EXIF 照片时间流、幻灯片播放
-- **在线 PS**（Photopea）：完整 Photoshop 兼容编辑器
 - **图片编辑器**（TOAST UI）：裁剪、滤镜、标注
 - **SVG 编辑器**：矢量图形编辑
 - **思维导图** / **白板**（Excalidraw）/ **流程图**（drawio）
@@ -277,7 +276,6 @@ CloudPan 的 Windows 12 主题不仅仅是外观模仿，而是提供了完整�
 - Epub 电子书 / EML 邮件查看器
 - 思维导图 / 白板（Excalidraw）/ 流程图（drawio）
 - SVG 编辑器 / 图片编辑器（TOAST UI）
-- 在线 PS（Photopea）
 - CAD 看图（DXF/DWG 离线渲染，mlightcad + LibreDWG wasm）
 - 压缩包浏览器（密码/GBK）
 - 网络测速（仿 LibreSpeed）
@@ -347,7 +345,7 @@ bash start.sh         # 无参数运行进入数字菜单（启动/停止/重启
 ./start.sh reset-admin <新密码>  # 重置管理员密码
 
 # 插件制作与应用中心（作者母程序；公开核心无 private/ 时自动跳过）
-./start.sh plugin-list              # 查看 29 个插件的构建与上架状态
+./start.sh plugin-list              # 查看 28 个插件的构建与上架状态
 ./start.sh plugin-build [all|id...] # 一键构建插件单文件二进制
 ./start.sh plugin-publish [all|id...] # 打包资源包、签名并更新官方商店 catalog
 ./start.sh plugin-release [all|id...] # 构建 + 签名发布一步完成
@@ -417,7 +415,7 @@ cloudpan/
 │       └── web/                # go:embed 静态托管 + SPA fallback
 └── web/
     ├── public/                 # vendor(mindmap/pdfjs/drawio/ace…) / webapps(music/picasa/pdfjs/tui_image/epub/
-    │                           #   code→ace/svg_editor/eml_viewer/photopea/cad/_bridge) / fonts / wallpapers / icons /
+    │                           #   code→ace/svg_editor/eml_viewer/cad/_bridge) / fonts / wallpapers / icons /
     │                           #   manifest.json / sw.js
     ├── scripts/                # check-app-registry.mjs / patch-excalidraw.mjs / gen-pwa-icons.mjs
     ├── tools/                  # cad-viewer 源码（mlightcad+LibreDWG wasm）

@@ -43,7 +43,7 @@ export interface WinState {
 let nextId = 1
 let topZ = 100
 
-/** 重型应用并发实例上限（AppDef.heavy）：photopea/CAD/Office/drawio 每个实例都是完整
+/** 重型应用并发实例上限（AppDef.heavy）：CAD/Office/drawio 每个实例都是完整
  *  iframe/WASM 应用，无限多开会令内存/GPU 压力累积、整个标签页掉帧。
  *  超限处置：查看类（unmountOnMinimize，无未保存态）关最旧实例让位新窗；
  *  编辑器类绝不替用户关闭，聚焦最近实例。 */

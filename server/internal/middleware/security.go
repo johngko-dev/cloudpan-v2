@@ -182,12 +182,6 @@ func SecurityHeaders() gin.HandlerFunc {
 			csp = strings.Replace(csp, "script-src 'self' 'unsafe-inline'", "script-src 'self' 'unsafe-inline' 'unsafe-eval'", 1)
 			csp = csp + "; worker-src 'self' blob:"
 		}
-		// 在线PS（photopea，v9os 商店移植）：pp.js 内有 23 处 eval（字体/JS 解析），
-		// 无 'unsafe-eval' 应用无法正常启动；其字体 CDN（st0.dancf.com）维持 connect-src
-		// 阻断（缺字体时渲染降级，不为此放行外部面）。仅该 webapp 子树放宽。
-		if strings.HasPrefix(c.Request.URL.Path, "/webapps/photopea/") {
-			csp = strings.Replace(csp, "script-src 'self' 'unsafe-inline'", "script-src 'self' 'unsafe-inline' 'unsafe-eval'", 1)
-		}
 		// CAD 看图（webapps/cad，mlightcad cad-simple-viewer）：LibreDWG DWG 解析 worker
 		// 需要 WebAssembly.instantiate（'wasm-unsafe-eval'）且其 emscripten 运行时会
 		// eval 胶水字符串（需 'unsafe-eval'）。仅该 webapp 子树放宽（wasm 为同源

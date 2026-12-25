@@ -630,7 +630,7 @@ const apps = useAppState()
 const canOffline = computed(() => canUseOffline())
 // 在终端中打开 = 本地终端（服务器 shell），仅管理员；普通用户的终端仅限 SSH 连自己的服务器
 const canTerminal = computed(() => session.user?.role === 'admin' && apps.isAvailable('terminal') && hasApp('terminal'))
-const PKG_NAMES: Record<string, string> = { picasa: 'Picasa 图片预览', mediaviewer: '媒体播放器', pdfreader: 'PDF 阅读器', pdfbox: 'PDF 工具箱', officeeditor: 'Office 编辑器', notepad: '记事本', mindmap: '思维导图', whiteboard: '白板', flowchart: '流程图', emlviewer: 'EML 查看器', cadviewer: 'CAD 看图', archiveviewer: '压缩包浏览器', imageeditor: '图片编辑器', photopea: '在线PS', musicplayer: '音乐播放器', epubreader: 'Epub 阅读器', codeeditor: '多功能编辑器', svgeditor: 'SVG 编辑器', terminal: '终端', speedtest: '网络测速' }
+const PKG_NAMES: Record<string, string> = { picasa: 'Picasa 图片预览', mediaviewer: '媒体播放器', pdfreader: 'PDF 阅读器', pdfbox: 'PDF 工具箱', officeeditor: 'Office 编辑器', notepad: '记事本', mindmap: '思维导图', whiteboard: '白板', flowchart: '流程图', emlviewer: 'EML 查看器', cadviewer: 'CAD 看图', archiveviewer: '压缩包浏览器', imageeditor: '图片编辑器', musicplayer: '音乐播放器', epubreader: 'Epub 阅读器', codeeditor: '多功能编辑器', svgeditor: 'SVG 编辑器', terminal: '终端', speedtest: '网络测速' }
 function requirePkg(id: string): boolean {
   if (hasApp(id)) return true
   toast.show(`未安装「${PKG_NAMES[id] || id}」应用，请管理员在应用中心安装`, 'info')
@@ -1690,7 +1690,7 @@ function startEditPoll() {
 }
 
 // ---- 打开方式：强制用指定应用打开（覆盖默认路由） ----
-function openWith(f: FileItem, app: 'mediaviewer' | 'notepad' | 'officeeditor' | 'archiveviewer' | 'mindmap' | 'whiteboard' | 'flowchart' | 'imageeditor' | 'pdfreader' | 'picasa' | 'musicplayer' | 'epubreader' | 'codeeditor' | 'svgeditor' | 'emlviewer' | 'photopea' | 'cadviewer') {
+function openWith(f: FileItem, app: 'mediaviewer' | 'notepad' | 'officeeditor' | 'archiveviewer' | 'mindmap' | 'whiteboard' | 'flowchart' | 'imageeditor' | 'pdfreader' | 'picasa' | 'musicplayer' | 'epubreader' | 'codeeditor' | 'svgeditor' | 'emlviewer' | 'cadviewer') {
   const pid = (f as any).policyId || currentPolicy.value?.id || 0
   if (!pid || !requirePkg(app)) return
   const ext = (f.ext || '').toLowerCase()
@@ -1731,7 +1731,6 @@ function openWith(f: FileItem, app: 'mediaviewer' | 'notepad' | 'officeeditor' |
     codeeditor: { title: f.name + ' - 多功能编辑器', icon: 'code', w: 1100, h: 720 },
     svgeditor: { title: f.name + ' - SVG 编辑器', icon: 'vector', w: 1100, h: 720 },
     emlviewer: { title: f.name + ' - EML 查看器', icon: 'mail', w: 1000, h: 700 },
-    photopea: { title: f.name + ' - 在线PS', icon: 'ps', w: 1240, h: 780 },
     cadviewer: { title: f.name + ' - CAD 看图', icon: 'cad', w: 1200, h: 780 }
   }
   store.open(app, p, { title: map[app].title, icon: map[app].icon, w: map[app].w, h: map[app].h })
@@ -1743,7 +1742,7 @@ function buildOpenWith(f: FileItem) {
     if (hasApp(id) && (!feature || apps.isAvailable(feature))) items.push({ label, icon, onClick: () => openWith(f, id as any) })
   }
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'heic', 'heif'].includes(ext)) {
-    add('picasa', 'Picasa 图片预览', 'image', 'picasa'); add('imageeditor', '图片编辑器', 'imageedit', 'image_editor'); add('photopea', '在线PS', 'ps', 'photopea')
+    add('picasa', 'Picasa 图片预览', 'image', 'picasa'); add('imageeditor', '图片编辑器', 'imageedit', 'image_editor')
   }
   if (['mp4', 'webm', 'mkv', 'mov', 'mp3', 'wav', 'ogg', 'flac', 'm4a'].includes(ext)) add('mediaviewer', '媒体播放器', 'media')
   if (['dxf', 'dwg'].includes(ext)) add('cadviewer', 'CAD 看图', 'cad', 'cad_viewer')

@@ -22,13 +22,13 @@ describe('windows store：未保存关闭保护', () => {
       appId: id, version: '1.0.0', enabled: true, privileged: false, allowed: true,
       manifest: { schemaVersion: 1, id, name: id, version: '1.0.0', hostApi: '^1.0', runtime: 'binary', entry: 'index.html', permissions: [], window: { width: 1200, height: 800 } }
     })
-    syncPackages([pkg('yunhui'), pkg('photopea')] as any)
+    syncPackages([pkg('yunhui'), pkg('notepad')] as any)
   })
 
   it('脏窗口关闭被拦截：窗口保留、记录 pendingCloseId 并聚焦', () => {
     const s = useWindows()
     const id = s.open('yunhui')
-    const other = s.open('photopea')
+    const other = s.open('notepad')
     s.focus(other)
     s.setDirty(id, true)
     expect(s.close(id)).toBe(false)
@@ -73,7 +73,7 @@ describe('windows store：未保存关闭保护', () => {
 
   it('旧插件从未上报脏状态：关闭行为与原先一致', () => {
     const s = useWindows()
-    const id = s.open('photopea')
+    const id = s.open('notepad')
     expect(s.close(id)).toBe(true)
     expect(s.wins.some(w => w.id === id)).toBe(false)
   })

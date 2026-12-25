@@ -24,15 +24,15 @@ describe('windows store：重型应用并发上限', () => {
     setActivePinia(createPinia())
     // 核心不再内置重型应用；用已安装包清单模拟商店包，验证同一并发上限纯逻辑
     const pkg = (id: string, w: any) => ({ appId: id, version: '1.0.0', enabled: true, privileged: false, allowed: true, manifest: { schemaVersion: 1, id, name: id, version: '1.0.0', hostApi: '^1.0', runtime: 'web', entry: 'index.html', permissions: [], window: w } })
-    syncPackages([pkg('photopea', { width: 1200, height: 800, multi: true, heavy: true }), pkg('cadviewer', { width: 1200, height: 800, multi: true, heavy: true, unmountOnMinimize: true })] as any)
+    syncPackages([pkg('yunhui', { width: 1200, height: 800, multi: true, heavy: true }), pkg('cadviewer', { width: 1200, height: 800, multi: true, heavy: true, unmountOnMinimize: true })] as any)
   })
 
-  it('编辑器类（photopea）：连开 3 次仍是 2 个窗口，第 3 次聚焦已有实例', () => {
+  it('编辑器类（yunhui）：连开 3 次仍是 2 个窗口，第 3 次聚焦已有实例', () => {
     const s = useWindows()
-    const a = s.open('photopea')
-    s.open('photopea')
-    const third = s.open('photopea')
-    const wins = s.wins.filter(w => w.app === 'photopea')
+    const a = s.open('yunhui')
+    s.open('yunhui')
+    const third = s.open('yunhui')
+    const wins = s.wins.filter(w => w.app === 'yunhui')
     expect(wins.length).toBe(2)
     expect(wins.map(w => w.id)).toContain(third) // 第 3 次返回的是已有实例 id
     expect(s.activeId).toBe(third)

@@ -45,9 +45,6 @@ var Manifest = []Def{
 	{Key: "code_editor", Name: "多功能编辑器", Icon: "code", Desc: "文本/代码/配置多标签编辑（移植自 v9os 商店，Ace 引擎，Ctrl-S 存回云盘）", Version: "1.0", DefaultEnabled: true},
 	{Key: "svg_editor", Name: "SVG 编辑器", Icon: "vector", Desc: "SVG 矢量图在线编辑（移植自 v9os 商店 Method Draw，可存回云盘）", Version: "1.0", DefaultEnabled: true},
 	{Key: "eml_viewer", Name: "EML 查看器", Icon: "mail", Desc: "EML/MHT 邮件文件查看（正文 DOMPurify 消毒，移植自 v9os 商店）", Version: "1.0", DefaultEnabled: true},
-	// 批次 3 移植：在线PS。birdpaper（小鸟壁纸）已下线：与壁纸中心功能重复
-	// 且依赖第三方公开 API（system_apps 旧行由部署方清理，见 docs 变更记录）
-	{Key: "photopea", Name: "在线PS", Icon: "ps", Desc: "Photoshop 级图片/PSD 编辑（photopea 完整内置，可存回云盘）", Version: "1.0", DefaultEnabled: true},
 	{Key: "cad_viewer", Name: "CAD 看图", Icon: "cad", Desc: "DXF/DWG 图纸在线看图（mlightcad/cad-simple-viewer 内置，纯浏览器端离线渲染，DWG 走 LibreDWG wasm）", Version: "1.0", DefaultEnabled: true},
 	// 2026-12-22 补录：以下 6 键在 router.go 一直挂门控但从未入清单——AppEnabled 对
 	// 未知 key 默认放行，导致它们永远无法在应用中心关闭（静默失效的门控）。
