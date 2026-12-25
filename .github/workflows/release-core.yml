@@ -153,10 +153,18 @@ jobs:
             throw 'Windows smoke start failed'
           }
           $base = 'http://127.0.0.1:18999'
-          $login = Invoke-RestMethod -Method Post -Uri "$base/api/auth/login" -ContentType 'application/json' -Body '{"username":"admin","password":"SmokeTest12345"}'
+          $loginRaw = & curl.exe -sS -X POST "$base/api/auth/login" -H 'Content-Type: application/json' -d '{"username":"admin","password":"SmokeTest12345"}'
+          $login = $loginRaw | ConvertFrom-Json
+          if ($login.code -ne 0) {
+            Write-Host "login response: $loginRaw"
+            $log = Join-Path $dir 'logs\cloudpan.log'
+            if (Test-Path $log) { Get-Content $log -Tail 80 }
+            throw 'Windows smoke login failed'
+          }
           $token = $login.data.token
-          $inst = Invoke-RestMethod -Method Post -Uri "$base/api/admin/appstore/install" -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body '{"id":"calculator"}'
-          if ($inst.code -ne 0) { throw "Windows plugin install failed: $($inst | ConvertTo-Json -Depth 6)" }
+          $instRaw = & curl.exe -sS -X POST "$base/api/admin/appstore/install" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"id":"calculator"}'
+          $inst = $instRaw | ConvertFrom-Json
+          if ($inst.code -ne 0) { throw "Windows plugin install failed: $instRaw" }
           $pver = $inst.data.manifest.version
           $pbin = Join-Path $dir "data\apps\calculator\$pver\plugin.exe"
           if (-not (Test-Path $pbin)) { throw "plugin.exe missing: $pbin" }
