@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "CloudPan 云手机工作空间" },
+    { "name": "EntryAbility_desc", "value": "CloudPan 云手机桌面" },
+    { "name": "EntryAbility_label", "value": "CloudPan" }
+  ]
+}

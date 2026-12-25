@@ -338,6 +338,7 @@ export interface PackageManifest {
   schemaVersion: number; id: string; name: string; summary?: string; version: string; hostApi: string; minCore?: string
   runtime: 'web' | 'binary'; entry: string; icon?: string; iconKey?: string; featureKey?: string; window: PackageWindow
   permissions: string[]; fileHandlers?: PackageFileHandler[]; privileged?: boolean; changelog?: string; platform?: string
+  devices?: ('desktop' | 'mobile')[]; mobileEntry?: string
   configSchema?: ConfigSchema
 }
 export interface InstalledPackage { appId: string; version: string; enabled: boolean; manifest: PackageManifest; privileged: boolean; allowed: boolean }
@@ -346,9 +347,10 @@ export interface StoreCatalogEntry extends PackageManifest {
 }
 export interface StoreCatalogRow { entry: StoreCatalogEntry; installed: boolean; installedVersion: string; enabled: boolean; status?: string; statusMessage?: string; updateAvailable: boolean; installedVersions: string[] }
 export interface PluginConfigView { appId: string; status: string; lastError?: string; schema: ConfigSchema | null; values: Record<string, any>; hasSaved: boolean; schemaVersion: number; lastTestAt?: string }
-export interface StoreCatalogResult { url: string; fromCache: boolean; generatedAt: string; apps: StoreCatalogRow[] }
+export interface StoreCatalogResult { url: string; fromCache: boolean; generatedAt: string; apps: StoreCatalogRow[]; canInstall?: boolean }
 export const appStoreApi = {
-  installed: () => get<InstalledPackage[]>('/appstore/apps'),
+  installed: (device: 'desktop' | 'mobile' = 'desktop') => get<InstalledPackage[]>('/appstore/apps' + (device === 'mobile' ? '?device=mobile' : '')),
+  mobileCatalog: (refresh = false) => get<StoreCatalogResult>('/mobile/appstore/catalog' + (refresh ? '?refresh=1' : '')),
   meta: () => get<{ url: string; coreVersion: string }>('/appstore/meta'),
   createSession: (id: string) => post<{ sid: string; expiresAt: string; version: string; manifest: PackageManifest }>(`/appstore/apps/${id}/session`),
   adminCatalog: (refresh = false) => get<StoreCatalogResult>('/admin/appstore/catalog' + (refresh ? '?refresh=1' : '')),

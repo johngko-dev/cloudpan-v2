@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "description": "CloudPan HarmonyOS NEXT 全原生客户端",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.21"
+  }
+}

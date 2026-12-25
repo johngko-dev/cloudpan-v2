@@ -69,7 +69,11 @@ type Manifest struct {
 	Privileged    bool          `json:"privileged,omitempty"`
 	Changelog     string        `json:"changelog,omitempty"`
 	Platform      string        `json:"platform,omitempty"`
-	ConfigSchema  *ConfigSchema `json:"configSchema,omitempty"`
+	// Devices 声明应用支持的客户端设备类型：desktop（桌面）/ mobile（手机云手机）。缺省为 desktop。
+	Devices []string `json:"devices,omitempty"`
+	// MobileEntry 可选移动端入口（相对插件包根目录）；缺省时移动端使用 entry。
+	MobileEntry  string        `json:"mobileEntry,omitempty"`
+	ConfigSchema *ConfigSchema `json:"configSchema,omitempty"`
 	// Resource 可选插件资源包（大型前端/素材与启动器二进制分离分发）。
 	ResourceURL       string `json:"resourceUrl,omitempty"`
 	ResourceSize      int64  `json:"resourceSize,omitempty"`
@@ -106,6 +110,8 @@ type CatalogEntry struct {
 	Privileged        bool                       `json:"privileged,omitempty"`
 	Changelog         string                     `json:"changelog,omitempty"`
 	Platform          string                     `json:"platform,omitempty"`
+	Devices           []string                   `json:"devices,omitempty"`
+	MobileEntry       string                     `json:"mobileEntry,omitempty"`
 	ConfigSchema      *ConfigSchema              `json:"configSchema,omitempty"`
 	Platforms         map[string]PlatformPackage `json:"platforms,omitempty"`
 	PackageURL        string                     `json:"packageUrl"`
@@ -129,7 +135,8 @@ func (e CatalogEntry) Manifest() Manifest {
 	return Manifest{SchemaVersion: 1, ID: e.ID, Name: e.Name, Summary: e.Summary, Version: e.Version, HostAPI: e.HostAPI, MinCore: e.MinCore,
 		Runtime: e.Runtime, Entry: e.Entry, Icon: e.Icon, IconKey: e.IconKey, FeatureKey: e.FeatureKey, Window: e.Window,
 		Permissions: e.Permissions, FileHandlers: e.FileHandlers, Privileged: e.Privileged, Changelog: e.Changelog,
-		Platform: e.Platform, ConfigSchema: e.ConfigSchema, ResourceURL: e.ResourceURL, ResourceSize: e.ResourceSize,
+		Platform: e.Platform, Devices: NormalizeDevices(e.Devices), MobileEntry: e.MobileEntry,
+		ConfigSchema: e.ConfigSchema, ResourceURL: e.ResourceURL, ResourceSize: e.ResourceSize,
 		ResourceSHA256: e.ResourceSHA256, ResourceSignature: e.ResourceSignature}
 }
 
@@ -158,6 +165,41 @@ func (e CatalogEntry) PackageFor(goos, goarch string) (PlatformPackage, error) {
 	}
 	sort.Strings(supported)
 	return PlatformPackage{}, fmt.Errorf("应用 %s 暂不支持当前平台 %s（已发布平台：%s）", e.ID, key, strings.Join(supported, ", "))
+}
+
+// NormalizeDevices 规范化设备声明：空值默认 desktop，去重并保持顺序。
+func NormalizeDevices(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		d := strings.ToLower(strings.TrimSpace(raw))
+		if d != "desktop" && d != "mobile" {
+			continue
+		}
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	if len(out) == 0 {
+		return []string{"desktop"}
+	}
+	return out
+}
+
+// SupportsDevice 判断清单是否支持指定设备（空值按 desktop 处理）。
+func (m Manifest) SupportsDevice(device string) bool {
+	d := strings.ToLower(strings.TrimSpace(device))
+	if d == "" {
+		d = "desktop"
+	}
+	for _, x := range NormalizeDevices(m.Devices) {
+		if x == d {
+			return true
+		}
+	}
+	return false
 }
 
 var idRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,47}$`)
@@ -215,6 +257,12 @@ func ValidateManifest(m *Manifest) error {
 	}
 	if m.Platform == "" {
 		m.Platform = "linux-amd64"
+	}
+	m.Devices = NormalizeDevices(m.Devices)
+	if m.MobileEntry != "" {
+		if err := checkRelPath(m.MobileEntry); err != nil {
+			return fmt.Errorf("mobileEntry 路径非法: %w", err)
+		}
 	}
 	hasRes := m.ResourceURL != "" || m.ResourceSize > 0 || m.ResourceSHA256 != "" || m.ResourceSignature != ""
 	if hasRes {

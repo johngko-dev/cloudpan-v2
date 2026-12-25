@@ -81,6 +81,7 @@ jobs:
           Copy-Item -Force 'installer\LICENSE-FFMPEG.txt' 'dist\staging\LICENSE-FFMPEG.txt'
           Copy-Item -Force 'installer\FFMPEG_BUILD.txt' 'dist\staging\FFMPEG_BUILD.txt'
           Copy-Item -Force 'installer\README.txt' 'dist\staging\README.txt'
+          Copy-Item -Force 'installer\cloudpan.ico' 'dist\staging\cloudpan.ico'
 
       - name: Install Inno Setup
         shell: pwsh

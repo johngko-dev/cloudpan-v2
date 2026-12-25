@@ -28,6 +28,20 @@ export interface AppDef {
   summary?: string
   package?: boolean
   privileged?: boolean
+  /** 商店包支持的设备；缺省 desktop，与后端 normalize 规则一致 */
+  devices?: ('desktop' | 'mobile')[]
+  mobileEntry?: string
+}
+
+/** 手机云手机桌面可显示的核心应用（桌面重应用不进入手机端） */
+const MOBILE_CORE_IDS = new Set(['explorer', 'thispc', 'recycle', 'tasks', 'appcenter', 'settings'])
+const CORE_DEVICES: Partial<Record<string, ('desktop' | 'mobile')[]>> = {
+  explorer: ['desktop', 'mobile'],
+  thispc: ['desktop', 'mobile'],
+  recycle: ['desktop', 'mobile'],
+  tasks: ['desktop', 'mobile'],
+  appcenter: ['desktop', 'mobile'],
+  settings: ['desktop', 'mobile']
 }
 
 // GitHub 核心只保留 9 个桌面应用。26 个可选应用全部来自本机已安装的 .cpapp，
@@ -56,7 +70,9 @@ function packageToDef(p: InstalledPackage): AppDef {
     desktop: !!w.desktop, pinned: !!w.pinned,
     feature: m.featureKey || undefined,
     multi: !!w.multi, heavy: !!w.heavy, unmountOnMinimize: !!w.unmountOnMinimize,
-    version: p.version || m.version, summary: m.summary, package: true, privileged: !!p.privileged
+    version: p.version || m.version, summary: m.summary, package: true, privileged: !!p.privileged,
+    devices: Array.isArray(m.devices) && m.devices.length ? m.devices : ['desktop'],
+    mobileEntry: m.mobileEntry || undefined
   }
 }
 
@@ -76,15 +92,29 @@ export function hasApp(id: string): boolean {
   return APPS.some(a => a.id === id)
 }
 
-export function visibleApps() {
+export function visibleApps(device: 'desktop' | 'mobile' = 'desktop') {
   const s = useSession()
   const apps = useAppState()
   const isAdmin = s.user?.role === 'admin'
-  if (isAdmin) return APPS
-  return APPS.filter(a =>
-    (!a.adminOnly) &&
-    (!a.feature || apps.isAvailable(a.feature))
-  )
+  let list = APPS
+  if (!isAdmin) {
+    list = list.filter(a =>
+      (!a.adminOnly) &&
+      (!a.feature || apps.isAvailable(a.feature))
+    )
+  }
+  if (device === 'mobile') {
+    list = list.filter(a => {
+      if (a.package) return (a.devices || ['desktop']).includes('mobile')
+      return MOBILE_CORE_IDS.has(a.id)
+    })
+  } else {
+    list = list.filter(a => {
+      if (!a.package) return true
+      return (a.devices || ['desktop']).includes('desktop')
+    })
+  }
+  return list
 }
 
 /** 兼容旧调用：现在“可安装应用”全部由应用中心商店页展示。 */

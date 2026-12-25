@@ -1,0 +1,2 @@
+-keep class com.cloudpan.mobile.data.** { *; }
+-dontwarn okhttp3.**

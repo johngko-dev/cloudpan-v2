@@ -72,8 +72,56 @@
   },
   "shortcuts": [
     {
+      "name": "我的文件",
+      "short_name": "文件",
+      "description": "打开 CloudPan 文件管理",
+      "url": "/#/desktop?app=explorer",
+      "icons": [
+        {
+          "src": "/icons/pwa/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "云应用中心",
+      "short_name": "应用中心",
+      "description": "安装和管理 CloudPan 应用插件",
+      "url": "/#/desktop?app=appcenter",
+      "icons": [
+        {
+          "src": "/icons/pwa/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
       "name": "上传文件",
-      "url": "/#/desktop?app=explorer"
+      "short_name": "上传",
+      "description": "打开文件管理并上传文件",
+      "url": "/#/desktop?app=explorer&action=upload",
+      "icons": [
+        {
+          "src": "/icons/pwa/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
-  ]
+  ],
+  "id": "/#/desktop",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone",
+    "minimal-ui"
+  ],
+  "prefer_related_applications": false,
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
+  "launch_handler": {
+    "client_mode": "navigate-existing"
+  }
 }

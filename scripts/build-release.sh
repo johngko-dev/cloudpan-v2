@@ -61,10 +61,13 @@ copy_common_unix() {
     cp "$ROOT/LICENSE" "$stage/LICENSE" 2>/dev/null || true
     cp "$ROOT/deploy/cloudpanctl.sh" "$stage/cloudpanctl"
     cp "$ROOT/deploy/README-install.txt" "$stage/README-install.txt"
-    mkdir -p "$stage/deploy"
+    mkdir -p "$stage/deploy/user/unix" "$stage/deploy/user/windows"
     cp "$ROOT/deploy/cloudpanctl.sh" "$ROOT/deploy/cloudpanctl.ps1" "$ROOT/deploy/cloudpan.service.tpl" "$ROOT/deploy/com.johngko.cloudpan.plist.tpl" "$ROOT/deploy/README-install.txt" "$stage/deploy/"
-    chmod 755 "$stage/install.sh" "$stage/cloudpanctl" "$stage/deploy/cloudpanctl.sh"
-    chmod 644 "$stage/env.example" "$stage/README-install.txt" "$stage/deploy/"* 2>/dev/null || true
+    cp "$ROOT/deploy/user/unix/"*.sh "$stage/"
+    cp "$ROOT/deploy/user/unix/"*.sh "$stage/deploy/user/unix/"
+    cp "$ROOT/deploy/user/windows/"* "$stage/deploy/user/windows/"
+    chmod 755 "$stage/install.sh" "$stage/cloudpanctl" "$stage/deploy/cloudpanctl.sh" "$stage/"*.sh "$stage/deploy/user/unix/"*.sh
+    chmod 644 "$stage/env.example" "$stage/README-install.txt" "$stage/deploy/"* "$stage/deploy/user/windows/"* 2>/dev/null || true
 }
 copy_common_windows() {
     local stage="$1"
@@ -73,8 +76,12 @@ copy_common_windows() {
     cp "$ROOT/LICENSE" "$stage/LICENSE" 2>/dev/null || true
     cp "$ROOT/deploy/cloudpanctl.ps1" "$stage/cloudpanctl.ps1"
     cp "$ROOT/deploy/README-install.txt" "$stage/README-install.txt"
-    mkdir -p "$stage/deploy"
+    mkdir -p "$stage/deploy/user/unix" "$stage/deploy/user/windows"
     cp "$ROOT/deploy/cloudpanctl.ps1" "$ROOT/deploy/cloudpan.service.tpl" "$ROOT/deploy/com.johngko.cloudpan.plist.tpl" "$ROOT/deploy/README-install.txt" "$stage/deploy/"
+    cp "$ROOT/deploy/user/windows/"* "$stage/"
+    cp "$ROOT/deploy/user/windows/"* "$stage/deploy/user/windows/"
+    cp "$ROOT/deploy/user/unix/"* "$stage/deploy/user/unix/"
+    chmod 644 "$stage/README-install.txt" 2>/dev/null || true
 }
 check_magic() {
     local file="$1" goos="$2"
@@ -130,6 +137,38 @@ for target in $TARGETS; do
     echo "     $(basename "$out") $(du -h "$out" | awk '{print $1}')"
 done
 
+echo "[build-release] 2.5/4 生成公开源码包（排除私有脚本与凭据）"
+python3 - "$ROOT" "$OUT_DIR" "$VERSION" <<'PYSRC'
+import os, sys, tarfile
+root, out_dir, version = sys.argv[1], sys.argv[2], sys.argv[3]
+out = os.path.join(out_dir, f"cloudpan-source-{version}.tar.gz")
+prefix = f"cloudpan-source-{version}"
+exclude_dirs = {".git", "node_modules", "release-artifacts", "private", "备份", "backups", "backup", "data", "server/data", "web/dist", "web/public/downloads"}
+root_private_files = {"start.sh", "build.bat", "start.bat"}
+exclude_files_anywhere = {"AGENTS.md", "env.local", ".env", "cloudpan.exe", "cloudpan"}
+def skip(path):
+    rel = os.path.relpath(path, root).replace(os.sep, "/")
+    parts = rel.split("/")
+    if any(p in exclude_dirs for p in parts): return True
+    if len(parts) == 1 and parts[0] in root_private_files: return True
+    if parts[-1] in exclude_files_anywhere: return True
+    if parts[-1].endswith((".key", ".pem", ".p12", ".pfx", ".cpapp", ".db", ".sqlite", ".sqlite3")): return True
+    if rel.startswith("server/internal/web/dist/") and parts[-1] != ".keep": return True
+    return False
+with tarfile.open(out, "w:gz") as tar:
+    for base, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not skip(os.path.join(base, d)))
+        for f in sorted(files):
+            full = os.path.join(base, f)
+            if skip(full): continue
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            ti = tar.gettarinfo(full, arcname=os.path.join(prefix, rel))
+            ti.uid = ti.gid = 0; ti.uname = ti.gname = "root"
+            with open(full, "rb") as fp: tar.addfile(ti, fp)
+PYSRC
+ASSETS+=("cloudpan-source-${VERSION}.tar.gz")
+echo "     cloudpan-source-${VERSION}.tar.gz $(du -h "$OUT_DIR/cloudpan-source-${VERSION}.tar.gz" | awk '{print $1}')"
+
 echo "[build-release] 3/4 生成 SHA256SUMS"
 rm -f "$OUT_DIR/SHA256SUMS"
 (
@@ -144,4 +183,4 @@ rm -rf "$TMP"
 (cd "$OUT_DIR" && cat SHA256SUMS)
 echo "[build-release] 完成，产物目录: $OUT_DIR"
 total="$(du -sh "$OUT_DIR" | awk '{print $1}')"
-echo "[build-release] 合计: $total（5 个平台包 + SHA256SUMS）"
+echo "[build-release] 合计: $total（5 个平台包 + 源码包 + SHA256SUMS）"

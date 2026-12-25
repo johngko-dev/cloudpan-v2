@@ -9,7 +9,38 @@ export function swSupported(): boolean {
 
 export function registerSW(): void {
   if (!swSupported()) return
-  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => { /* 不可用（无痕/旧内核）静默 */ })
+  const hadController = !!navigator.serviceWorker.controller
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // 只有用户确认更新后的控制器切换才刷新（首次安装接管不刷新，避免打断启动）
+    if (hadController && sessionStorage.getItem('cp_sw_reload_ok') === '1') {
+      sessionStorage.removeItem('cp_sw_reload_ok')
+      location.reload()
+    }
+  })
+  navigator.serviceWorker.register('/sw.js', { scope: '/' }).then((reg) => {
+    const notifyWaiting = (worker: ServiceWorker | null) => {
+      worker?.addEventListener('statechange', () => {
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+          window.dispatchEvent(new Event('cp-sw-update-ready'))
+        }
+      })
+    }
+    if (reg.waiting && navigator.serviceWorker.controller) window.dispatchEvent(new Event('cp-sw-update-ready'))
+    notifyWaiting(reg.installing)
+    reg.addEventListener('updatefound', () => notifyWaiting(reg.installing))
+    const check = () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}) }
+    document.addEventListener('visibilitychange', check)
+    window.setInterval(check, 30 * 60 * 1000)
+  }).catch(() => { /* 不可用（无痕/旧内核）静默 */ })
+}
+
+/** 请求新版本 Service Worker 接管：用户确认后调用，等待 reload 保留编辑内容不被自动刷新 */
+export async function applySwUpdate(): Promise<void> {
+  if (!swSupported()) return
+  const reg = await navigator.serviceWorker.getRegistration()
+  if (!reg?.waiting) { location.reload(); return }
+  sessionStorage.setItem('cp_sw_reload_ok', '1')
+  reg.waiting.postMessage({ type: 'SKIP_WAITING' })
 }
 
 // ---- Web Push ----

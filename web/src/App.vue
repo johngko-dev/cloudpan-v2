@@ -4,6 +4,7 @@
   <FilePickerHost />
   <!-- 本地计算桥（本机渲染助手）全局连接/配对弹窗 -->
   <LocalComputeDialog />
+  <SwUpdateNotice />
 </template>
 
 <script setup lang="ts">
@@ -12,6 +13,7 @@ import { useSession } from './stores/session'
 import { ensureBootData } from './stores/boot'
 import FilePickerHost from './webapp/FilePickerHost.vue'
 import LocalComputeDialog from './webapp/LocalComputeDialog.vue'
+import SwUpdateNotice from './shell/SwUpdateNotice.vue'
 
 // 登录/切换账号后补拉功能清单：启动时的 load() 发生在登录前（无令牌，401），
 // 而 /apps 的 allowed 与当前用户相关——身份确定后必须重新拉取，

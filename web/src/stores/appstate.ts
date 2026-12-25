@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { appsApi, appStoreApi, settingsApi, type InstalledPackage } from '../api/modules'
 import { useSession } from './session'
 import { normalizeOrder, parseOrder, parseShortcuts } from './desktopIcons'
+import { isMobileLayout } from '../utils/mobile'
 
 // 系统功能启用状态（应用中心门控的数据源）
 // 未加载完成前一律视为禁用：宁可桌面图标晚 100ms 出现，也不能让访客在
@@ -67,7 +68,7 @@ export const useAppState = defineStore('appstate', {
     },
     async loadPackages() {
       try {
-        this.packages = await appStoreApi.installed() || []
+        this.packages = await appStoreApi.installed(isMobileLayout() ? 'mobile' : 'desktop') || []
       } catch {
         this.packages = []
       } finally {

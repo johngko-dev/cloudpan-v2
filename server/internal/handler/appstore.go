@@ -52,9 +52,16 @@ func (h *SiteHandler) AppStoreApps(c *gin.Context) {
 		dto.Fail(c, 500, err.Error())
 		return
 	}
+	device := strings.ToLower(strings.TrimSpace(c.Query("device")))
+	if device == "" {
+		device = "desktop"
+	}
 	out := make([]gin.H, 0, len(items))
 	for _, it := range items {
 		if !manifestAllowed(u, it.Manifest) {
+			continue
+		}
+		if !it.Manifest.SupportsDevice(device) {
 			continue
 		}
 		st, msg := appstore.Default.PluginStatus(it.AppID)
@@ -66,6 +73,48 @@ func (h *SiteHandler) AppStoreApps(c *gin.Context) {
 			"manifest": it.Manifest, "privileged": it.Privileged, "allowed": true})
 	}
 	dto.OK(c, out)
+}
+
+// MobileAppStoreCatalog GET /api/mobile/appstore/catalog —— 移动云手机应用中心目录（只返回声明支持 mobile 的应用）。
+// 普通用户可查看目录与安装状态，但安装/更新/卸载仍走管理员端点，canInstall 明确告知前端是否有权执行。
+func (h *SiteHandler) MobileAppStoreCatalog(c *gin.Context) {
+	if !appStoreAvailable(c) {
+		return
+	}
+	cat, fromCache, err := appstore.Default.FetchCatalog(c.Request.Context(), c.Query("refresh") == "1")
+	if err != nil {
+		dto.Fail(c, 502, "无法连接官方应用商店："+err.Error())
+		return
+	}
+	inst, _ := appstore.Default.ListInstalled(false)
+	byID := map[string]appstore.InstalledView{}
+	for _, it := range inst {
+		byID[it.AppID] = it
+	}
+	u := middleware.UserOrNil(c)
+	out := make([]gin.H, 0, len(cat.Apps))
+	for _, e := range cat.Apps {
+		m := e.Manifest()
+		if !m.SupportsDevice("mobile") {
+			continue
+		}
+		row := gin.H{"entry": e, "installed": false, "installedVersion": "", "enabled": false, "status": appstore.PluginNotInstalled, "statusMessage": "", "updateAvailable": false, "installedVersions": []string{}}
+		if it, ok := byID[e.ID]; ok {
+			st, msg := appstore.Default.PluginStatus(e.ID)
+			row["installed"] = true
+			row["installedVersion"] = it.Version
+			row["enabled"] = it.Enabled
+			row["status"] = st
+			row["statusMessage"] = msg
+			row["installedVersions"] = it.Versions
+			row["updateAvailable"] = appstore.CompareSemver(e.Version, it.Version) > 0
+		}
+		out = append(out, row)
+	}
+	dto.OK(c, gin.H{
+		"url": appstore.Default.StoreURL, "fromCache": fromCache, "generatedAt": cat.GeneratedAt,
+		"apps": out, "canInstall": u != nil && u.Role == "admin",
+	})
 }
 
 // AppStoreCreateSession POST /api/appstore/apps/:id/session —— 打开应用窗口前签发短时能力凭据。
@@ -416,9 +465,9 @@ func (h *AdminHandler) AdminPluginConfigPut(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Values  map[string]any `json:"values"`
-		Config  map[string]any `json:"config"`
-		SchemaVersion int      `json:"schemaVersion"`
+		Values        map[string]any `json:"values"`
+		Config        map[string]any `json:"config"`
+		SchemaVersion int            `json:"schemaVersion"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		dto.Fail(c, 400, "参数错误")

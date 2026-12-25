@@ -301,6 +301,7 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ug.GET("/apps", site.AppList)
 		ug.GET("/appstore/apps", site.AppStoreApps)
 		ug.GET("/appstore/meta", site.AppStoreMeta)
+		ug.GET("/mobile/appstore/catalog", site.MobileAppStoreCatalog)
 		ug.POST("/appstore/apps/:id/session", site.AppStoreCreateSession)
 		ug.GET("/appstore/session/settings", site.AppStoreSessionSettingsGet)
 		ug.PUT("/appstore/session/settings", site.AppStoreSessionSettingsSet)

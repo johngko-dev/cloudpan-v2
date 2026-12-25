@@ -79,3 +79,19 @@ env.local
 
 # 开发规范 （绝不进入 GitHub）
 /AGENTS.md
+# ---- 作者私有开发/维护脚本与本地批处理入口（公开管理脚本位于 deploy/user/，随发布包分发） ----
+/start.sh
+/build.bat
+/start.bat
+
+# ---- 移动客户端本地构建产物与 IDE 缓存 ----
+/clients/android/.gradle/
+/clients/android/.kotlin/
+/clients/android/.idea/
+/clients/android/local.properties
+/clients/android/**/build/
+/clients/harmony/.hvigor/
+/clients/harmony/.idea/
+/clients/harmony/oh_modules/
+/clients/harmony/**/oh_modules/
+/clients/harmony/**/build/

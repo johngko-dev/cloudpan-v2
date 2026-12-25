@@ -42,6 +42,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMobileLayout } from '../utils/mobile'
 // 商店应用隔离运行容器：
 // 1) 向宿主申请 cpa_ 短时会话，绝不把登录 JWT 交给应用；
 // 2) iframe 启用 sandbox 且不含 allow-same-origin → opaque origin，无法读取宿主 DOM/Cookie/存储；
@@ -133,7 +134,7 @@ function encodeBoot(obj: any) {
 
 const frameSrc = computed(() => {
   if (!sid.value || !manifest.value) return ''
-  const entry = (manifest.value.entry || 'index.html').replace(/^\/+/, '')
+  const entry = ((isMobileLayout() && manifest.value.mobileEntry) || manifest.value.entry || 'index.html').replace(/^\/+/, '')
   const p = new URLSearchParams()
   p.set('winId', String(props.winId))
   const f = primary.value

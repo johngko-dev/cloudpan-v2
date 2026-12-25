@@ -19,7 +19,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Public repository hygiene gate
+        run: |
+          set -euo pipefail
+          bash scripts/check-public-repo.sh
+          if git ls-files | grep -Eq '^(start\.sh|build\.bat|start\.bat|AGENTS\.md)$'; then
+            echo "private root files must not be tracked" >&2; exit 1
+          fi
+
   build:
+    needs: guard
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.tag }}
@@ -53,6 +69,9 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
+
+      - name: Public source guard
+        run: bash scripts/check-public-repo.sh
 
       - name: Frontend deps
         working-directory: web
@@ -213,6 +232,6 @@ jobs:
         run: |
           set -euo pipefail
           gh release view "$TAG" -R "${{ github.repository }}" --json assets --jq '.assets[].name' | sort | tee /tmp/assets.txt
-          for expect in cloudpan-linux-amd64-${TAG}.tar.gz cloudpan-linux-arm64-${TAG}.tar.gz cloudpan-darwin-amd64-${TAG}.tar.gz cloudpan-darwin-arm64-${TAG}.tar.gz cloudpan-windows-amd64-${TAG}.zip SHA256SUMS; do
+          for expect in cloudpan-linux-amd64-${TAG}.tar.gz cloudpan-linux-arm64-${TAG}.tar.gz cloudpan-darwin-amd64-${TAG}.tar.gz cloudpan-darwin-arm64-${TAG}.tar.gz cloudpan-windows-amd64-${TAG}.zip cloudpan-source-${TAG}.tar.gz SHA256SUMS; do
             grep -Fxq "$expect" /tmp/assets.txt || { echo "missing release asset: $expect" >&2; exit 1; }
           done
