@@ -630,7 +630,7 @@ const apps = useAppState()
 const canOffline = computed(() => canUseOffline())
 // 在终端中打开 = 本地终端（服务器 shell），仅管理员；普通用户的终端仅限 SSH 连自己的服务器
 const canTerminal = computed(() => session.user?.role === 'admin' && apps.isAvailable('terminal') && hasApp('terminal'))
-const PKG_NAMES: Record<string, string> = { picasa: 'Picasa 图片预览', mediaviewer: '媒体播放器', pdfreader: 'PDF 阅读器', pdfbox: 'PDF 工具箱', officeeditor: 'Office 编辑器', notepad: '记事本', mindmap: '思维导图', whiteboard: '白板', flowchart: '流程图', emlviewer: 'EML 查看器', cadviewer: 'CAD 看图', archiveviewer: '压缩包浏览器', imageeditor: '图片编辑器', musicplayer: '音乐播放器', epubreader: 'Epub 阅读器', codeeditor: '多功能编辑器', svgeditor: 'SVG 编辑器', terminal: '终端', speedtest: '网络测速' }
+const PKG_NAMES: Record<string, string> = { yunhui: '云绘', picasa: 'Picasa 图片预览', mediaviewer: '媒体播放器', pdfreader: 'PDF 阅读器', pdfbox: 'PDF 工具箱', officeeditor: 'Office 编辑器', notepad: '记事本', mindmap: '思维导图', whiteboard: '白板', flowchart: '流程图', emlviewer: 'EML 查看器', cadviewer: 'CAD 看图', archiveviewer: '压缩包浏览器', imageeditor: '图片编辑器', musicplayer: '音乐播放器', epubreader: 'Epub 阅读器', codeeditor: '多功能编辑器', svgeditor: 'SVG 编辑器', terminal: '终端', speedtest: '网络测速' }
 function requirePkg(id: string): boolean {
   if (hasApp(id)) return true
   toast.show(`未安装「${PKG_NAMES[id] || id}」应用，请管理员在应用中心安装`, 'info')
@@ -1569,7 +1569,12 @@ async function openItem(f: FileItem) {
     .map((x: any) => ({ policyId: (x as any).policyId || pid, path: x.path, name: x.name, size: x.size, ext: (x.ext || '').toLowerCase() }))
   const rawFallback = () => window.open(rawUrl(pid, f.path))
   const dlFallback = () => window.open(downloadUrl(pid, [f.path]))
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'heic', 'heif'].includes(ext)) {
+  if (['psd', 'psb', 'cpimg'].includes(ext)) {
+    // 云绘原生工程/PSD 文件：直接进入专业编辑，不再落到下载
+    if (hasApp('yunhui')) store.open('yunhui', p, { title: f.name + ' - 云绘', icon: 'imageedit', w: 1480, h: 920 })
+    else if (requirePkg('yunhui')) {}
+    else dlFallback()
+  } else if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'heic', 'heif'].includes(ext)) {
     if (hasApp('picasa')) store.open('picasa', { ...p, list: siblings.filter(x => ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'heic', 'heif'].includes(x.ext)) }, { title: f.name + ' - Picasa 图片预览', icon: 'image', w: 980, h: 660 })
     else if (requirePkg('picasa')) {}
     else rawFallback()
@@ -1690,7 +1695,7 @@ function startEditPoll() {
 }
 
 // ---- 打开方式：强制用指定应用打开（覆盖默认路由） ----
-function openWith(f: FileItem, app: 'mediaviewer' | 'notepad' | 'officeeditor' | 'archiveviewer' | 'mindmap' | 'whiteboard' | 'flowchart' | 'imageeditor' | 'pdfreader' | 'picasa' | 'musicplayer' | 'epubreader' | 'codeeditor' | 'svgeditor' | 'emlviewer' | 'cadviewer') {
+function openWith(f: FileItem, app: 'mediaviewer' | 'notepad' | 'officeeditor' | 'archiveviewer' | 'mindmap' | 'whiteboard' | 'flowchart' | 'imageeditor' | 'pdfreader' | 'picasa' | 'musicplayer' | 'epubreader' | 'codeeditor' | 'svgeditor' | 'emlviewer' | 'cadviewer' | 'yunhui') {
   const pid = (f as any).policyId || currentPolicy.value?.id || 0
   if (!pid || !requirePkg(app)) return
   const ext = (f.ext || '').toLowerCase()
@@ -1731,7 +1736,8 @@ function openWith(f: FileItem, app: 'mediaviewer' | 'notepad' | 'officeeditor' |
     codeeditor: { title: f.name + ' - 多功能编辑器', icon: 'code', w: 1100, h: 720 },
     svgeditor: { title: f.name + ' - SVG 编辑器', icon: 'vector', w: 1100, h: 720 },
     emlviewer: { title: f.name + ' - EML 查看器', icon: 'mail', w: 1000, h: 700 },
-    cadviewer: { title: f.name + ' - CAD 看图', icon: 'cad', w: 1200, h: 780 }
+    cadviewer: { title: f.name + ' - CAD 看图', icon: 'cad', w: 1200, h: 780 },
+    yunhui: { title: f.name + ' - 云绘', icon: 'imageedit', w: 1480, h: 920 }
   }
   store.open(app, p, { title: map[app].title, icon: map[app].icon, w: map[app].w, h: map[app].h })
 }
@@ -1742,8 +1748,9 @@ function buildOpenWith(f: FileItem) {
     if (hasApp(id) && (!feature || apps.isAvailable(feature))) items.push({ label, icon, onClick: () => openWith(f, id as any) })
   }
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'heic', 'heif'].includes(ext)) {
-    add('picasa', 'Picasa 图片预览', 'image', 'picasa'); add('imageeditor', '图片编辑器', 'imageedit', 'image_editor')
+    add('picasa', 'Picasa 图片预览', 'image', 'picasa'); add('yunhui', '云绘 · 专业编辑', 'imageedit'); add('imageeditor', '图片编辑器 · 快速修图', 'imageedit', 'image_editor')
   }
+  if (['psd', 'psb', 'cpimg'].includes(ext)) add('yunhui', '云绘 · 专业编辑', 'imageedit')
   if (['mp4', 'webm', 'mkv', 'mov', 'mp3', 'wav', 'ogg', 'flac', 'm4a'].includes(ext)) add('mediaviewer', '媒体播放器', 'media')
   if (['dxf', 'dwg'].includes(ext)) add('cadviewer', 'CAD 看图', 'cad', 'cad_viewer')
   if (['mp3', 'wav', 'ogg', 'flac', 'm4a'].includes(ext)) add('musicplayer', '音乐播放器', 'media', 'music_player')
