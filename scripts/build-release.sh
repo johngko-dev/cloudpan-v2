@@ -67,7 +67,8 @@ copy_common_unix() {
     cp "$ROOT/deploy/user/unix/"*.sh "$stage/deploy/user/unix/"
     cp "$ROOT/deploy/user/windows/"* "$stage/deploy/user/windows/"
     chmod 755 "$stage/install.sh" "$stage/cloudpanctl" "$stage/deploy/cloudpanctl.sh" "$stage/"*.sh "$stage/deploy/user/unix/"*.sh
-    chmod 644 "$stage/env.example" "$stage/README-install.txt" "$stage/deploy/"* "$stage/deploy/user/windows/"* 2>/dev/null || true
+    chmod 755 "$stage/deploy" "$stage/deploy/user" "$stage/deploy/user/unix" "$stage/deploy/user/windows"
+    chmod 644 "$stage/env.example" "$stage/README-install.txt" "$stage/deploy/"*.ps1 "$stage/deploy/"*.tpl "$stage/deploy/README-install.txt" "$stage/deploy/user/windows/"* 2>/dev/null || true
 }
 copy_common_windows() {
     local stage="$1"
