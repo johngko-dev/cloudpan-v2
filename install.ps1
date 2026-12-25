@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 CloudPan 一键在线安装脚本（Windows x64）
   二进制版（默认，无需 Go/Node）:

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 CloudPan Windows 管理脚本
 用法: powershell -ExecutionPolicy Bypass -File cloudpanctl.ps1 <start|stop|restart|status|logs [N]|uninstall [-Purge]>
