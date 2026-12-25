@@ -43,9 +43,21 @@ function Get-CloudPanProc {
         try { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq [IO.Path]::GetFullPath($Exe)) } catch { $false }
     }
 }
+function Invoke-Schtasks {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$TaskArgs)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
+    try {
+        $null = & schtasks.exe @TaskArgs 2>&1
+        return $LASTEXITCODE
+    } catch {
+        return 1
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
 function Test-Task {
-    & schtasks.exe /Query /TN $TaskName 2>$null | Out-Null
-    return ($LASTEXITCODE -eq 0)
+    return ((Invoke-Schtasks /Query /TN $TaskName) -eq 0)
 }
 function Get-HealthCode {
     try {
@@ -57,7 +69,7 @@ function Start-Service {
     if (-not (Test-Path $Exe)) { Die "找不到可执行文件 $Exe" }
     if (Get-CloudPanProc) { Say 'CloudPan 已在运行'; return }
     if (Test-Task) {
-        & schtasks.exe /Run /TN $TaskName | Out-Null
+        $null = Invoke-Schtasks /Run /TN $TaskName
         Start-Sleep -Seconds 2
         if (Get-CloudPanProc) { Say '已通过计划任务启动 CloudPan'; return }
     }
@@ -72,7 +84,7 @@ function Stop-Service {
     $pluginProcs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
         try { $_.Path -and ([IO.Path]::GetFullPath($_.Path)).StartsWith($appsPrefix, [StringComparison]::OrdinalIgnoreCase) } catch { $false }
     })
-    if (Test-Task) { & schtasks.exe /End /TN $TaskName 2>$null | Out-Null }
+    if (Test-Task) { $null = Invoke-Schtasks /End /TN $TaskName }
     foreach ($p in $procs) {
         try { Stop-Process -Id $p.Id -Force -ErrorAction Stop; Say "已停止进程 PID $($p.Id)" } catch {}
     }
@@ -100,7 +112,7 @@ function Show-Logs([string]$n) {
 function Uninstall-Service {
     Stop-Service
     if (Test-Task) {
-        & schtasks.exe /Delete /TN $TaskName /F | Out-Null
+        $null = Invoke-Schtasks /Delete /TN $TaskName /F
         Say "已移除计划任务 $TaskName"
     }
     try {

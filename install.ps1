@@ -124,15 +124,29 @@ cd /d "$installDir"
     Set-Content -LiteralPath $runner -Value $content -Encoding ASCII
 }
 
+function Invoke-Schtasks {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$TaskArgs)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
+    try {
+        $null = & schtasks.exe @TaskArgs 2>&1
+        return $LASTEXITCODE
+    } catch {
+        return 1
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
 function Register-Service([string]$installDir) {
     $runner = Join-Path $installDir 'cloudpan-run.cmd'
     if (Is-Admin) {
-        & schtasks.exe /Create /TN 'CloudPan' /TR "`"$runner`"" /SC ONSTART /RU 'SYSTEM' /RL HIGHEST /F | Out-Null
+        $rc = Invoke-Schtasks /Create /TN 'CloudPan' /TR $runner /SC ONSTART /RU 'SYSTEM' /RL HIGHEST /F
     } else {
-        & schtasks.exe /Create /TN 'CloudPan' /TR "`"$runner`"" /SC ONLOGON /F | Out-Null
+        $rc = Invoke-Schtasks /Create /TN 'CloudPan' /TR $runner /SC ONLOGON /F
     }
-    if ($LASTEXITCODE -ne 0) { Die '创建 Windows 计划任务（开机/登录自启）失败' }
-    & schtasks.exe /Run /TN 'CloudPan' | Out-Null
+    if ($rc -ne 0) { Die '创建 Windows 计划任务（开机/登录自启）失败' }
+    $null = Invoke-Schtasks /Run /TN 'CloudPan'
     # 计划任务拉起失败时直接后台启动
     Start-Sleep -Seconds 2
     if (-not (Get-Process -Name 'cloudpan' -ErrorAction SilentlyContinue)) {
