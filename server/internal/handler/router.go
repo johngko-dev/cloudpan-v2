@@ -309,6 +309,11 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		migrateSiteSecrets() // 站点敏感设置历史明文一次性密封（依赖上面注入的服务器密钥）
 		ug.GET("/terminal/ws", middleware.AppGate("terminal"), th.WebSocket)
 		ug.GET("/terminal/platform", middleware.AppGate("terminal"), th.Platform)
+		ug.GET("/terminal/settings", middleware.AppGate("terminal"), th.SettingsGet)
+		ug.PUT("/terminal/settings", middleware.AppGate("terminal"), th.SettingsSet)
+		ug.GET("/terminal/audit", middleware.AppGate("terminal"), th.AuditList)
+		ug.POST("/terminal/audit", middleware.AppGate("terminal"), th.AuditAdd)
+		ug.DELETE("/terminal/audit", middleware.AppGate("terminal"), th.AuditClear)
 		ug.POST("/terminal/conns", middleware.AppGate("terminal"), th.ConnSave)
 		ug.GET("/terminal/conns", middleware.AppGate("terminal"), th.ConnList)
 		ug.PUT("/terminal/conns/:id", middleware.AppGate("terminal"), th.ConnUpdate)
@@ -325,6 +330,9 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 	bh := &BrowserHandler{Secret: cfg.Secret}
 	bg := api.Group("", bh.auth, middleware.AppGate("browser"), middleware.RateLimit(middleware.NewIPRateLimiter(300, 100)))
 	bg.GET("/browser/session", bh.Session)
+	bg.GET("/browser/prefs", bh.PrefsGet)
+	bg.PUT("/browser/prefs", bh.PrefsSet)
+	bg.POST("/browser/selfcheck", bh.SelfCheck)
 	bg.GET("/browser/p/:b64", bh.Proxy)
 
 	// ONLYOFFICE 服务端回调（无 JWT，用签名 token 鉴权；受「在线 Office」功能门控）

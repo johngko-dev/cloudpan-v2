@@ -32,7 +32,7 @@ func ssrfBlocked(ip net.IP) bool {
 			{net.IPv4(0, 0, 0, 0), net.IPMask{255, 0, 0, 0}},       // 本网络
 			{net.IPv4(10, 0, 0, 0), net.IPMask{255, 0, 0, 0}},      // 私有 A
 			{net.IPv4(100, 64, 0, 0), net.IPMask{255, 192, 0, 0}},  // CGNAT
-			{net.IPv4(127, 0, 0, 0), net.IPMask{255, 0, 0, 0}},    // 回环
+			{net.IPv4(127, 0, 0, 0), net.IPMask{255, 0, 0, 0}},     // 回环
 			{net.IPv4(169, 254, 0, 0), net.IPMask{255, 255, 0, 0}}, // 链路本地（含云元数据）
 			{net.IPv4(172, 16, 0, 0), net.IPMask{255, 240, 0, 0}},  // 私有 B
 			{net.IPv4(192, 168, 0, 0), net.IPMask{255, 255, 0, 0}}, // 私有 C
@@ -75,6 +75,17 @@ func ssrfBlocked(ip net.IP) bool {
 	return false
 }
 
+// ssrfBlockedHostname 拦截本地/云元数据等特殊主机名（即使 DNS 层被篡改也先拒绝）
+func ssrfBlockedHostname(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") ||
+		h == "metadata" || h == "metadata.google.internal" || h == "instance-data" ||
+		(strings.HasSuffix(h, ".internal") && strings.Contains(h, "metadata")) {
+		return true
+	}
+	return false
+}
+
 // validateFetchURL 建任务时的目标校验：仅 http/https，IP 字面量不得落在受拒范围
 func validateFetchURL(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -87,6 +98,9 @@ func validateFetchURL(raw string) error {
 	host := u.Hostname()
 	if host == "" {
 		return fmt.Errorf("URL 缺少主机")
+	}
+	if ssrfBlockedHostname(host) || strings.Contains(host, "%") {
+		return fmt.Errorf("该主机名属于内网/元数据保留地址")
 	}
 	if ip := net.ParseIP(host); ip != nil && ssrfBlocked(ip) {
 		return fmt.Errorf("该地址属于内网/保留网段，不能用于离线下载")
@@ -148,6 +162,9 @@ func ssrfCheckRedirect(req *http.Request, via []*http.Request) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("重定向到不支持的协议")
 	}
+	if ssrfBlockedHostname(u.Hostname()) || strings.Contains(u.Hostname(), "%") {
+		return fmt.Errorf("重定向到内网/元数据保留主机名")
+	}
 	if ip := net.ParseIP(u.Hostname()); ip != nil && ssrfBlocked(ip) {
 		return fmt.Errorf("重定向目标属于内网/保留网段")
 	}
@@ -155,9 +172,9 @@ func ssrfCheckRedirect(req *http.Request, via []*http.Request) error {
 }
 
 // ssrfClient 代下载专用 HTTP 客户端：
-// - 禁用环境变量代理（避免 HTTP_PROXY 把请求劫持到不可控目标）；
-// - DialContext 里先解析域名、任一解析结果落在受拒范围即整体拒绝（严格策略，
-//   且实际拨号的就是被校验过的 IP），再逐 IP 拨号。
+//   - 禁用环境变量代理（避免 HTTP_PROXY 把请求劫持到不可控目标）；
+//   - DialContext 里先解析域名、任一解析结果落在受拒范围即整体拒绝（严格策略，
+//     且实际拨号的就是被校验过的 IP），再逐 IP 拨号。
 var ssrfHTTP = &http.Client{
 	CheckRedirect: ssrfCheckRedirect,
 	Transport: &http.Transport{
@@ -170,6 +187,9 @@ var ssrfHTTP = &http.Client{
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, err
+			}
+			if ssrfBlockedHostname(host) || strings.Contains(host, "%") {
+				return nil, fmt.Errorf("目标主机名属于内网/元数据保留地址，已拒绝")
 			}
 			// IP 字面量直接校验
 			if ip := net.ParseIP(host); ip != nil {

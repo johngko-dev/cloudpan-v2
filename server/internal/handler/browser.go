@@ -25,6 +25,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -49,10 +50,10 @@ import (
 type BrowserHandler struct{ Secret []byte }
 
 const (
-	browserMaxHTML    = 8 << 20  // 参与重写的 HTML 上限
-	browserMaxRes     = 128 << 20 // 透传资源上限
-	proxyTokenTTL     = 30 * time.Minute
-	proxyUA           = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+	browserMaxHTML = 8 << 20   // 参与重写的 HTML 上限
+	browserMaxRes  = 128 << 20 // 透传资源上限
+	proxyTokenTTL  = 30 * time.Minute
+	proxyUA        = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
 // ---- 短时效代理票据 pt = base64url(uid|ver|exp) . base64url(HMAC-SHA256) ----
@@ -146,10 +147,237 @@ func (h *BrowserHandler) auth(c *gin.Context) {
 	c.AbortWithStatusJSON(http.StatusUnauthorized, dto.R{Code: 401, Msg: "未登录"})
 }
 
-// Session 签发代理票据（前端拿到后拼进 iframe src 与刷新请求）
+// ---- 域名黑白名单（按用户保存在 UserSetting KV）----
+const browserPrefsKey = "browser_prefs_v1"
+
+type browserPrefs struct {
+	Allowlist []string `json:"allowlist"`
+	Blocklist []string `json:"blocklist"`
+}
+
+func normalizeDomainEntry(raw string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return "", fmt.Errorf("空域名")
+	}
+	if strings.Contains(s, "://") {
+		u, err := url.Parse(s)
+		if err != nil || u.Hostname() == "" {
+			return "", fmt.Errorf("域名格式非法: %s", raw)
+		}
+		s = strings.ToLower(u.Hostname())
+	}
+	s = strings.TrimPrefix(strings.TrimSuffix(s, "."), ".")
+	wild := strings.HasPrefix(s, "*.")
+	if wild {
+		s = strings.TrimPrefix(s, "*.")
+	}
+	if s == "" || len(s) > 253 || strings.ContainsAny(s, " /\\:@?&#%") {
+		return "", fmt.Errorf("域名格式非法: %s", raw)
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return "", fmt.Errorf("域名格式非法: %s", raw)
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '-' {
+				return "", fmt.Errorf("域名格式非法: %s", raw)
+			}
+		}
+	}
+	if wild {
+		return "*." + s, nil
+	}
+	return s, nil
+}
+
+func normalizeDomainList(in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for _, raw := range in {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		d, err := normalizeDomainEntry(raw)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+		if len(out) > 100 {
+			return nil, fmt.Errorf("名单最多 100 条")
+		}
+	}
+	return out, nil
+}
+
+func domainMatches(host, rule string) bool {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	rule = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rule), "."))
+	if host == "" || rule == "" {
+		return false
+	}
+	if strings.HasPrefix(rule, "*.") {
+		base := strings.TrimPrefix(rule, "*.")
+		return host == base || strings.HasSuffix(host, "."+base)
+	}
+	return host == rule || strings.HasSuffix(host, "."+rule)
+}
+
+func browserCheckHost(p browserPrefs, host string) error {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "" {
+		return fmt.Errorf("目标地址缺少主机名")
+	}
+	for _, rule := range p.Blocklist {
+		if domainMatches(host, rule) {
+			return fmt.Errorf("域名 %s 在访问黑名单中", host)
+		}
+	}
+	if len(p.Allowlist) > 0 {
+		ok := false
+		for _, rule := range p.Allowlist {
+			if domainMatches(host, rule) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return fmt.Errorf("域名 %s 不在访问白名单中", host)
+		}
+	}
+	return nil
+}
+
+func loadBrowserPrefs(uid uint) browserPrefs {
+	p := browserPrefs{Allowlist: []string{}, Blocklist: []string{}}
+	var it model.UserSetting
+	if err := model.DB.Where("user_id = ? AND `key` = ?", uid, browserPrefsKey).First(&it).Error; err != nil {
+		return p
+	}
+	_ = json.Unmarshal([]byte(it.Value), &p)
+	if p.Allowlist == nil {
+		p.Allowlist = []string{}
+	}
+	if p.Blocklist == nil {
+		p.Blocklist = []string{}
+	}
+	return p
+}
+
+func saveBrowserPrefs(uid uint, p browserPrefs) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	var n int64
+	model.DB.Model(&model.UserSetting{}).Where("user_id = ? AND `key` = ?", uid, browserPrefsKey).Count(&n)
+	if n > 0 {
+		return model.DB.Model(&model.UserSetting{}).Where("user_id = ? AND `key` = ?", uid, browserPrefsKey).Update("value", string(raw)).Error
+	}
+	return model.DB.Create(&model.UserSetting{UserID: uid, Key: browserPrefsKey, Value: string(raw)}).Error
+}
+
+// Session 签发代理票据（前端拿到后拼进 iframe src 与刷新请求），并返回当前用户的域名名单
 func (h *BrowserHandler) Session(c *gin.Context) {
 	u := middleware.CurrentUser(c)
-	dto.OK(c, gin.H{"pt": h.proxyToken(u.ID, u.TokenVer)})
+	p := loadBrowserPrefs(u.ID)
+	dto.OK(c, gin.H{
+		"pt": h.proxyToken(u.ID, u.TokenVer), "allowlist": p.Allowlist, "blocklist": p.Blocklist,
+		"policy": "strict", "limits": gin.H{"maxAllow": 100, "maxBlock": 100},
+	})
+}
+
+// PrefsGet GET /api/browser/prefs
+func (h *BrowserHandler) PrefsGet(c *gin.Context) {
+	u := middleware.CurrentUser(c)
+	dto.OK(c, loadBrowserPrefs(u.ID))
+}
+
+// PrefsSet PUT /api/browser/prefs —— 保存域名黑白名单；黑名单优先于白名单
+func (h *BrowserHandler) PrefsSet(c *gin.Context) {
+	u := middleware.CurrentUser(c)
+	var in browserPrefs
+	if err := c.ShouldBindJSON(&in); err != nil {
+		dto.Fail(c, 400, "参数错误")
+		return
+	}
+	allow, err := normalizeDomainList(in.Allowlist)
+	if err != nil {
+		dto.Fail(c, 400, "白名单："+err.Error())
+		return
+	}
+	block, err := normalizeDomainList(in.Blocklist)
+	if err != nil {
+		dto.Fail(c, 400, "黑名单："+err.Error())
+		return
+	}
+	p := browserPrefs{Allowlist: allow, Blocklist: block}
+	if err := saveBrowserPrefs(u.ID, p); err != nil {
+		dto.Fail(c, 500, "保存访问策略失败")
+		return
+	}
+	middleware.Audit(c, "browser_prefs", fmt.Sprintf("allow=%d block=%d", len(allow), len(block)))
+	dto.OK(c, p)
+}
+
+type browserCheckReq struct {
+	URL string `json:"url"`
+}
+
+// SelfCheck POST /api/browser/selfcheck —— 代理连通性自检（同样走 SSRF 防护与黑白名单）
+func (h *BrowserHandler) SelfCheck(c *gin.Context) {
+	u := middleware.CurrentUser(c)
+	var in browserCheckReq
+	_ = c.ShouldBindJSON(&in)
+	target := strings.TrimSpace(in.URL)
+	if target == "" {
+		target = "https://www.example.com/"
+	}
+	if !strings.HasPrefix(strings.ToLower(target), "http://") && !strings.HasPrefix(strings.ToLower(target), "https://") {
+		target = "https://" + target
+	}
+	p := loadBrowserPrefs(u.ID)
+	if err := validateFetchURL(target); err != nil {
+		dto.OK(c, gin.H{"ok": false, "message": err.Error(), "url": target})
+		return
+	}
+	u2, _ := url.Parse(target)
+	if err := browserCheckHost(p, u2.Hostname()); err != nil {
+		dto.OK(c, gin.H{"ok": false, "message": err.Error(), "url": target})
+		return
+	}
+	start := time.Now()
+	client := &http.Client{
+		Transport: ssrfHTTP.Transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if err := ssrfCheckRedirect(req, via); err != nil {
+				return err
+			}
+			return browserCheckHost(p, req.URL.Hostname())
+		},
+	}
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, target, nil)
+	if err != nil {
+		dto.OK(c, gin.H{"ok": false, "message": "URL 非法", "url": target})
+		return
+	}
+	req.Header.Set("User-Agent", proxyUA)
+	resp, err := client.Do(req)
+	latency := time.Since(start).Milliseconds()
+	if err != nil {
+		dto.OK(c, gin.H{"ok": false, "message": "无法连接目标网站：" + err.Error(), "url": target, "latencyMs": latency})
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	final := target
+	if resp.Request != nil && resp.Request.URL != nil {
+		final = resp.Request.URL.String()
+	}
+	dto.OK(c, gin.H{"ok": resp.StatusCode < 500, "status": resp.StatusCode, "latencyMs": latency, "url": target, "finalUrl": final, "message": fmt.Sprintf("连通正常 · HTTP %d · %dms", resp.StatusCode, latency)})
 }
 
 // ---- URL 重写 ----
@@ -166,13 +394,13 @@ var (
 )
 
 // rewriteBrowserHTML 把目标页 HTML 重写为可在同源 iframe 中展示的形态：
-// 1) 移除站点自带 <base>（其相对解析语义与代理路径不兼容）；
-// 2) 移除 CSP meta（frame-ancestors/script-src 等会拦截代理后的资源加载）；
-// 3) src/href/action/poster/srcset/meta-refresh 中的地址一律重写为代理路径
-//    （相对地址先按页面 URL 解析为绝对地址再代理）；
-// 4) 注入 <base> 指向代理页自身，兜底未命中规则的相对地址（含 JS 中
-//    相对 fetch）——相对解析会落在 /api/browser/p/<其他段> 上被 400 拒绝，
-//    不会误取他站资源。
+//  1. 移除站点自带 <base>（其相对解析语义与代理路径不兼容）；
+//  2. 移除 CSP meta（frame-ancestors/script-src 等会拦截代理后的资源加载）；
+//  3. src/href/action/poster/srcset/meta-refresh 中的地址一律重写为代理路径
+//     （相对地址先按页面 URL 解析为绝对地址再代理）；
+//  4. 注入 <base> 指向代理页自身，兜底未命中规则的相对地址（含 JS 中
+//     相对 fetch）——相对解析会落在 /api/browser/p/<其他段> 上被 400 拒绝，
+//     不会误取他站资源。
 func rewriteBrowserHTML(html string, base *url.URL, pt string) string {
 	proxied := func(abs string) string {
 		return "/api/browser/p/" + base64.RawURLEncoding.EncodeToString([]byte(abs)) + "?pt=" + pt
@@ -318,6 +546,17 @@ func (h *BrowserHandler) Proxy(c *gin.Context) {
 		dto.FailHTTP(c, 400, "该地址不能通过浏览器代理访问："+err.Error())
 		return
 	}
+	var prefs browserPrefs
+	if u := middleware.CurrentUser(c); u != nil {
+		prefs = loadBrowserPrefs(u.ID)
+	}
+	if tu, perr := url.Parse(target); perr != nil {
+		dto.FailHTTP(c, 400, "URL 非法")
+		return
+	} else if err := browserCheckHost(prefs, tu.Hostname()); err != nil {
+		dto.FailHTTP(c, 403, "该地址被访问策略拦截："+err.Error())
+		return
+	}
 
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, target, nil)
 	if err != nil {
@@ -329,7 +568,16 @@ func (h *BrowserHandler) Proxy(c *gin.Context) {
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 
-	resp, err := ssrfHTTP.Do(req) // SSRF 三层防护（重定向复检 + 拨号层 DNS 复检）
+	client := &http.Client{
+		Transport: ssrfHTTP.Transport, // 拨号层 DNS 复检，防 DNS rebinding
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if err := ssrfCheckRedirect(req, via); err != nil {
+				return err
+			}
+			return browserCheckHost(prefs, req.URL.Hostname())
+		},
+	}
+	resp, err := client.Do(req) // SSRF 三层防护（重定向复检 + 拨号层 DNS 复检）+ 域名黑白名单
 	if err != nil {
 		dto.FailHTTP(c, 502, "无法连接目标网站："+err.Error())
 		return

@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"net/url"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -377,7 +377,7 @@ func (h *TerminalHandler) ConnTest(c *gin.Context) {
 		return
 	}
 	t0 := time.Now()
-	client, err := sshDial(cc)
+	client, err := sshDial(cc, 8*time.Second)
 	if err != nil {
 		dto.Fail(c, 400, "连接失败: "+maskSSHErr(err))
 		return
@@ -480,7 +480,7 @@ func (h *TerminalHandler) getSSHClient(uid, id uint) (*ssh.Client, error) {
 	if err != nil {
 		return nil, errors.New("连接不存在")
 	}
-	client, err := sshDial(cc)
+	client, err := sshDial(cc, 8*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -848,4 +848,162 @@ func (h *TerminalHandler) FSUpload(c *gin.Context) {
 		dto.OK(c, gin.H{"size": wrote})
 		middleware.Audit(c, "terminal_fs", "upload "+dir+"/"+name+" ("+strconv.FormatInt(wrote, 10)+"B)")
 	}
+}
+
+// ---- 终端安全设置与命令审计（按用户 UserSetting）----
+const (
+	termSettingsKey = "terminal_settings_v1"
+	termAuditKey    = "terminal_audit_v1"
+)
+
+type termSettings struct {
+	IdleTimeoutMin    int  `json:"idleTimeoutMin"`
+	ConnectTimeoutSec int  `json:"connectTimeoutSec"`
+	ConfirmDanger     bool `json:"confirmDanger"`
+}
+
+func defaultTermSettings() termSettings {
+	return termSettings{IdleTimeoutMin: 30, ConnectTimeoutSec: 8, ConfirmDanger: true}
+}
+
+func loadTermSettings(uid uint) termSettings {
+	ts := defaultTermSettings()
+	var it model.UserSetting
+	if err := model.DB.Where("user_id = ? AND `key` = ?", uid, termSettingsKey).First(&it).Error; err != nil {
+		return ts
+	}
+	_ = json.Unmarshal([]byte(it.Value), &ts)
+	if ts.IdleTimeoutMin < 1 || ts.IdleTimeoutMin > 480 {
+		ts.IdleTimeoutMin = 30
+	}
+	if ts.ConnectTimeoutSec < 3 || ts.ConnectTimeoutSec > 30 {
+		ts.ConnectTimeoutSec = 8
+	}
+	return ts
+}
+
+func saveTermSettings(uid uint, ts termSettings) error {
+	raw, err := json.Marshal(ts)
+	if err != nil {
+		return err
+	}
+	var n int64
+	model.DB.Model(&model.UserSetting{}).Where("user_id = ? AND `key` = ?", uid, termSettingsKey).Count(&n)
+	if n > 0 {
+		return model.DB.Model(&model.UserSetting{}).Where("user_id = ? AND `key` = ?", uid, termSettingsKey).Update("value", string(raw)).Error
+	}
+	return model.DB.Create(&model.UserSetting{UserID: uid, Key: termSettingsKey, Value: string(raw)}).Error
+}
+
+// SettingsGet GET /api/terminal/settings
+func (h *TerminalHandler) SettingsGet(c *gin.Context) {
+	x := ctxOf(c)
+	dto.OK(c, loadTermSettings(x.user.ID))
+}
+
+// SettingsSet PUT /api/terminal/settings —— 空闲超时（1-480 分钟）、SSH 连接超时（3-30 秒）、危险命令确认
+func (h *TerminalHandler) SettingsSet(c *gin.Context) {
+	x := ctxOf(c)
+	ts := loadTermSettings(x.user.ID)
+	if err := c.ShouldBindJSON(&ts); err != nil {
+		dto.Fail(c, 400, "参数错误")
+		return
+	}
+	if ts.IdleTimeoutMin < 1 || ts.IdleTimeoutMin > 480 {
+		dto.Fail(c, 400, "空闲超时必须在 1-480 分钟之间")
+		return
+	}
+	if ts.ConnectTimeoutSec < 3 || ts.ConnectTimeoutSec > 30 {
+		dto.Fail(c, 400, "连接超时必须在 3-30 秒之间")
+		return
+	}
+	if err := saveTermSettings(x.user.ID, ts); err != nil {
+		dto.Fail(c, 500, "保存终端设置失败")
+		return
+	}
+	middleware.Audit(c, "terminal_settings", "idle="+strconv.Itoa(ts.IdleTimeoutMin)+"m connect="+strconv.Itoa(ts.ConnectTimeoutSec)+"s confirmDanger="+strconv.FormatBool(ts.ConfirmDanger))
+	dto.OK(c, ts)
+}
+
+type termAuditItem struct {
+	Time    string `json:"time"`
+	Mode    string `json:"mode"`
+	Target  string `json:"target"`
+	Command string `json:"command"`
+	Risky   bool   `json:"risky"`
+}
+
+func loadTermAudit(uid uint) []termAuditItem {
+	out := []termAuditItem{}
+	var it model.UserSetting
+	if err := model.DB.Where("user_id = ? AND `key` = ?", uid, termAuditKey).First(&it).Error; err != nil {
+		return out
+	}
+	_ = json.Unmarshal([]byte(it.Value), &out)
+	if out == nil {
+		out = []termAuditItem{}
+	}
+	return out
+}
+
+func saveTermAudit(uid uint, items []termAuditItem) error {
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	var n int64
+	model.DB.Model(&model.UserSetting{}).Where("user_id = ? AND `key` = ?", uid, termAuditKey).Count(&n)
+	if n > 0 {
+		return model.DB.Model(&model.UserSetting{}).Where("user_id = ? AND `key` = ?", uid, termAuditKey).Update("value", string(raw)).Error
+	}
+	return model.DB.Create(&model.UserSetting{UserID: uid, Key: termAuditKey, Value: string(raw)}).Error
+}
+
+// AuditList GET /api/terminal/audit
+func (h *TerminalHandler) AuditList(c *gin.Context) {
+	x := ctxOf(c)
+	dto.OK(c, gin.H{"items": loadTermAudit(x.user.ID), "max": 300})
+}
+
+// AuditAdd POST /api/terminal/audit —— 前端记录已执行/已确认的命令（最多保留 300 条）
+func (h *TerminalHandler) AuditAdd(c *gin.Context) {
+	x := ctxOf(c)
+	var in termAuditItem
+	if err := c.ShouldBindJSON(&in); err != nil {
+		dto.Fail(c, 400, "参数错误")
+		return
+	}
+	in.Command = strings.TrimSpace(in.Command)
+	if in.Command == "" || len(in.Command) > 1000 {
+		dto.Fail(c, 400, "命令为空或过长")
+		return
+	}
+	if in.Mode != "local" && in.Mode != "ssh" {
+		in.Mode = "local"
+	}
+	if len(in.Target) > 200 {
+		in.Target = in.Target[:200]
+	}
+	in.Time = time.Now().Format(time.RFC3339)
+	items := loadTermAudit(x.user.ID)
+	items = append(items, in)
+	if len(items) > 300 {
+		items = items[len(items)-300:]
+	}
+	if err := saveTermAudit(x.user.ID, items); err != nil {
+		dto.Fail(c, 500, "保存审计记录失败")
+		return
+	}
+	dto.OK(c, in)
+}
+
+// AuditClear DELETE /api/terminal/audit
+func (h *TerminalHandler) AuditClear(c *gin.Context) {
+	x := ctxOf(c)
+	if err := saveTermAudit(x.user.ID, []termAuditItem{}); err != nil {
+		dto.Fail(c, 500, "清空失败")
+		return
+	}
+	middleware.Audit(c, "terminal_audit", "clear")
+	dto.OK(c, nil)
 }

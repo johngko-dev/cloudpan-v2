@@ -111,11 +111,13 @@ var termUpgrader = websocket.Upgrader{
 	WriteBufferSize: 32768,
 	CheckOrigin: func(r *http.Request) bool {
 		o := r.Header.Get("Origin")
-		if o == "" {
-			return true // 非浏览器客户端（脚本/测试）
+		if o == "" || o == "null" {
+			// 非浏览器客户端（脚本/测试），或 CloudPan 严格 CSP sandbox 内的插件 iframe（opaque origin）。
+			// WebSocket 鉴权使用会话 sid（?t=cpa_...），不依赖环境 Cookie，因此不存在跨站劫持面。
+			return true
 		}
 		u, err := url.Parse(o)
-		return err == nil && u.Host == r.Host
+		return err == nil && (u.Host == r.Host || u.Host == r.Header.Get("X-Forwarded-Host"))
 	},
 }
 
@@ -170,6 +172,12 @@ func (h *TerminalHandler) WebSocket(c *gin.Context) {
 		return
 	}
 	defer termRelease(mode, x.user.ID)
+	ts := loadTermSettings(x.user.ID)
+	idleTimeout := time.Duration(ts.IdleTimeoutMin) * time.Minute
+	if idleTimeout < time.Minute {
+		idleTimeout = time.Minute
+	}
+	connectTimeout := time.Duration(ts.ConnectTimeoutSec) * time.Second
 
 	ws, err := termUpgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
@@ -191,10 +199,10 @@ func (h *TerminalHandler) WebSocket(c *gin.Context) {
 		_ = write(websocket.TextMessage, b)
 	}
 
-	// 心跳：30s ping，90s 无 pong 判定死连接
-	ws.SetReadDeadline(time.Now().Add(90 * time.Second))
+	// 心跳：30s ping；读超时跟随用户配置的空闲超时（默认 30 分钟）
+	ws.SetReadDeadline(time.Now().Add(idleTimeout))
 	ws.SetPongHandler(func(string) error {
-		ws.SetReadDeadline(time.Now().Add(90 * time.Second))
+		ws.SetReadDeadline(time.Now().Add(idleTimeout))
 		return nil
 	})
 	done := make(chan struct{})
@@ -215,9 +223,9 @@ func (h *TerminalHandler) WebSocket(c *gin.Context) {
 	}()
 
 	if mode == "local" {
-		h.runLocal(c, x, ws, write, sendMsg)
+		h.runLocal(c, x, ws, write, sendMsg, idleTimeout)
 	} else {
-		h.runSSH(c, x, ws, write, sendMsg)
+		h.runSSH(c, x, ws, write, sendMsg, idleTimeout, connectTimeout)
 	}
 }
 
@@ -240,7 +248,7 @@ func defaultLocalShell() string {
 }
 
 func (h *TerminalHandler) runLocal(c *gin.Context, x ctx3, ws *websocket.Conn,
-	write func(int, []byte) error, sendMsg func(wsMsg)) {
+	write func(int, []byte) error, sendMsg func(wsMsg), idleTimeout time.Duration) {
 
 	shell := c.Query("shell")
 	if shell == "" {
@@ -287,10 +295,15 @@ func (h *TerminalHandler) runLocal(c *gin.Context, x ctx3, ws *websocket.Conn,
 		}
 	}()
 
-	// 前端 → shell（含 resize 控制帧）
+	// 前端 → shell（含 resize 控制帧）；每次收到数据刷新空闲截止时间
 	for {
+		_ = ws.SetReadDeadline(time.Now().Add(idleTimeout))
 		mt, data, rerr := ws.ReadMessage()
 		if rerr != nil {
+			var ne net.Error
+			if errors.As(rerr, &ne) && ne.Timeout() {
+				sendMsg(wsMsg{Type: "closed", Code: 4408, Msg: "会话空闲超时，已断开连接"})
+			}
 			break
 		}
 		if mt == websocket.TextMessage {
@@ -315,7 +328,7 @@ func (h *TerminalHandler) runLocal(c *gin.Context, x ctx3, ws *websocket.Conn,
 }
 
 func (h *TerminalHandler) runSSH(c *gin.Context, x ctx3, ws *websocket.Conn,
-	write func(int, []byte) error, sendMsg func(wsMsg)) {
+	write func(int, []byte) error, sendMsg func(wsMsg), idleTimeout, connectTimeout time.Duration) {
 
 	id, err := strconv.ParseUint(c.Query("connId"), 10, 64)
 	if err != nil || id == 0 {
@@ -329,7 +342,7 @@ func (h *TerminalHandler) runSSH(c *gin.Context, x ctx3, ws *websocket.Conn,
 	}
 
 	// 独立连接（不进连接池）：会话生命周期 = WebSocket 生命周期
-	client, err := sshDial(cc)
+	client, err := sshDial(cc, connectTimeout)
 	if err != nil {
 		sendMsg(wsMsg{Type: "error", Msg: "SSH 连接失败: " + err.Error()})
 		return
@@ -347,9 +360,9 @@ func (h *TerminalHandler) runSSH(c *gin.Context, x ctx3, ws *websocket.Conn,
 	defer sess.Close()
 
 	modes := ssh.TerminalModes{
-		ssh.ECHO:                 10,
-		ssh.TTY_OP_ISPEED:        14400,
-		ssh.TTY_OP_OSPEED:        14400,
+		ssh.ECHO:          10,
+		ssh.TTY_OP_ISPEED: 14400,
+		ssh.TTY_OP_OSPEED: 14400,
 	}
 	if err := sess.RequestPty("xterm-256color", 32, 120, modes); err != nil {
 		sendMsg(wsMsg{Type: "error", Msg: "PTY 协商失败: " + err.Error()})
@@ -392,10 +405,15 @@ func (h *TerminalHandler) runSSH(c *gin.Context, x ctx3, ws *websocket.Conn,
 		}
 	}()
 
-	// 前端 → 远程
+	// 前端 → 远程；每次收到数据刷新空闲截止时间
 	for {
+		_ = ws.SetReadDeadline(time.Now().Add(idleTimeout))
 		mt, data, rerr := ws.ReadMessage()
 		if rerr != nil {
+			var ne net.Error
+			if errors.As(rerr, &ne) && ne.Timeout() {
+				sendMsg(wsMsg{Type: "closed", Code: 4408, Msg: "会话空闲超时，已断开连接"})
+			}
 			break
 		}
 		if mt == websocket.TextMessage {
@@ -446,7 +464,7 @@ func sshHostBlocked(ip net.IP) bool {
 // sshDial 建立 SSH 客户端连接。
 // 安全：目标域名解析后对全部 IP 复检（防 DNS rebinding）；
 // 主机密钥 TOFU（首次连接记录、此后不一致即拒绝，密钥存于加密连接配置）。
-func sshDial(cc *sshConnCfg) (*ssh.Client, error) {
+func sshDial(cc *sshConnCfg, connectTimeout time.Duration) (*ssh.Client, error) {
 	host := cc.Host
 	var ips []net.IP
 	if ip := net.ParseIP(host); ip != nil {
@@ -486,10 +504,13 @@ func sshDial(cc *sshConnCfg) (*ssh.Client, error) {
 	if cc.Port <= 0 {
 		cc.Port = 22
 	}
+	if connectTimeout <= 0 {
+		connectTimeout = 8 * time.Second
+	}
 	cfg := &ssh.ClientConfig{
 		User:    cc.Username,
 		Auth:    auth,
-		Timeout: 8 * time.Second,
+		Timeout: connectTimeout,
 		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 			if cc.HostKey == "" {
 				cc.HostKey = encodePublicKey(key)
