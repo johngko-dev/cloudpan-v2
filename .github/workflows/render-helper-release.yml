@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '安装程序版本号（例如 0.1.0）'
+        description: '安装程序版本号（例如 0.1.1）'
         required: true
-        default: '0.1.0'
+        default: '0.1.1'
 
 permissions:
   contents: write
