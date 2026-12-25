@@ -152,8 +152,9 @@ let timer: number | null = null
 
 const consoleUrl = computed(() => d.value?.status?.port ? `http://127.0.0.1:${d.value.status.port}/` : '#')
 const permissionBlocked = computed(() => {
-  const p = d.value?.status?.permission
-  return p === 'denied' || p === 'prompt'
+  // 仅浏览器明确拒绝时提示权限；'prompt' 在首次访问且尚未安装助手时也会出现，
+  // 此时应正常展示“下载 Windows 安装包”，由用户点击检测按钮触发浏览器授权弹窗。
+  return d.value?.status?.permission === 'denied'
 })
 const remain = computed(() => {
   if (!d.value?.pairExpiresAt) return 0
