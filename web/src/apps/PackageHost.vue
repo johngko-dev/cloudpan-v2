@@ -1,5 +1,5 @@
 <template>
-  <div class="pkg-host">
+  <div class="pkg-host" @pointerenter="onHostPointerEnter">
     <iframe
       v-if="frameSrc"
       ref="frameEl"
@@ -46,10 +46,11 @@
 // 1) 向宿主申请 cpa_ 短时会话，绝不把登录 JWT 交给应用；
 // 2) iframe 启用 sandbox 且不含 allow-same-origin → opaque origin，无法读取宿主 DOM/Cookie/存储；
 // 3) 文件、偏好、通知与窗口控制全部经 MessageChannel RPC，由宿主按会话权限白名单执行。
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { appStoreApi, fsApi, settingsApi, type PackageManifest, type Policy } from '../api/modules'
 import { get, getToken } from '../api/http'
 import { requestFilePick, saveBlob } from '../webapp/bridge'
+import { getLocalComputeStatus, connectLocalCompute, runLocalJob, cancelLocalJob } from '../webapp/localCompute'
 import { useWindows } from '../stores/windows'
 import { useToast } from '../stores/dialog'
 import { useAppState } from '../stores/appstate'
@@ -259,6 +260,28 @@ async function handleRpc(method: string, params: any): Promise<any> {
       if (!allowed.has('weather.read')) throw new Error('应用无天气定位权限')
       return await get('/weather/locate')
     }
+    case 'localCompute.status': {
+      if (!allowed.has('localCompute')) throw new Error('应用无本机渲染权限')
+      return await getLocalComputeStatus()
+    }
+    case 'localCompute.connect': {
+      if (!allowed.has('localCompute')) throw new Error('应用无本机渲染权限')
+      return await connectLocalCompute(String(params.reason || ''))
+    }
+    case 'localCompute.runJob': {
+      if (!allowed.has('localCompute')) throw new Error('应用无本机渲染权限')
+      return await runLocalJob(params, (p) => emitEvent('localCompute.progress', p))
+    }
+    case 'localCompute.cancelJob': {
+      if (!allowed.has('localCompute')) throw new Error('应用无本机渲染权限')
+      return await cancelLocalJob(String(params.requestId || ''))
+    }
+    case 'localCompute.disconnect': {
+      if (!allowed.has('localCompute')) throw new Error('应用无本机渲染权限')
+      const { unpairLocalHelper } = await import('../webapp/localCompute')
+      await unpairLocalHelper()
+      return true
+    }
     default:
       throw new Error('宿主未授权该操作：' + method)
   }
@@ -293,15 +316,35 @@ function postOpenFiles() {
 }
 
 let didReady = false
+function isHostModalOpen() {
+  return !!document.querySelector('.dialog-mask')
+}
+// 插件运行在独立 iframe 中，键盘事件不会冒泡到宿主窗口。打开插件、切回窗口或鼠标移入
+// 插件视界时主动把键盘焦点交给 iframe，让应用快捷键与输入框无需再点一下即可使用。
+function focusFrame() {
+  if (!frameEl.value || !sid.value) return
+  if (windows.activeId !== props.winId) return
+  const w = windows.wins.find(x => x.id === props.winId)
+  if (!w || w.minimized || w.minimizing) return
+  if (isHostModalOpen()) return
+  try { frameEl.value.focus({ preventScroll: true }) } catch { frameEl.value.focus() }
+  try { frameEl.value.contentWindow?.focus() } catch { /* opaque-origin 沙箱不允许访问父级，但允许聚焦自身窗口 */ }
+}
+function onHostPointerEnter() {
+  if (windows.activeId === props.winId) focusFrame()
+}
 function onFrameLoad() {
   if (!frameEl.value?.contentWindow) return
-  if (didReady) return
-  didReady = true
-  channel = new MessageChannel()
-  channel.port1.onmessage = onChannelMessage
-  channel.port1.start?.()
-  frameEl.value.contentWindow.postMessage({ type: 'cp:init', appId: props.appId, winId: props.winId }, '*', [channel.port2])
-  window.setTimeout(postOpenFiles, 120)
+  if (!didReady) {
+    didReady = true
+    channel = new MessageChannel()
+    channel.port1.onmessage = onChannelMessage
+    channel.port1.start?.()
+    frameEl.value.contentWindow.postMessage({ type: 'cp:init', appId: props.appId, winId: props.winId }, '*', [channel.port2])
+    window.setTimeout(postOpenFiles, 120)
+  }
+  onHostPointerEnter()
+  window.setTimeout(focusFrame, 60)
 }
 
 async function init() {
@@ -325,6 +368,21 @@ async function init() {
 }
 
 watch(() => props.appId, init)
+watch(() => windows.activeId, (id) => {
+  if (id !== props.winId) return
+  nextTick(() => window.setTimeout(focusFrame, 0))
+})
+watch(
+  () => {
+    const w = windows.wins.find(x => x.id === props.winId)
+    return w ? `${w.minimized}:${w.minimizing}` : ''
+  },
+  (state, prev) => {
+    if (state === 'false:false' && prev && prev !== state) {
+      nextTick(() => window.setTimeout(focusFrame, 0))
+    }
+  }
+)
 init().catch(() => {})
 onBeforeUnmount(() => {
   loadSeq++

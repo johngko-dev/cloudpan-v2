@@ -1,0 +1,136 @@
+name: Build Windows Render Helper Installer
+
+# 仅手动触发。助手源码不进入本仓库：由 GitHub Secret HELPER_SOURCE_URL 指向作者私有服务器上的临时源码包，
+# 工作流在 windows-latest 上编译 Go 可执行文件、下载 FFmpeg sidecar、用 Inno Setup 生成单文件安装程序并发布到 GitHub Release。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '安装程序版本号（例如 0.1.0）'
+        required: true
+        default: '0.1.0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: render-helper-installer-${{ github.event.inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Resolve version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:INPUT_VERSION -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') {
+            throw "invalid version: $env:INPUT_VERSION"
+          }
+          "VERSION=$($env:INPUT_VERSION)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Download private helper source
+        shell: pwsh
+        env:
+          HELPER_SOURCE_URL: ${{ secrets.HELPER_SOURCE_URL }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:HELPER_SOURCE_URL) { throw 'HELPER_SOURCE_URL secret is not configured' }
+          $src = Join-Path $env:RUNNER_TEMP 'helper-src'
+          $tgz = Join-Path $env:RUNNER_TEMP 'helper-src.tar.gz'
+          New-Item -ItemType Directory -Force -Path $src | Out-Null
+          curl.exe --fail --location --silent --show-error --retry 3 --retry-delay 3 "$env:HELPER_SOURCE_URL" --output $tgz
+          if ($LASTEXITCODE -ne 0) { throw "download helper source failed (curl exit $LASTEXITCODE)" }
+          tar.exe -xzf $tgz -C $src
+          if ($LASTEXITCODE -ne 0) { throw "extract helper source failed ($LASTEXITCODE)" }
+          if (-not (Test-Path (Join-Path $src 'go.mod'))) { throw 'helper source archive is missing go.mod' }
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+
+      - name: Fetch FFmpeg sidecar (GPL)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'ffmpeg-extract'
+          curl.exe --fail --location --silent --show-error --retry 3 --retry-delay 5 "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" --output $zip
+          if ($LASTEXITCODE -ne 0) { throw "download ffmpeg failed (curl exit $LASTEXITCODE)" }
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $ff = Get-ChildItem -Path $extract -Recurse -Filter 'ffmpeg.exe' | Select-Object -First 1
+          if (-not $ff) { throw 'ffmpeg.exe not found in archive' }
+          $stage = Join-Path $env:RUNNER_TEMP 'helper-src\dist\staging\ffmpeg'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath $ff.FullName -Destination (Join-Path $stage 'ffmpeg.exe') -Force
+          Write-Output "FFmpeg: $($ff.FullName) ($($ff.Length) bytes)"
+
+      - name: Build helper executable
+        working-directory: ${{ runner.temp }}/helper-src
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'dist\staging\ffmpeg' | Out-Null
+          go build -trimpath -ldflags "-s -w -H=windowsgui" -o 'dist\staging\CloudPanRenderHelper.exe' .
+          if ($LASTEXITCODE -ne 0) { throw "go build failed ($LASTEXITCODE)" }
+          Copy-Item -Force 'installer\LICENSE-FFMPEG.txt' 'dist\staging\LICENSE-FFMPEG.txt'
+          Copy-Item -Force 'installer\FFMPEG_BUILD.txt' 'dist\staging\FFMPEG_BUILD.txt'
+          Copy-Item -Force 'installer\README.txt' 'dist\staging\README.txt'
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) {
+            Write-Output 'Inno Setup not preinstalled; installing via Chocolatey...'
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed ($LASTEXITCODE)" }
+          }
+          if (-not (Test-Path -LiteralPath $iscc)) {
+            $found = Get-ChildItem -Path 'C:\Program Files*' -Recurse -Filter 'ISCC.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $found) { throw 'ISCC.exe not found after install' }
+            $iscc = $found.FullName
+          }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build Windows installer
+        working-directory: ${{ runner.temp }}/helper-src
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:ISCC "/DAppVersion=$env:VERSION" 'installer\cloudpan-render-helper.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          $exe = "dist\CloudPanRenderHelper-Setup-$($env:VERSION).exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "installer not found: $exe" }
+          $shaFile = "$exe.sha256"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLower()
+          $size = (Get-Item -LiteralPath $exe).Length
+          "$hash  CloudPanRenderHelper-Setup-$($env:VERSION).exe" | Set-Content -Encoding ascii -Path $shaFile
+          "INSTALLER_PATH=$((Resolve-Path $exe).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "INSTALLER_SHA=$hash" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "INSTALLER_SIZE=$size" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "Built CloudPanRenderHelper-Setup-$($env:VERSION).exe ($size bytes, sha256=$hash)"
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "helper-v$($env:VERSION)"
+          $asset = $env:INSTALLER_PATH
+          $shaAsset = "$asset.sha256"
+          $notes = "CloudPan 本机渲染助手 v$($env:VERSION) Windows 安装程序（Windows 10/11 x64）`n`n- 单文件 Setup.exe，无需管理员权限，安装到当前用户目录`n- 内置 FFmpeg sidecar（GPLv3，许可随包安装）`n- 自动创建开始菜单/可选桌面快捷方式、开机自启任务与卸载项`n- SHA256: $($env:INSTALLER_SHA)"
+          gh release view $tag --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $asset $shaAsset --clobber
+          } else {
+            gh release create $tag $asset $shaAsset --title "CloudPan 本机渲染助手 v$($env:VERSION)" --notes $notes --target "${{ github.sha }}"
+          }
+          if ($LASTEXITCODE -ne 0) { throw "publish GitHub release failed ($LASTEXITCODE)" }

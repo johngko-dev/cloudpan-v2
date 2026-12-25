@@ -83,7 +83,7 @@ func buildCSP(origins []string) string {
 		// 离线时前端优雅降级显示「暂无法获取天气」/隐藏 AQI 徽章
 		// blob:：/webapps/* 移植应用（如音乐播放器）用页面内创建的 Blob URL 喂给
 		// 内嵌播放器的 fetch；blob URL 只能由同源页面创建，不扩大外部可达面
-		"connect-src 'self' blob: https://api.open-meteo.com https://air-quality-api.open-meteo.com; " +
+		"connect-src 'self' blob: https://api.open-meteo.com https://air-quality-api.open-meteo.com http://127.0.0.1:* http://localhost:*; " +
 		"font-src 'self' data:; " +
 		// worker-src：C2 的 tesseract.js 把同源 worker.min.js 包成 blob: worker 启动
 		//（与 ace/picasa 例外同款）；blob worker 脚本只可能由同源页面构造，无外部面

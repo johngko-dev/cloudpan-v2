@@ -2,6 +2,8 @@
   <router-view />
   <!-- v9os 商店 webapp 的选文件/保存文件对话框宿主（bridge.ts 的 pickQueue 驱动） -->
   <FilePickerHost />
+  <!-- 本地计算桥（本机渲染助手）全局连接/配对弹窗 -->
+  <LocalComputeDialog />
 </template>
 
 <script setup lang="ts">
@@ -9,6 +11,7 @@ import { watch } from 'vue'
 import { useSession } from './stores/session'
 import { ensureBootData } from './stores/boot'
 import FilePickerHost from './webapp/FilePickerHost.vue'
+import LocalComputeDialog from './webapp/LocalComputeDialog.vue'
 
 // 登录/切换账号后补拉功能清单：启动时的 load() 发生在登录前（无令牌，401），
 // 而 /apps 的 allowed 与当前用户相关——身份确定后必须重新拉取，

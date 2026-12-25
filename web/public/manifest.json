@@ -37,16 +37,35 @@
       "files": [
         {
           "name": "files",
-          "accept": {
-            "image/*": [".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".bmp"],
-            "video/*": [".mp4", ".webm", ".mov", ".mkv", ".avi"]
-          }
+          "accept": [
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+            "image/heic",
+            "image/heif",
+            "image/bmp",
+            ".jpg",
+            ".jpeg",
+            ".png",
+            ".webp",
+            ".gif",
+            ".heic",
+            ".heif",
+            ".bmp"
+          ]
         },
         {
           "name": "files",
-          "accept": {
-            "text/plain": [".txt", ".md", ".csv", ".log"]
-          }
+          "accept": [
+            "text/plain",
+            "text/markdown",
+            "text/csv",
+            ".txt",
+            ".md",
+            ".csv",
+            ".log"
+          ]
         }
       ]
     }

@@ -46,6 +46,9 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 	// 供 opaque-origin 沙箱 iframe 加载脚本/样式/字体；不挂普通 Auth 中间件。
 	api.GET("/appstore/content/:sid/*file", site.AppStoreContent)
 	api.HEAD("/appstore/content/:sid/*file", site.AppStoreContent)
+	// 插件受控导出等本地接口（如云幕剪辑转码）：仍以 cpa_ 短时会话鉴权并由插件自行校验方法/大小。
+	api.POST("/appstore/content/:sid/*file", site.AppStoreContent)
+	api.DELETE("/appstore/content/:sid/*file", site.AppStoreContent)
 	// 服务端登出（吊销刷新令牌）。只挂 Auth 不挂 GuestReadOnly：游客也要能登出，
 	// 且登出不属于 GuestReadOnly 白名单管的"账号状态变更"类写操作
 	api.POST("/auth/logout", middleware.Auth(cfg.Secret), auth.Logout)

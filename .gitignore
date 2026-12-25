@@ -73,3 +73,6 @@ env.local
 # 私有插件工作区（全部插件源码/发布器/商店/签名私钥，绝不进入 GitHub）
 /private/
 /cloudpan-appstore/
+
+# 本机渲染助手安装包与签名清单（由发布流程从 GitHub Release 拉回，仅存放在母服务器，不进仓库）
+/web/public/downloads/cloudpan-render-helper/

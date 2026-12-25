@@ -61,4 +61,21 @@ export async function saveBlob(policyId: number, path: string, blob: Blob): Prom
   if (!r.sessionId) throw new Error('上传会话创建失败')
   await uploadApi.chunk(r.sessionId, 0, blob)
   await uploadApi.complete(r.sessionId)
+  // 服务端 complete 只负责把会话置为 merging 并异步合并；必须等到 completed 文件才真正落盘，
+  // 否则调用方紧接着打开/预览刚保存的文件会 404（保存成功提示也名不副实）。
+  const deadline = Date.now() + 10 * 60 * 1000
+  for (;;) {
+    const st = await uploadApi.status(r.sessionId)
+    if (st.status === 'completed') return
+    if (st.status === 'failed' || st.status === 'error' || st.status === 'canceled') {
+      throw new Error(st.error || '文件合并失败，请重试')
+    }
+    if (st.status === 'uploading' && st.error) {
+      throw new Error(st.error || '文件合并失败，请重试')
+    }
+    if (Date.now() > deadline) {
+      throw new Error('文件仍在服务器合并中，保存超时，请稍后重试')
+    }
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
 }
