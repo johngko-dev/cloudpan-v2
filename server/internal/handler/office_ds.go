@@ -42,13 +42,18 @@ var dsHealth = struct {
 	sync.Mutex
 	Healthy   map[string]bool
 	LatencyMs map[string]int
+	Messages  map[string]string
 	LastCheck int64
-}{Healthy: map[string]bool{}, LatencyMs: map[string]int{}}
+}{Healthy: map[string]bool{}, LatencyMs: map[string]int{}, Messages: map[string]string{}}
 
-func dsMark(url, key string, healthy bool, ms int) {
+func dsMark(url, key string, healthy bool, ms int, msg string) {
+	if len(msg) > 180 {
+		msg = msg[:180] + "…"
+	}
 	dsHealth.Lock()
 	dsHealth.Healthy[key] = healthy
 	dsHealth.LatencyMs[key] = ms
+	dsHealth.Messages[key] = msg
 	dsHealth.LastCheck = time.Now().Unix()
 	dsHealth.Unlock()
 }
@@ -117,21 +122,31 @@ func dsList() []OfficeDS {
 	return nil
 }
 
-// activeDS 选当前应使用的 DS：健康者优先（priority 已排序），全不健康回退第一个；无配置返回 nil
-func activeDS() *OfficeDS {
+// activeDSWithIndex 选当前应使用的 DS 及其在 dsList 中的下标：
+// 健康者优先（priority 已排序），全不健康回退第一个；无配置返回 ok=false。
+func activeDSWithIndex() (OfficeDS, int, bool) {
 	list := dsList()
 	if len(list) == 0 {
-		return nil
+		return OfficeDS{}, -1, false
 	}
 	dsHealth.Lock()
 	healthy := dsHealth.Healthy
 	dsHealth.Unlock()
 	for i := range list {
 		if healthy[keyOf(list[i])] {
-			return &list[i]
+			return list[i], i, true
 		}
 	}
-	return &list[0]
+	return list[0], 0, true
+}
+
+// activeDS 选当前应使用的 DS：健康者优先（priority 已排序），全不健康回退第一个；无配置返回 nil
+func activeDS() *OfficeDS {
+	d, _, ok := activeDSWithIndex()
+	if !ok {
+		return nil
+	}
+	return &d
 }
 
 func keyOf(d OfficeDS) string { return d.Name + "|" + d.URL }
@@ -167,22 +182,49 @@ func dsHosts() []string {
 	return out
 }
 
-// probeDS 单次健康探测（/healthcheck），返回 是否健康 + 延迟 ms
-func probeDS(dsURL string) (bool, int, string) {
+// probeDSWithTimeout 单次健康探测（/healthcheck），返回 是否健康 + 延迟 ms + 简短原因
+func probeDSWithTimeout(dsURL string, timeout time.Duration) (bool, int, string) {
 	start := time.Now()
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Get(dsURL + "/healthcheck")
 	ms := int(time.Since(start).Milliseconds())
 	if err != nil {
-		return false, ms, "连接失败：" + err.Error()
+		// 不向普通用户暴露内部 DS 地址/底层网络错误，只返回可操作的简短原因
+		low := strings.ToLower(err.Error())
+		if strings.Contains(low, "timeout") || strings.Contains(low, "deadline") {
+			return false, ms, "连接超时"
+		}
+		return false, ms, "服务不可达"
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	text := strings.TrimSpace(string(body))
 	if resp.StatusCode != 200 {
 		return false, ms, "HTTP " + strconv.Itoa(resp.StatusCode)
 	}
-	_ = body
+	if strings.EqualFold(text, "false") || strings.Contains(strings.ToLower(text), `"status":"false"`) {
+		return false, ms, "健康检查返回 false"
+	}
 	return true, ms, "OK"
+}
+
+// probeDS 后台巡检用：8s 超时
+func probeDS(dsURL string) (bool, int, string) {
+	return probeDSWithTimeout(dsURL, 8*time.Second)
+}
+
+// probeDSAll 并发探测全部 DS（供诊断接口按需刷新），单台最多等 timeout
+func probeDSAll(list []OfficeDS, timeout time.Duration) {
+	var wg sync.WaitGroup
+	for _, d := range list {
+		wg.Add(1)
+		go func(d OfficeDS) {
+			defer wg.Done()
+			ok, ms, msg := probeDSWithTimeout(d.URL, timeout)
+			dsMark(d.URL, keyOf(d), ok, ms, msg)
+		}(d)
+	}
+	wg.Wait()
 }
 
 // StartDSHealthChecker 后台 60s 健康检查（main 启动时调用一次）
@@ -190,8 +232,8 @@ func StartDSHealthChecker() {
 	go func() {
 		tick := func() {
 			for _, d := range dsList() {
-				ok, ms, _ := probeDS(d.URL)
-				dsMark(d.URL, keyOf(d), ok, ms)
+				ok, ms, msg := probeDS(d.URL)
+				dsMark(d.URL, keyOf(d), ok, ms, msg)
 			}
 		}
 		tick()
@@ -217,10 +259,10 @@ func (h *OfficeHandler) DSEndpoint(c *gin.Context) {
 	dsHealth.Unlock()
 	type dsOut struct {
 		OfficeDS
-		Healthy  bool   `json:"healthy"`
-		Latency  int    `json:"latencyMs"`
-		Active   bool   `json:"active"`
-		Origin   string `json:"origin"`
+		Healthy bool   `json:"healthy"`
+		Latency int    `json:"latencyMs"`
+		Active  bool   `json:"active"`
+		Origin  string `json:"origin"`
 	}
 	act := activeDS()
 	out := make([]dsOut, 0, len(list))
@@ -259,8 +301,8 @@ func (h *OfficeHandler) DSSave(c *gin.Context) {
 	middleware.Audit(c, "office-ds", "保存 Document Server 列表（"+strconv.Itoa(len(list))+" 台）")
 	// 立即探测一次，管理页状态即时可见
 	for _, d := range dsList() {
-		ok, ms, _ := probeDS(d.URL)
-		dsMark(d.URL, keyOf(d), ok, ms)
+		ok, ms, msg := probeDS(d.URL)
+		dsMark(d.URL, keyOf(d), ok, ms, msg)
 	}
 	dto.OK(c, gin.H{"saved": len(list)})
 }

@@ -246,6 +246,8 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		// 实时协作「正在编辑」状态：编辑器心跳 + 文件列表批量只读查询
 		ug.GET("/office/status", middleware.AppGate("office"), office.Status)
 		ug.POST("/office/status-batch", middleware.AppGate("office"), office.StatusBatch)
+		ug.GET("/office/servers", middleware.AppGate("office"), office.OfficeServers)
+		ug.GET("/office/callback-status", middleware.AppGate("office"), office.OfficeCallbackStatus)
 
 		// 云盘授权（管理员专属：涉及云盘凭据绑定/token 交换，普通用户无权限操作存储策略）
 		ca := &CloudAuth{Site: site}
