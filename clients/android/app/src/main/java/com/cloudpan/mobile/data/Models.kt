@@ -32,7 +32,7 @@ data class Policy(
     companion object {
         fun from(o: JSONObject) = Policy(
             o.optLong("id"), o.optString("name"), o.optString("letter"), o.optString("type"),
-            o.optLong("usedBytes"), o.optLong("quotaBytes"), o.optLong("totalBytes"),
+            if (o.has("usageBytes")) o.optLong("usageBytes") else o.optLong("usedBytes"), o.optLong("quotaBytes"), o.optLong("totalBytes"),
             if (o.has("uploadCapable")) o.optBoolean("uploadCapable") else true
         )
     }
