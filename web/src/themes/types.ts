@@ -30,6 +30,8 @@ export interface ThemeDef {
   Desktop: Component
   WindowFrame: Component
   geometry: ThemeGeometry
+  /** 最大化窗口是否铺满整个网页视口（忽略底部任务栏/Dock 预留区）；任务栏改为底部边缘悬停显示 */
+  maximizedCoversDock?: boolean
   /** 主题强调色（挂到 <html> 的 --accent）：选中态/进度/焦点环等语义高亮统一取它 */
   accentColor: string
   /** 强调色的弱化底（--accent-weak）：选中行背景、拖框选框等大面积浅色 */

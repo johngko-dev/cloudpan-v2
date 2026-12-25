@@ -307,6 +307,15 @@ html.theme-win12 {
   border: 2px solid var(--w12-href); border-radius: 5px; background-color: var(--w12-hover-half);
 }
 
+/* 最大化时贴底 6px 透明热区：位于应用窗口之上、任务栏/面板之下，用于唤出自动隐藏的任务栏 */
+.w12-dock-hotzone {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 6px;
+  z-index: 4899; background: transparent;
+}
+@media (hover: none), (pointer: coarse) {
+  .w12-dock-hotzone { display: none; }
+}
+
 /* ============ Dock（1:1：浮动胶囊 dock-box + 任务胶囊 + open-dock） ============ */
 .w12-dockbox {
   position: fixed; bottom: 10px; height: 40px; display: flex; width: 100%; z-index: 5000;
@@ -450,6 +459,10 @@ html.theme-win12 {
   display: flex; align-items: center; justify-content: center;
 }
 .w12-opendock.on { opacity: 1; pointer-events: auto; animation: w12-open-dock-bounce 2s ease infinite alternate; }
+/* 桌面端（鼠标/触控板）：不常驻上拉箭头，最大化窗口底部完全还给应用，鼠标贴底边即滑出 dock */
+@media (hover: hover) and (pointer: fine) {
+  .w12-opendock.on { opacity: 0; pointer-events: none; animation: none; }
+}
 /* 性能：弹跳原动画 bottom（布局属性 + 无限循环 = 最大化窗口时永久每帧 layout+重模糊）→ transform */
 @keyframes w12-open-dock-bounce {
   0% { transform: translate(-50%, 0); }

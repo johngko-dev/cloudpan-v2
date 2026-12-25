@@ -79,15 +79,18 @@ export function useWindowChrome(w: WinState) {
 
   const geo = computed(() => resolveTheme(session.osTheme).geometry)
   const snapEdges = computed(() => resolveTheme(session.osTheme).snapEdges)
+  const coversDockMax = computed(() => resolveTheme(session.osTheme).maximizedCoversDock === true)
 
   const style = computed(() => {
     const g = geo.value
     if (w.maximized) {
+      // 支持任务栏自动隐藏的主题：最大化铺满整个视口，任务栏改为贴近底部边缘悬停唤出
+      const bottom = coversDockMax.value ? 0 : g.bottom
       return {
         left: g.left + 'px',
         top: g.top + 'px',
         width: `calc(100vw - ${g.left + g.right}px)`,
-        height: `calc(100vh - ${g.top + g.bottom}px)`,
+        height: `calc(100vh - ${g.top + bottom}px)`,
         zIndex: w.z,
         borderRadius: '0'
       }

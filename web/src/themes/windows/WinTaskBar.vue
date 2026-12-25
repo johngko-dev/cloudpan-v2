@@ -1,7 +1,7 @@
 <template>
   <!-- dock：浮动胶囊 dock-box（开始/搜索/小组件 + 任务 + 主题 + 控制 + 日期），
-       最大化窗口时自动收起（open-dock 弹跳提示），鼠标贴近底部 60px 时回弹 -->
-  <div class="w12-dockbox" :class="{ hide: dockHidden, peek: peek }">
+       最大化窗口时自动收起，鼠标贴到窗口底部边缘时滑出；桌面端不再常驻上拉箭头 -->
+  <div class="w12-dockbox" :class="{ hide: dockHidden, peek: peek }" @pointerenter="onDockEnter" @pointerleave="onDockLeave">
     <!-- dock-start：开始 + 搜索 + 小组件 -->
     <div class="w12-dock w12-dock-start">
       <button class="w12-dockbtn w12-startbtn" :class="{ show: panel === 'start' }" title="开始" @click.stop="openPanel('start')">
@@ -85,7 +85,10 @@
     </div>
   </div>
 
-  <!-- dock 收起时的弹跳提示（1:1） -->
+  <!-- 最大化时底部 6px 透明热区：盖在应用 iframe 之上，鼠标贴底边即可唤出任务栏 -->
+  <div v-if="hasMaxWin" class="w12-dock-hotzone" @pointerenter="onHotEnter" @pointerleave="onHotLeave"></div>
+
+  <!-- dock 收起时的弹跳提示（1:1，仅触屏/粗指针设备显示） -->
   <button class="w12-opendock" :class="{ on: dockHidden && !peek }" @click="peek = true" title="显示任务栏">
     <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2.5 11.5L8 6l5.5 5.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
@@ -180,11 +183,36 @@ function positionPanel(p: PanelId) {
 const ctrlBtn = ref<any>(null)
 const dateBtn = ref<any>(null)
 
-// dock 自动收起：有全屏（最大化）窗口且无面板时收起；鼠标贴近底部 60px 回弹（1:1）
+// dock 自动收起：有全屏（最大化）窗口且无面板时收起。
+// 鼠标贴到底部边缘 6px 透明热区才滑出；任务栏滑出后需通过热区/任务栏自身保持，
+// 进入应用 iframe 时父文档收不到 pointermove，用短定时器留出上移点任务栏的时间。
 const peek = ref(false)
+const hasMaxWin = computed(() =>
+  store.wins.some(w => w.maximized && !w.minimized))
 const dockHidden = computed(() =>
-  store.wins.some(w => w.maximized) && !peek.value && panel.value === null)
-function onMove(e: MouseEvent) { peek.value = e.clientY > window.innerHeight - 60 }
+  hasMaxWin.value && !peek.value && panel.value === null)
+let hideTimer = 0
+function clearHideTimer() {
+  if (hideTimer) { window.clearTimeout(hideTimer); hideTimer = 0 }
+}
+function hideSoon(ms = 500) {
+  clearHideTimer()
+  hideTimer = window.setTimeout(() => {
+    hideTimer = 0
+    if (panel.value === null) peek.value = false
+  }, ms)
+}
+function onHotEnter() { clearHideTimer(); peek.value = true }
+function onHotLeave() { if (peek.value) hideSoon(600) }
+function onDockEnter() { clearHideTimer(); peek.value = true }
+function onDockLeave() { if (peek.value) hideSoon(180) }
+function onMove(e: PointerEvent) {
+  if (!hasMaxWin.value) { clearHideTimer(); peek.value = false; return }
+  // pointermove 只在父文档区域生效；贴底热区与任务栏自身另有 pointerenter/leave
+  const y = e.clientY
+  if (y >= window.innerHeight - 6) { onHotEnter(); return }
+  if (peek.value && y < window.innerHeight - 86) { clearHideTimer(); peek.value = false }
+}
 
 const tasks = computed(() => store.taskbarWins)
 function clickWin(w: WinState) {
@@ -205,7 +233,7 @@ let timer: number
 onMounted(() => {
   tick(); timer = setInterval(tick, 1000)
   document.addEventListener('click', onGlobalClick)
-  document.addEventListener('mousemove', onMove)
+  document.addEventListener('pointermove', onMove)
   notify.startPolling()
   getBattery()
 })
@@ -213,7 +241,8 @@ onBeforeUnmount(() => {
   clearInterval(timer)
   window.clearTimeout(closeTimer)
   document.removeEventListener('click', onGlobalClick)
-  document.removeEventListener('mousemove', onMove)
+  document.removeEventListener('pointermove', onMove)
+  clearHideTimer()
   notify.stopPolling()
 })
 function onGlobalClick() { closePanel(); notify.close() }
