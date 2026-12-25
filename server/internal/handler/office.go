@@ -269,8 +269,8 @@ func officeDocType(ext string) string {
 }
 
 // buildOfficeConfig 组装 DocsAPI 编辑器配置；DS 启用 JWT 时签名并附加 token。
-// customization 不带 compactHeader——编辑器展示完整功能区（公式/数据/协作等），
-// 与 Cloudreve 的整页编辑器一致
+// customization 启用紧凑头部/工具栏、标签式工具栏、隐藏文件名与标尺，
+// 配合插件 34px 紧凑快捷栏扩大正文工作区；autosave/forcesave 保持不变。
 func (h *OfficeHandler) buildOfficeConfig(publicBase, jwtSecret, docKey, title, fileType, docType, mode, fileToken string, user map[string]interface{}) map[string]interface{} {
 	docURL := fmt.Sprintf("%s/api/office/file?token=%s", publicBase, fileToken)
 	callbackURL := fmt.Sprintf("%s/api/office/callback?token=%s", publicBase, fileToken)
@@ -292,7 +292,13 @@ func (h *OfficeHandler) buildOfficeConfig(publicBase, jwtSecret, docKey, title, 
 			"mode":        mode,
 			"user":        user,
 			"customization": map[string]interface{}{
-				"autosave": true, "forcesave": true,
+				"autosave":            true,
+				"forcesave":           true,
+				"compactHeader":       true,
+				"compactToolbar":      true,
+				"toolbarNoTabs":       true,
+				"toolbarHideFileName": true,
+				"hideRulers":          true,
 			},
 		},
 	}
