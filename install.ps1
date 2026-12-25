@@ -112,14 +112,36 @@ function Is-Admin {
 
 function Write-Runner([string]$installDir) {
     $runner = Join-Path $installDir 'cloudpan-run.cmd'
+    $psRunner = Join-Path $installDir 'cloudpan-run.ps1'
+    $psContent = @'
+# CloudPan Windows launcher: load env.local as UTF-8, then run cloudpan.exe with logs appended.
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$envFile = Join-Path $root 'env.local'
+if (Test-Path -LiteralPath $envFile) {
+    foreach ($line in [IO.File]::ReadAllLines($envFile, [Text.Encoding]::UTF8)) {
+        $t = $line.Trim()
+        if (-not $t -or $t.StartsWith('#')) { continue }
+        $i = $t.IndexOf('=')
+        if ($i -gt 0) {
+            [Environment]::SetEnvironmentVariable($t.Substring(0, $i).Trim(), $t.Substring($i + 1), 'Process')
+        }
+    }
+}
+$logDir = Join-Path $root 'logs'
+if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
+$log = Join-Path $logDir 'cloudpan.log'
+$exe = Join-Path $root 'cloudpan.exe'
+try {
+    & $exe *>> $log
+} catch {
+    Add-Content -LiteralPath $log -Value ("[cloudpan-run] " + $_.Exception.Message)
+    exit 1
+}
+'@
+    [IO.File]::WriteAllText($psRunner, $psContent, (New-Object System.Text.UTF8Encoding($false)))
     $content = @"
 @echo off
-setlocal enabledelayedexpansion
-for /f "usebackq tokens=1,* delims==" %%A in (`findstr /v "^#" "$installDir\env.local"`) do (
-    if not "%%A"=="" set "%%A=%%B"
-)
-cd /d "$installDir"
-"$installDir\cloudpan.exe" >> "$installDir\logs\cloudpan.log" 2>&1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0cloudpan-run.ps1"
 "@
     Set-Content -LiteralPath $runner -Value $content -Encoding ASCII
 }
@@ -307,6 +329,7 @@ CP_APPSTORE_URL=$StoreUrl
 CP_ADMIN_USER=$AdminUser
 CP_ADMIN_PASSWORD=$pw
 "@
+$envContent += "`r`n"
 $envFile = Join-Path $Dir 'env.local'
 [IO.File]::WriteAllText($envFile, $envContent, (New-Object System.Text.UTF8Encoding($false)))
 try {

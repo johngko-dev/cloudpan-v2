@@ -30,9 +30,7 @@ function Load-Env {
         if ($i -lt 1) { continue }
         $k = $t.Substring(0, $i).Trim()
         $v = $t.Substring($i + 1)
-        if ($k -eq 'CP_PORT' -or $k -eq 'CP_DATA' -or $k -eq 'CP_DB' -or $k -eq 'CP_APPSTORE_URL') {
-            Set-Item -Path "Env:$k" -Value $v
-        }
+        Set-Item -Path "Env:$k" -Value $v
     }
     if (-not $env:CP_PORT) { $env:CP_PORT = '18322' }
 }
