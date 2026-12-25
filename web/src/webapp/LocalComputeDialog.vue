@@ -39,7 +39,7 @@
               <a class="lc-download" :href="downloadUrl" :download="downloadName">⬇ 下载 Windows 安装包（{{ downloadSize }}）</a>
               <span class="lc-hint">支持 Windows 10 / 11 64 位</span>
             </li>
-            <li>解压压缩包，双击「安装本机渲染助手.cmd」，按提示完成安装（安装完成会自动打开助手控制台）。</li>
+            <li>双击运行安装程序，按向导完成安装（无需管理员权限；安装完成会自动打开助手控制台）。</li>
             <li>回到这里点「我已安装，重新检测」，再输入助手控制台显示的 6 位配对码。</li>
           </ol>
           <div class="lc-note">
