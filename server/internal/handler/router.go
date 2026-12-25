@@ -178,6 +178,14 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ug.GET("/fs/pdf/info", site.PdfInfo)
 		ug.POST("/fs/pdf/merge", middleware.AppGate("pdf_toolbox"), site.PdfMerge)
 		ug.POST("/fs/pdf/split", middleware.AppGate("pdf_toolbox"), site.PdfSplit)
+		ug.POST("/fs/pdf/rotate", middleware.AppGate("pdf_toolbox"), site.PdfRotate)
+		ug.POST("/fs/pdf/extract-pages", middleware.AppGate("pdf_toolbox"), site.PdfExtractPages)
+		ug.POST("/fs/pdf/delete-pages", middleware.AppGate("pdf_toolbox"), site.PdfDeletePages)
+		ug.POST("/fs/pdf/compress", middleware.AppGate("pdf_toolbox"), site.PdfCompress)
+		ug.POST("/fs/pdf/encrypt", middleware.AppGate("pdf_toolbox"), site.PdfEncrypt)
+		ug.POST("/fs/pdf/decrypt", middleware.AppGate("pdf_toolbox"), site.PdfDecrypt)
+		ug.POST("/fs/pdf/watermark", middleware.AppGate("pdf_toolbox"), site.PdfWatermark)
+		ug.POST("/fs/pdf/images-to-pdf", middleware.AppGate("pdf_toolbox"), site.PdfImagesToPDF)
 
 		// 用户标签体系（账号级元数据，与收藏同级；游客写路由由 guest 白名单 default-deny 挡住）
 		ug.GET("/tags", site.TagList)

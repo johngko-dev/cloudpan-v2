@@ -89,7 +89,7 @@ func (h *SiteHandler) PdfInfo(c *gin.Context) {
 	defer rc.Close()
 	n, err := api.PageCount(context.Background(), rc, pdfConf())
 	if err != nil {
-		dto.Fail(c, 400, "PDF 解析失败: "+err.Error())
+		dto.Fail(c, 400, pdfErrorText(err))
 		return
 	}
 	dto.OK(c, gin.H{"pages": n})
@@ -217,7 +217,7 @@ func (h *SiteHandler) PdfSplit(c *gin.Context) {
 	defer rc.Close()
 	pages, err := api.PageCount(context.Background(), rc, pdfConf())
 	if err != nil {
-		dto.Fail(c, 400, "PDF 解析失败: "+err.Error())
+		dto.Fail(c, 400, pdfErrorText(err))
 		return
 	}
 	if (pages+in.Span-1)/in.Span > pdfSplitMaxOut {
