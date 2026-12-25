@@ -127,10 +127,10 @@ jobs:
           $asset = $env:INSTALLER_PATH
           $shaAsset = "$asset.sha256"
           $notes = "CloudPan 本机渲染助手 v$($env:VERSION) Windows 安装程序（Windows 10/11 x64）`n`n- 单文件 Setup.exe，无需管理员权限，安装到当前用户目录`n- 内置 FFmpeg sidecar（GPLv3，许可随包安装）`n- 自动创建开始菜单/可选桌面快捷方式、开机自启任务与卸载项`n- SHA256: $($env:INSTALLER_SHA)"
-          gh release view $tag --json tagName 2>$null | Out-Null
+          gh release view -R "${{ github.repository }}" $tag --json tagName 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $asset $shaAsset --clobber
+            gh release upload -R "${{ github.repository }}" $tag $asset $shaAsset --clobber
           } else {
-            gh release create $tag $asset $shaAsset --title "CloudPan 本机渲染助手 v$($env:VERSION)" --notes $notes --target "${{ github.sha }}"
+            gh release create -R "${{ github.repository }}" $tag $asset $shaAsset --title "CloudPan 本机渲染助手 v$($env:VERSION)" --notes $notes --target "${{ github.sha }}"
           }
           if ($LASTEXITCODE -ne 0) { throw "publish GitHub release failed ($LASTEXITCODE)" }
