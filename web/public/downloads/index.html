@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>下载 CloudPan 客户端与本地组件</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: radial-gradient(1200px 600px at 20% 0%, #1b2b6b, #070b18 60%); color: #e9eefb; min-height: 100vh; }
+    main { max-width: 960px; margin: 0 auto; padding: 48px 20px 72px; }
+    h1 { font-size: 30px; margin: 0 0 8px; }
+    .sub { color: #9fb0d0; margin: 0 0 32px; line-height: 1.7; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+    .card { background: rgba(255,255,255,.065); border: 1px solid rgba(255,255,255,.12); border-radius: 18px; padding: 20px; backdrop-filter: blur(12px); }
+    .card h2 { margin: 0 0 6px; font-size: 18px; }
+    .card p { margin: 0 0 14px; color: #a9b8d5; font-size: 13px; line-height: 1.65; }
+    .links { display: flex; flex-direction: column; gap: 8px; }
+    a.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 11px 14px; border-radius: 12px; text-decoration: none; font-weight: 600; font-size: 14px; color: #fff; background: linear-gradient(135deg, #3b82f6, #2563eb); }
+    a.btn.secondary { background: rgba(255,255,255,.09); border: 1px solid rgba(255,255,255,.16); color: #d8e3fb; }
+    .meta { margin-top: 16px; font-size: 12px; color: #7f90b1; line-height: 1.7; }
+    code { background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
+    footer { margin-top: 30px; font-size: 12px; color: #7f90b1; }
+    a { color: #9fc3ff; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>CloudPan 下载中心</h1>
+  <p class="sub">下载 Windows 本机增强组件、Android 客户端与源码包。所有本地组件由 <b>yun.johngko.com</b> 官方分发；从 GitHub 获取 CloudPan 核心并自托管时，插件需要本机硬件能力也会提示到这里安装本地组件。</p>
+  <div class="grid">
+    <section class="card">
+      <h2>Windows 本机增强组件</h2>
+      <p>CloudPan 本机渲染助手 0.1.2：单文件安装程序，无需管理员权限，自动创建桌面/开始菜单快捷方式、开机自启和卸载项；为云幕剪辑等插件提供本机 CPU/GPU 硬件加速。</p>
+      <div class="links">
+        <a class="btn" href="/downloads/cloudpan-render-helper/CloudPanRenderHelper-Setup-0.1.2.exe" download>下载 Windows 安装包（约 50 MB）</a>
+        <a class="btn secondary" href="/downloads/cloudpan-render-helper/CloudPanRenderHelper-Setup-0.1.2.exe.sha256">SHA256 校验文件</a>
+        <a class="btn secondary" href="/downloads/cloudpan-render-helper/cloudpan-render-helper-manifest.json">组件清单 / 版本信息</a>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Android 原生客户端</h2>
+      <p>Kotlin + Jetpack Compose 全原生云手机式工作空间：登录后管理文件、上传下载、在线预览图片/文本/音视频/PDF，并从应用中心安装适配手机的插件。首次使用输入服务器域名与账号密码。</p>
+      <div class="links">
+        <a class="btn" href="/downloads/mobile/CloudPan-Android-1.0.0-debug.apk" download>下载 Android 安装包（APK）</a>
+        <a class="btn secondary" href="/downloads/mobile/CloudPan-Android-Source-1.0.0.zip" download>Android 完整源码包</a>
+      </div>
+    </section>
+    <section class="card">
+      <h2>HarmonyOS NEXT 原生客户端</h2>
+      <p>ArkTS + ArkUI 全原生工程（Stage 模型，compatibleSdkVersion 5.0.0(12)）。下载源码包后使用 DevEco Studio 打开并配置华为签名即可构建 HAP 安装包。</p>
+      <div class="links">
+        <a class="btn secondary" href="/downloads/mobile/CloudPan-HarmonyOS-NEXT-Source-1.0.0.zip" download>下载 HarmonyOS NEXT 完整源码包</a>
+        <a class="btn secondary" href="/downloads/mobile/SHA256SUMS">移动端发布包 SHA256</a>
+      </div>
+    </section>
+    <section class="card">
+      <h2>CloudPan 核心（多平台服务端）</h2>
+      <p>Linux / macOS / Windows 多平台运行包与源码包，由 GitHub Actions 自动构建并发布。</p>
+      <div class="links">
+        <a class="btn" href="/downloads/core/v2.6.0/cloudpan-linux-amd64-v2.6.0.tar.gz" download>Linux amd64</a>
+        <a class="btn secondary" href="/downloads/core/v2.6.0/cloudpan-linux-arm64-v2.6.0.tar.gz" download>Linux arm64</a>
+        <a class="btn secondary" href="/downloads/core/v2.6.0/cloudpan-windows-amd64-v2.6.0.zip" download>Windows amd64</a>
+        <a class="btn secondary" href="/downloads/core/v2.6.0/cloudpan-darwin-amd64-v2.6.0.tar.gz" download>macOS amd64</a>
+        <a class="btn secondary" href="/downloads/core/v2.6.0/cloudpan-source-v2.6.0.tar.gz" download>核心源码包</a>
+      </div>
+    </section>
+  </div>
+  <div class="meta">校验下载文件：<code>Linux/macOS: sha256sum &lt;文件&gt;</code>　<code>Windows: certutil -hashfile &lt;文件&gt; SHA256</code></div>
+  <footer>CloudPan · <a href="/">返回 CloudPan</a></footer>
+</main>
+</body>
+</html>

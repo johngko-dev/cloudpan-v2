@@ -83,7 +83,8 @@ export interface LocalJobResult {
 const TOKEN_KEY = 'cp.localCompute.session.v1'
 const HELPER_NAME = 'CloudPan Render Helper'
 const HELPER_PORTS = [38471, 38472, 38473, 38474, 38475]
-export const HELPER_DOWNLOAD_URL = '/downloads/cloudpan-render-helper/CloudPanRenderHelper-Setup-0.1.2.exe'
+// 本地增强组件由官方母程序分发；从 GitHub 下载部署到其他域名的实例也统一指向 yun.johngko.com 下载。
+export const HELPER_DOWNLOAD_URL = 'https://yun.johngko.com/downloads/cloudpan-render-helper/CloudPanRenderHelper-Setup-0.1.2.exe'
 export const HELPER_DOWNLOAD_NAME = 'CloudPanRenderHelper-Setup-0.1.2.exe'
 export const HELPER_DOWNLOAD_SIZE = '约 50 MB'
 
