@@ -163,6 +163,14 @@ func (s *Service) verifyCatalog(raw, sig []byte, sigText string) (Catalog, error
 		if len(e.SHA256) != 64 || strings.TrimSpace(e.Signature) == "" {
 			return cat, fmt.Errorf("应用 %s 缺少完整性信息", e.ID)
 		}
+		for plat, pkg := range e.Platforms {
+			if plat == "" || strings.ContainsAny(plat, " /\\") {
+				return cat, fmt.Errorf("应用 %s 平台标识非法", e.ID)
+			}
+			if pkg.PackageURL == "" || strings.HasPrefix(pkg.PackageURL, "/") || strings.Contains(pkg.PackageURL, "..") || strings.Contains(pkg.PackageURL, "://") || pkg.Size <= 0 || len(pkg.SHA256) != 64 || strings.TrimSpace(pkg.Signature) == "" {
+				return cat, fmt.Errorf("应用 %s 的 %s 平台包声明非法", e.ID, plat)
+			}
+		}
 		if e.ResourceURL != "" {
 			if strings.HasPrefix(e.ResourceURL, "/") || strings.Contains(e.ResourceURL, "..") || e.ResourceSize <= 0 || len(e.ResourceSHA256) != 64 || strings.TrimSpace(e.ResourceSignature) == "" {
 				return cat, fmt.Errorf("应用 %s 资源包声明非法", e.ID)

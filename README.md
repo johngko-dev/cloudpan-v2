@@ -4,6 +4,41 @@
 
 > 在线演示：<https://yun.johngko.com> · 下方附 **约 2 分钟（121 秒）功能演示视频**（1920×1080 · 中文字幕 + 豆包女声旁白）与 **46 张逐功能界面截图**（真实运行环境采集，演示数据均为独立生成，管理台与磁盘用量等敏感信息已脱敏打码）。
 
+## 一键在线安装部署
+
+无需克隆仓库、无需 Docker，复制一行命令即可完成安装并注册开机自启（默认端口 `18322`）：
+
+**Linux / macOS（二进制版，推荐，无需 Go/Node）**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/johngko-dev/cloudpan-v2/main/install.sh | bash
+```
+
+**Linux / macOS（源码版，自动安装 Go/Node 依赖并构建）**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/johngko-dev/cloudpan-v2/main/install.sh | bash -s -- --source
+```
+
+**Windows x64（二进制版，PowerShell 5.1+）**
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/johngko-dev/cloudpan-v2/main/install.ps1 | iex"
+```
+
+**Windows x64（源码版，自动用 winget 补装 Go/Node 并构建）**
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "$env:CP_INSTALL_SOURCE='1'; irm https://raw.githubusercontent.com/johngko-dev/cloudpan-v2/main/install.ps1 | iex"
+```
+
+也可以到 [GitHub Releases](https://github.com/johngko-dev/cloudpan-v2/releases) 下载对应平台的二进制包（Linux / macOS 为 `.tar.gz`，Windows 为 `.zip`，附 `SHA256SUMS`），解压后在包目录执行 `bash install.sh`（Windows：`powershell -ExecutionPolicy Bypass -File .\install.ps1`）即可本地一键部署。指定安装目录、端口或管理员密码时追加 `--dir` / `--port` / `--admin-user` / `--admin-password`（Windows 参数为 `-Dir` / `-Port` / `-AdminUser` / `-AdminPassword`）；安装脚本会自动下载并校验 SHA-256。
+
+- **发布资产矩阵**：`cloudpan-linux-amd64-vX.Y.Z.tar.gz`、`cloudpan-linux-arm64-vX.Y.Z.tar.gz`、`cloudpan-darwin-amd64-vX.Y.Z.tar.gz`、`cloudpan-darwin-arm64-vX.Y.Z.tar.gz`、`cloudpan-windows-amd64-vX.Y.Z.zip` 与 `SHA256SUMS`；源码压缩包直接使用 GitHub tag 自动生成的归档。
+- **安装后管理**：Linux / macOS 执行 `cloudpanctl status|logs|restart|stop|uninstall [--purge]`；Windows 执行 `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\CloudPan\cloudpanctl.ps1" status`。Linux root 安装使用 systemd，macOS 使用 launchd，Windows 使用计划任务；非 root 环境使用后台进程。
+- **应用中心统一从官方商店安装插件**：无论源码版还是二进制版，安装完成后都只有一个纯核心程序；打开桌面「应用中心」后，所有可选应用（白板、在线 PS、Office 编辑器、云幕剪辑、天气等）统一从 `https://yun.johngko.com/appstore/v1` 下载并按官方 Ed25519 公钥验签安装，源码版与二进制版共用同一插件来源，不随包分发任何插件源码或插件二进制。
+- **在线升级**：核心支持在管理后台检查并安装新版本；更新器会按当前系统与架构自动选择对应平台的 Release 资产，下载校验后替换并重启（Windows 通过重启进程完成替换）。
+
 ## 简介
 
 CloudPan 是一个单二进制的自托管网盘。后端 Go 1.27（Gin + GORM + modernc 纯 Go SQLite），数据库默认 SQLite（零依赖），也可切换 MySQL 8（长期/多用户部署）；前端 Vue 3 + TypeScript + Vite + Pinia，构建产物用 `go:embed` 打进二进制，编译出来一个可执行文件就能跑，不需要 Docker。
@@ -320,7 +355,9 @@ CloudPan 的 Windows 12 主题不仅仅是外观模仿，而是提供了完整�
 
 ## 快速开始
 
-### Linux / macOS（推荐，一条脚本全托管）
+> 只想快速部署？直接使用上方「一键在线安装部署」的一行命令即可。以下为源码开发/自托管方式。
+
+### Linux / macOS（源码方式，一条脚本全托管）
 
 ```bash
 ./start.sh install    # 初次安装向导：依赖 → 运行配置 → 数据库(可自动建库) → 管理员账号 → 构建 → 启动
@@ -362,12 +399,14 @@ bash start.sh         # 无参数运行进入数字菜单（启动/停止/重启
 
 ### Windows
 
+推荐使用上方「一键在线安装部署」的 PowerShell 命令（二进制版或源码版）。直接在仓库中开发构建时：
+
 ```bat
 build.bat      :: 构建前端并嵌入，产出 server\cloudpan.exe
 start.bat      :: 启动，浏览器访问 http://localhost:18322
 ```
 
-配置用系统环境变量（变量名与 `env.example` 相同，如 `CP_PORT`、`CP_DATA`、`CP_DB`），或使用 WSL / Git Bash 走 `./start.sh install` 向导。
+配置用系统环境变量（变量名与 `env.example` 相同，如 `CP_PORT`、`CP_DATA`、`CP_DB`），或使用 WSL / Git Bash 走 `./start.sh install` 向导。本地一键部署也可执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`（源码版加 `-Source`），安装后使用 `cloudpanctl.ps1 start|stop|status|logs|restart|uninstall` 管理。
 
 **开发模式**
 
@@ -618,6 +657,13 @@ docker run -d --name cloudpan-ds --restart unless-stopped --network host \
 ## 更新日志
 
 > 每次更新推送时在此追加条目（**仅中文**），最新在上；**只保留最近 2 天**的日期段，推送时删除更早的段。
+
+### 2026-12-25
+
+- **v2.1.0 多平台发布与一键在线安装**：GitHub Release 除源码归档外，新增 Linux（amd64 / arm64）、macOS（Intel / Apple Silicon）、Windows x64 五种平台的单文件核心部署包与 `SHA256SUMS`；根目录新增 `install.sh` / `install.ps1`，支持一行命令在线安装二进制版或源码版（自动安装依赖、构建、注册 systemd / launchd / 计划任务并等待健康检查通过）；新增 `scripts/build-release.sh` 与 `.github/workflows/release-core.yml`，推送 `v*` tag 后自动交叉编译、在 Linux/macOS/Windows 上做安装冒烟测试并上传全部资产
+- **应用中心多平台化**：应用商店目录在不破坏旧版核心的前提下增加可选 `platforms` 字段，新版核心按 `GOOS-GOARCH` 自动选择并校验对应平台插件包，Windows / macOS / Linux arm64 安装后同样可从 `https://yun.johngko.com/appstore/v1` 下载安装已上架插件；核心自更新器同步支持五平台资产选择与 Windows / macOS / Linux 重启替换
+- **部署管理**：新增 `deploy/` 服务模板与 `cloudpanctl`（Linux/macOS） / `cloudpanctl.ps1`（Windows）管理脚本，支持 `start / stop / restart / status / logs / uninstall [--purge]`；README 顶部新增「一键在线安装部署」章节
+- **仓库清理**：`AGENTS.md` 不再纳入 GitHub 版本控制并写入 `.gitignore`（仅保留在本地私有工作区）
 
 ### 2026-12-24
 

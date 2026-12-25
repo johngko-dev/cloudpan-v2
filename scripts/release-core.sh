@@ -2,8 +2,8 @@
 # CloudPan 核心安全发布脚本：
 #   bash scripts/release-core.sh --check                 防泄漏扫描 + 前端类型检查/构建 + Go 测试
 #   bash scripts/release-core.sh --push                  check 后推送当前 HEAD 到 cloudpan-v2 main
-#   bash scripts/release-core.sh --release 2.0.1         额外构建 Linux 核心发布包 release-artifacts/cloudpan-linux-amd64-v2.0.1.tar.gz
-#   bash scripts/release-core.sh --release 2.0.1 --push  构建发布包 + 推送 main + 推送 tag v2.0.1（仍需把发布包上传到对应 GitHub Release）
+#   bash scripts/release-core.sh --release 2.1.0         构建多平台核心部署包（Linux/macOS/Windows）+ SHA256SUMS 到 release-artifacts/
+#   bash scripts/release-core.sh --release 2.1.0 --push  构建发布包 + 推送 main + 推送 tag v2.1.0（推送 tag 后由 GitHub Actions release-core 自动创建 Release 并上传全部资产）
 # 插件源码/二进制/私钥永不进入本仓库；旧仓库 cloudpan 不触碰。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -58,24 +58,8 @@ echo "[release-core] leak scan + build/tests OK"
 
 # 5) 可选：构建核心发布包（供 GitHub Release 资产与核心在线升级器下载）
 if [ -n "$RELEASE_VER" ]; then
-  mkdir -p release-artifacts
-  rm -rf release-artifacts/.tmp
-  mkdir -p release-artifacts/.tmp
-  # 嵌入最新前端 dist
-  rm -rf server/internal/web/dist
-  cp -r web/dist server/internal/web/dist
-  touch server/internal/web/dist/.keep
-  (cd server && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X cloudpan/internal/handler.Version=$RELEASE_VER" -o ../release-artifacts/.tmp/cloudpan .) \
-    || fail "release binary build failed"
-  magic="$(head -c 4 release-artifacts/.tmp/cloudpan | od -An -tx1 | tr -d ' \n')"
-  [ "$magic" = "7f454c46" ] || fail "release binary is not an ELF executable"
-  OUT="release-artifacts/cloudpan-linux-amd64-v${RELEASE_VER}.tar.gz"
-  rm -f "$OUT"
-  tar -czf "$OUT" -C release-artifacts/.tmp cloudpan
-  rm -rf release-artifacts/.tmp
-  echo "[release-core] release bundle: $OUT ($(du -h "$OUT" | awk '{print $1}'))"
-  echo "[release-core] sha256: $(sha256sum "$OUT" | awk '{print $1}')"
-  echo "[release-core] upload this asset to GitHub Release v${RELEASE_VER}; core updater downloads it for online upgrades"
+  bash scripts/build-release.sh --version "$RELEASE_VER" || fail "release bundle build failed"
+  echo "[release-core] release bundles ready in release-artifacts/ (uploaded to GitHub Release by .github/workflows/release-core.yml)"
 fi
 
 # 6) 可选：推送 GitHub

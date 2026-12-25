@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -76,35 +77,46 @@ type Manifest struct {
 	ResourceSignature string `json:"resourceSignature,omitempty"`
 }
 
+// PlatformPackage 描述同一应用版本在特定平台（GOOS-GOARCH）下的单文件二进制包。
+// 顶层 PackageURL/Size/SHA256/Signature 永远保留 linux-amd64，兼容旧版核心；
+// 新版核心在 Windows / macOS / Linux arm64 上优先读取 Platforms 中对应条目。
+type PlatformPackage struct {
+	PackageURL string `json:"packageUrl"`
+	Size       int64  `json:"size"`
+	SHA256     string `json:"sha256"`
+	Signature  string `json:"signature"`
+}
+
 // CatalogEntry 商店目录中的一个可安装版本。
 type CatalogEntry struct {
-	ID                string        `json:"id"`
-	Name              string        `json:"name"`
-	Summary           string        `json:"summary,omitempty"`
-	Version           string        `json:"version"`
-	HostAPI           string        `json:"hostApi"`
-	MinCore           string        `json:"minCore,omitempty"`
-	Runtime           string        `json:"runtime"`
-	Entry             string        `json:"entry"`
-	Icon              string        `json:"icon,omitempty"`
-	IconKey           string        `json:"iconKey,omitempty"`
-	FeatureKey        string        `json:"featureKey,omitempty"`
-	Window            Window        `json:"window"`
-	Permissions       []string      `json:"permissions"`
-	FileHandlers      []FileHandler `json:"fileHandlers,omitempty"`
-	Privileged        bool          `json:"privileged,omitempty"`
-	Changelog         string        `json:"changelog,omitempty"`
-	Platform          string        `json:"platform,omitempty"`
-	ConfigSchema      *ConfigSchema `json:"configSchema,omitempty"`
-	PackageURL        string        `json:"packageUrl"`
-	Size              int64         `json:"size"`
-	SHA256            string        `json:"sha256"`
-	Signature         string        `json:"signature"`
-	ResourceURL       string        `json:"resourceUrl,omitempty"`
-	ResourceSize      int64         `json:"resourceSize,omitempty"`
-	ResourceSHA256    string        `json:"resourceSha256,omitempty"`
-	ResourceSignature string        `json:"resourceSignature,omitempty"`
-	PublishedAt       string        `json:"publishedAt,omitempty"`
+	ID                string                     `json:"id"`
+	Name              string                     `json:"name"`
+	Summary           string                     `json:"summary,omitempty"`
+	Version           string                     `json:"version"`
+	HostAPI           string                     `json:"hostApi"`
+	MinCore           string                     `json:"minCore,omitempty"`
+	Runtime           string                     `json:"runtime"`
+	Entry             string                     `json:"entry"`
+	Icon              string                     `json:"icon,omitempty"`
+	IconKey           string                     `json:"iconKey,omitempty"`
+	FeatureKey        string                     `json:"featureKey,omitempty"`
+	Window            Window                     `json:"window"`
+	Permissions       []string                   `json:"permissions"`
+	FileHandlers      []FileHandler              `json:"fileHandlers,omitempty"`
+	Privileged        bool                       `json:"privileged,omitempty"`
+	Changelog         string                     `json:"changelog,omitempty"`
+	Platform          string                     `json:"platform,omitempty"`
+	ConfigSchema      *ConfigSchema              `json:"configSchema,omitempty"`
+	Platforms         map[string]PlatformPackage `json:"platforms,omitempty"`
+	PackageURL        string                     `json:"packageUrl"`
+	Size              int64                      `json:"size"`
+	SHA256            string                     `json:"sha256"`
+	Signature         string                     `json:"signature"`
+	ResourceURL       string                     `json:"resourceUrl,omitempty"`
+	ResourceSize      int64                      `json:"resourceSize,omitempty"`
+	ResourceSHA256    string                     `json:"resourceSha256,omitempty"`
+	ResourceSignature string                     `json:"resourceSignature,omitempty"`
+	PublishedAt       string                     `json:"publishedAt,omitempty"`
 }
 
 type Catalog struct {
@@ -119,6 +131,33 @@ func (e CatalogEntry) Manifest() Manifest {
 		Permissions: e.Permissions, FileHandlers: e.FileHandlers, Privileged: e.Privileged, Changelog: e.Changelog,
 		Platform: e.Platform, ConfigSchema: e.ConfigSchema, ResourceURL: e.ResourceURL, ResourceSize: e.ResourceSize,
 		ResourceSHA256: e.ResourceSHA256, ResourceSignature: e.ResourceSignature}
+}
+
+// PackageFor 返回指定平台（goos-goarch）对应的包元数据。
+// 顶层字段匹配当前平台时直接使用顶层（linux-amd64）；否则查 Platforms 扩展。
+func (e CatalogEntry) PackageFor(goos, goarch string) (PlatformPackage, error) {
+	key := goos + "-" + goarch
+	topPlatform := e.Platform
+	if topPlatform == "" {
+		topPlatform = "linux-amd64"
+	}
+	if topPlatform == key {
+		return PlatformPackage{PackageURL: e.PackageURL, Size: e.Size, SHA256: e.SHA256, Signature: e.Signature}, nil
+	}
+	if p, ok := e.Platforms[key]; ok {
+		if p.PackageURL == "" || p.Size <= 0 || len(p.SHA256) != 64 || strings.TrimSpace(p.Signature) == "" {
+			return PlatformPackage{}, fmt.Errorf("应用 %s 的 %s 平台包声明不完整", e.ID, key)
+		}
+		return p, nil
+	}
+	supported := []string{topPlatform}
+	for p := range e.Platforms {
+		if p != topPlatform {
+			supported = append(supported, p)
+		}
+	}
+	sort.Strings(supported)
+	return PlatformPackage{}, fmt.Errorf("应用 %s 暂不支持当前平台 %s（已发布平台：%s）", e.ID, key, strings.Join(supported, ", "))
 }
 
 var idRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,47}$`)

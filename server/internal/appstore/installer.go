@@ -86,19 +86,26 @@ func (s *Service) Install(ctx context.Context, id, version string, userID uint) 
 	if e.Privileged && e.ID != "browser" && e.ID != "terminal" && e.ID != "officeeditor" {
 		return nil, fmt.Errorf("特权权限只能由官方特权应用声明")
 	}
-	pkgURL := s.StoreURL + "/" + strings.TrimLeft(e.PackageURL, "/")
+	pkg, err := e.PackageFor(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return nil, err
+	}
+	if e.Privileged && pkg.Signature == "" {
+		return nil, fmt.Errorf("特权应用缺少平台包签名")
+	}
+	pkgURL := s.StoreURL + "/" + strings.TrimLeft(pkg.PackageURL, "/")
 	data, err := s.getBytes(ctx, pkgURL, MaxPackageBytes)
 	if err != nil {
 		return nil, err
 	}
-	if e.Size > 0 && int64(len(data)) != e.Size {
+	if pkg.Size > 0 && int64(len(data)) != pkg.Size {
 		return nil, fmt.Errorf("应用包大小不一致")
 	}
 	sum := sha256.Sum256(data)
-	if !strings.EqualFold(hex.EncodeToString(sum[:]), e.SHA256) {
+	if !strings.EqualFold(hex.EncodeToString(sum[:]), pkg.SHA256) {
 		return nil, fmt.Errorf("应用包 SHA-256 不一致")
 	}
-	if err := s.Verify(data, e.Signature); err != nil {
+	if err := s.Verify(data, pkg.Signature); err != nil {
 		return nil, fmt.Errorf("应用包签名无效: %w", err)
 	}
 	var resData []byte
@@ -119,24 +126,19 @@ func (s *Service) Install(ctx context.Context, id, version string, userID uint) 
 			return nil, fmt.Errorf("插件资源包签名无效: %w", err)
 		}
 	}
-	return s.installVerifiedBytes(data, resData, e, userID)
+	return s.installVerifiedBytes(data, resData, e, pkg, userID)
 }
 
-func (s *Service) installVerifiedBytes(data, resData []byte, e CatalogEntry, userID uint) (*InstalledView, error) {
-	platform := e.Platform
-	if platform == "" {
-		platform = "linux-amd64"
-	}
-	if platform != runtime.GOOS+"-"+runtime.GOARCH {
-		return nil, fmt.Errorf("插件 %s 的发布平台 %s 与当前核心平台 %s/%s 不匹配", e.ID, platform, runtime.GOOS, runtime.GOARCH)
-	}
-	if len(data) < 4 || !bytes.Equal(data[:4], []byte{0x7f, 'E', 'L', 'F'}) {
-		return nil, fmt.Errorf("应用包不是有效的 Linux 单文件原生二进制")
+func (s *Service) installVerifiedBytes(data, resData []byte, e CatalogEntry, pkg PlatformPackage, userID uint) (*InstalledView, error) {
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	if err := validateBinaryForPlatform(data, runtime.GOOS); err != nil {
+		return nil, fmt.Errorf("插件 %s 应用包无效: %w", e.ID, err)
 	}
 	m := e.Manifest()
 	if err := ValidateManifest(&m); err != nil {
 		return nil, err
 	}
+	m.Platform = platform
 	parent := filepath.Dir(s.AppDir(e.ID, e.Version))
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return nil, err
@@ -151,7 +153,7 @@ func (s *Service) installVerifiedBytes(data, resData []byte, e CatalogEntry, use
 			_ = os.RemoveAll(tmpDir)
 		}
 	}()
-	binPath := filepath.Join(tmpDir, "plugin")
+	binPath := filepath.Join(tmpDir, pluginExecutableName())
 	if err := os.WriteFile(binPath, data, 0o755); err != nil {
 		return nil, err
 	}
@@ -186,16 +188,16 @@ func (s *Service) installVerifiedBytes(data, resData []byte, e CatalogEntry, use
 		var rel model.AppRelease
 		err := tx.Where("app_id = ? AND version = ?", e.ID, e.Version).First(&rel).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			rel = model.AppRelease{AppID: e.ID, Version: e.Version, Manifest: string(manifestJSON), SHA256: e.SHA256,
-				Signature: e.Signature, Source: s.StoreURL, Privileged: e.Privileged, RelDir: relDir, InstalledBy: userID, CreatedAt: now}
+			rel = model.AppRelease{AppID: e.ID, Version: e.Version, Manifest: string(manifestJSON), SHA256: pkg.SHA256,
+				Signature: pkg.Signature, Source: s.StoreURL, Privileged: e.Privileged, RelDir: relDir, InstalledBy: userID, CreatedAt: now}
 			if err := tx.Create(&rel).Error; err != nil {
 				return err
 			}
 		} else if err != nil {
 			return err
 		} else {
-			if err := tx.Model(&rel).Updates(map[string]interface{}{"manifest": string(manifestJSON), "sha256": e.SHA256,
-				"signature": e.Signature, "source": s.StoreURL, "privileged": e.Privileged, "rel_dir": relDir}).Error; err != nil {
+			if err := tx.Model(&rel).Updates(map[string]interface{}{"manifest": string(manifestJSON), "sha256": pkg.SHA256,
+				"signature": pkg.Signature, "source": s.StoreURL, "privileged": e.Privileged, "rel_dir": relDir}).Error; err != nil {
 				return err
 			}
 		}
@@ -219,6 +221,29 @@ func (s *Service) installVerifiedBytes(data, resData []byte, e CatalogEntry, use
 		return nil, fmt.Errorf("插件已安装但启动失败: %w", err)
 	}
 	return s.GetInstalled(e.ID)
+}
+
+// validateBinaryForPlatform 校验单文件插件二进制是否符合当前平台的可执行格式。
+func validateBinaryForPlatform(data []byte, goos string) error {
+	switch goos {
+	case "windows":
+		if len(data) < 2 || data[0] != 'M' || data[1] != 'Z' {
+			return fmt.Errorf("不是有效的 Windows PE 可执行文件")
+		}
+	case "darwin":
+		if len(data) < 4 {
+			return fmt.Errorf("不是有效的 macOS Mach-O 可执行文件")
+		}
+		magic := string(data[:4])
+		if magic != "\xfe\xed\xfa\xce" && magic != "\xfe\xed\xfa\xcf" && magic != "\xce\xfa\xed\xfe" && magic != "\xcf\xfa\xed\xfe" && magic != "\xca\xfe\xba\xbe" {
+			return fmt.Errorf("不是有效的 macOS Mach-O 可执行文件")
+		}
+	default:
+		if len(data) < 4 || !bytes.Equal(data[:4], []byte{0x7f, 'E', 'L', 'F'}) {
+			return fmt.Errorf("不是有效的 Linux ELF 可执行文件")
+		}
+	}
+	return nil
 }
 
 func safeUnzip(data []byte, dest string, maxFiles int, maxUnpacked uint64) error {

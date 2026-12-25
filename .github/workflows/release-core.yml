@@ -1,0 +1,210 @@
+name: release-core
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '已存在的发布 tag（例如 v2.1.0）'
+        required: true
+        default: 'v2.1.0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-core-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version || github.ref }}
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ inputs.version }}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $tag"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Frontend deps
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+
+      - name: Build multi-platform release bundles
+        run: bash scripts/build-release.sh --version "${{ steps.ver.outputs.tag }}"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudpan-release-${{ steps.ver.outputs.tag }}
+          path: |
+            release-artifacts/cloudpan-*
+            release-artifacts/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            kind: linux
+          - os: macos-latest
+            kind: darwin
+          - os: windows-latest
+            kind: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Download workflow artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: cloudpan-release-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Smoke install Linux/macOS
+        if: matrix.kind != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          case "$(uname -m)" in
+            arm64|aarch64) arch=arm64 ;;
+            *) arch=amd64 ;;
+          esac
+          asset=$(ls cloudpan-${{ matrix.kind }}-${arch}-*.tar.gz | head -1)
+          mkdir -p "$RUNNER_TEMP/pkg"
+          tar -xzf "$asset" -C "$RUNNER_TEMP/pkg"
+          cd "$RUNNER_TEMP/pkg"
+          chmod +x install.sh cloudpan cloudpanctl
+          bash install.sh --dir "$RUNNER_TEMP/cloudpan-test" --port 18999 --admin-password 'SmokeTest12345' --no-start
+          "$RUNNER_TEMP/cloudpan-test/cloudpanctl" start
+          ok=0
+          for i in $(seq 1 45); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:18999/api/site/public || true)
+            if [ "$code" = "200" ]; then ok=1; break; fi
+            sleep 1
+          done
+          if [ "$ok" != "1" ]; then
+            tail -n 80 "$RUNNER_TEMP/cloudpan-test/logs/cloudpan.log" || true
+            exit 1
+          fi
+          base=http://127.0.0.1:18999
+          token=$(curl -fsS -X POST "$base/api/auth/login" -H 'Content-Type: application/json' -d '{"username":"admin","password":"SmokeTest12345"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["data"]["token"])')
+          install_json=$(curl -fsS -X POST "$base/api/admin/appstore/install" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"id":"calculator"}')
+          echo "$install_json" | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d.get("code")==0, d; m=d["data"]["manifest"]; print("plugin installed:", d["data"]["appId"], m["version"], "platform="+m["platform"])'
+          ver=$(echo "$install_json" | python3 -c 'import sys,json; print(json.load(sys.stdin)["data"]["manifest"]["version"])')
+          test -s "$RUNNER_TEMP/cloudpan-test/data/apps/calculator/$ver/plugin"
+          "$RUNNER_TEMP/cloudpan-test/cloudpanctl" status
+          "$RUNNER_TEMP/cloudpan-test/cloudpanctl" stop
+          echo "smoke OK: $(basename "$asset")"
+
+      - name: Smoke install Windows
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $asset = Get-ChildItem dist -Filter 'cloudpan-windows-*.zip' | Select-Object -First 1
+          $pkg = Join-Path $env:RUNNER_TEMP 'pkg'
+          Expand-Archive -LiteralPath $asset.FullName -DestinationPath $pkg -Force
+          $dir = Join-Path $env:RUNNER_TEMP 'cloudpan-test'
+          & powershell -ExecutionPolicy Bypass -File (Join-Path $pkg 'install.ps1') -Dir $dir -Port 18999 -AdminPassword 'SmokeTest12345' -NoStart
+          & powershell -ExecutionPolicy Bypass -File (Join-Path $dir 'cloudpanctl.ps1') start
+          $ok = $false
+          for ($i = 0; $i -lt 45; $i++) {
+            try {
+              $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18999/api/site/public' -TimeoutSec 2
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch {}
+            Start-Sleep -Seconds 1
+          }
+          if (-not $ok) {
+            $log = Join-Path $dir 'logs\cloudpan.log'
+            if (Test-Path $log) { Get-Content $log -Tail 80 }
+            throw 'Windows smoke start failed'
+          }
+          $base = 'http://127.0.0.1:18999'
+          $login = Invoke-RestMethod -Method Post -Uri "$base/api/auth/login" -ContentType 'application/json' -Body '{"username":"admin","password":"SmokeTest12345"}'
+          $token = $login.data.token
+          $inst = Invoke-RestMethod -Method Post -Uri "$base/api/admin/appstore/install" -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body '{"id":"calculator"}'
+          if ($inst.code -ne 0) { throw "Windows plugin install failed: $($inst | ConvertTo-Json -Depth 6)" }
+          $pver = $inst.data.manifest.version
+          $pbin = Join-Path $dir "data\apps\calculator\$pver\plugin.exe"
+          if (-not (Test-Path $pbin)) { throw "plugin.exe missing: $pbin" }
+          Write-Host "plugin installed: calculator $pver platform=$($inst.data.manifest.platform)"
+          & powershell -ExecutionPolicy Bypass -File (Join-Path $dir 'cloudpanctl.ps1') status
+          & powershell -ExecutionPolicy Bypass -File (Join-Path $dir 'cloudpanctl.ps1') stop
+          Write-Host "smoke OK: $($asset.Name)"
+
+  publish-release:
+    needs: [build, smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download workflow artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: cloudpan-release-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Create release if missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "${{ github.repository }}" --title "CloudPan $TAG" --generate-notes
+          fi
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          files=$(find dist -maxdepth 1 -type f | sort)
+          echo "$files"
+          echo "$files" | xargs gh release upload "$TAG" -R "${{ github.repository }}" --clobber
+
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" -R "${{ github.repository }}" --json assets --jq '.assets[].name' | sort | tee /tmp/assets.txt
+          for expect in cloudpan-linux-amd64-${TAG}.tar.gz cloudpan-linux-arm64-${TAG}.tar.gz cloudpan-darwin-amd64-${TAG}.tar.gz cloudpan-darwin-arm64-${TAG}.tar.gz cloudpan-windows-amd64-${TAG}.zip SHA256SUMS; do
+            grep -Fxq "$expect" /tmp/assets.txt || { echo "missing release asset: $expect" >&2; exit 1; }
+          done

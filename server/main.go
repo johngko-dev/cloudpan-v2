@@ -7,8 +7,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -140,9 +142,18 @@ func main() {
 	handler.RegisterS3(r, site)
 	web.Register(r)
 
-	// 显式监听器（而非 r.Run）：系统更新自重启（syscall.Exec）继承 FD 表，
+	// 显式监听器（而非 r.Run）：系统更新自重启（Unix exec / Windows 新进程）需要先释放端口，
 	// 若不先释放端口，新进程绑定同端口会 EADDRINUSE；update 流程持有引用以便关闭
 	ln, err := net.Listen("tcp", ":"+cfg.Port)
+	if err != nil && strings.TrimSpace(os.Getenv("CP_UPDATE_RESTART")) == "1" {
+		// Windows 在线更新：旧进程退出需要时间，新进程短暂重试绑定同一端口。
+		for i := 0; i < 40; i++ {
+			time.Sleep(150 * time.Millisecond)
+			if ln, err = net.Listen("tcp", ":"+cfg.Port); err == nil {
+				break
+			}
+		}
+	}
 	if err != nil {
 		log.Fatalf("监听 :%s 失败: %v", cfg.Port, err)
 	}
@@ -151,12 +162,22 @@ func main() {
 	// 读侧超时：卡住不传 body 的分片连接会无限占用 goroutine/FD/已创建的分片文件
 	// （慢速上传 4MB 分片远小于 30min，正常流量不受影响）。
 	// 不设 WriteTimeout：SSE/通知长连接会被误杀。
-	if err := (&http.Server{
+	srv := &http.Server{
 		Handler:           r,
 		ReadHeaderTimeout: 30 * time.Second,
 		ReadTimeout:       30 * time.Minute,
 		IdleTimeout:       5 * time.Minute,
-	}).Serve(ln); err != nil {
+	}
+	// SIGTERM/SIGINT 优雅退出：先回收插件子进程，再关闭 HTTP 服务，避免停止/卸载后残留插件进程。
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		log.Printf("[CloudPan] 收到退出信号，正在停止插件进程…")
+		appstore.Default.StopAllPlugins()
+		_ = srv.Close()
+	}()
+	if err := srv.Serve(ln); err != nil {
 		if errors.Is(err, net.ErrClosed) {
 			// 系统更新自重启：更新流程 exec 前会关闭监听器，此时主流程退出，
 			// 睡一段时间给 exec 留出接管时间（exec 成功后本进程已不存在，睡眠无副作用）

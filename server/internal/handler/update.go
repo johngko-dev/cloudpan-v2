@@ -11,9 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -31,11 +31,11 @@ var Version = "dev"
 //
 // 两种来源（站点设置）：
 //   - GitHub 仓库模式（默认）：update_repo=owner/repo（默认 johngko-dev/cloudpan-v2） → api.github.com 拉 latest release，
-//     自动挑选 linux 资产；update_proxy 可选下载前缀（如 https://ghproxy.com/ 或自建镜像）
+//     按当前 GOOS/GOARCH 自动挑选对应平台资产；update_proxy 可选下载前缀（如 https://ghproxy.com/ 或自建镜像）
 //   - 直链模式：update_url 直接指向二进制/压缩包，update_version 填版本号（可选）
 //
 // 更新流程：下载（进度/速度）→ 解包（.tar.gz/.zip，裸二进制直用）→ 备份旧二进制 →
-// 原子替换 → syscall.Exec 自重启（继承 nohup 的重定向日志与运行目录，服务不中断配置）。
+// 原子替换 → 平台自重启（Unix exec 原地接管；Windows 启动新进程后退出，环境变量让新进程短暂重试绑定端口）。
 
 type UpdateHandler struct{ Site *SiteHandler }
 
@@ -46,6 +46,63 @@ type releaseInfo struct {
 	URL     string `json:"url"`
 	Size    int64  `json:"size"`
 	Mode    string `json:"mode"` // github | direct
+}
+
+type releaseAsset struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	URL  string `json:"browser_download_url"`
+}
+
+// pickReleaseAsset 按 GOOS/GOARCH 从 Release 资产中选择当前平台的可执行包。
+// 命名约定：cloudpan-<os>-<arch>-v<ver>.<tar.gz|zip>；例如 linux-amd64、darwin-arm64、windows-amd64。
+func pickReleaseAsset(goos, goarch string, assets []releaseAsset) (releaseAsset, error) {
+	osTok := strings.ToLower(strings.TrimSpace(goos))
+	arch := strings.ToLower(strings.TrimSpace(goarch))
+	archTokens := []string{arch}
+	switch arch {
+	case "amd64":
+		archTokens = []string{"amd64", "x86_64", "x64"}
+	case "arm64":
+		archTokens = []string{"arm64", "aarch64"}
+	case "386":
+		archTokens = []string{"386", "i386", "x86"}
+	}
+	allArchTokens := []string{"amd64", "x86_64", "x64", "arm64", "aarch64", "386", "i386", "x86", "armv7"}
+	containsAny := func(n string, toks []string) bool {
+		for _, t := range toks {
+			if strings.Contains(n, t) {
+				return true
+			}
+		}
+		return false
+	}
+	matchArch := func(n string) bool { return containsAny(n, archTokens) }
+	// 先精确匹配 OS + ARCH；仅当资产名未标注任何架构时，才放宽为仅匹配 OS（兼容历史通用命名）
+	var osOnly *releaseAsset
+	for i := range assets {
+		n := strings.ToLower(assets[i].Name)
+		if n == "sha256sums" || strings.HasSuffix(n, ".sha256") || strings.HasSuffix(n, ".txt") || strings.HasSuffix(n, ".sig") {
+			continue
+		}
+		if !strings.Contains(n, osTok) {
+			continue
+		}
+		if matchArch(n) {
+			return assets[i], nil
+		}
+		if osOnly == nil && !containsAny(n, allArchTokens) {
+			osOnly = &assets[i]
+		}
+	}
+	if osOnly != nil {
+		return *osOnly, nil
+	}
+	names := make([]string, 0, len(assets))
+	for _, a := range assets {
+		names = append(names, a.Name)
+	}
+	return releaseAsset{}, fmt.Errorf("未提供当前平台 %s/%s 的二进制资产（现有资产：%s）", goos, goarch, strings.Join(names, ", "))
 }
 
 var upState = struct {
@@ -169,14 +226,10 @@ func (h *UpdateHandler) latestRelease(s map[string]string) (*releaseInfo, error)
 		return nil, fmt.Errorf("GitHub API 返回 %d", resp.StatusCode)
 	}
 	var rel struct {
-		TagName string `json:"tag_name"`
-		Name    string `json:"name"`
-		Body    string `json:"body"`
-		Assets  []struct {
-			Name string `json:"name"`
-			Size int64  `json:"size"`
-			URL  string `json:"browser_download_url"`
-		} `json:"assets"`
+		TagName string         `json:"tag_name"`
+		Name    string         `json:"name"`
+		Body    string         `json:"body"`
+		Assets  []releaseAsset `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&rel); err != nil {
 		return nil, fmt.Errorf("解析 release 失败: %w", err)
@@ -184,22 +237,10 @@ func (h *UpdateHandler) latestRelease(s map[string]string) (*releaseInfo, error)
 	if len(rel.Assets) == 0 {
 		return nil, fmt.Errorf("release %s 没有可下载资产", rel.TagName)
 	}
-	// 资产挑选：linux+amd64 > linux > 第一个
-	pick := rel.Assets[0]
-	for _, a := range rel.Assets {
-		n := strings.ToLower(a.Name)
-		if strings.Contains(n, "linux") && (strings.Contains(n, "amd64") || strings.Contains(n, "x86_64")) {
-			pick = a
-			break
-		}
-	}
-	if pick.Name == rel.Assets[0].Name {
-		for _, a := range rel.Assets {
-			if strings.Contains(strings.ToLower(a.Name), "linux") {
-				pick = a
-				break
-			}
-		}
+	// 资产挑选：严格按当前运行平台（GOOS + GOARCH）选择，避免跨平台错装。
+	pick, err := pickReleaseAsset(runtime.GOOS, runtime.GOARCH, rel.Assets)
+	if err != nil {
+		return nil, fmt.Errorf("release %s：%w", rel.TagName, err)
 	}
 	dlURL := pick.URL
 	if p := strings.TrimRight(strings.TrimSpace(s["update_proxy"]), "/"); p != "" {
@@ -277,7 +318,7 @@ func (h *UpdateHandler) Start(c *gin.Context) {
 		model.DB.Create(&log)
 		upSet("replacing", "正在重启…")
 		time.Sleep(500) // 让状态/日志落盘
-		if err := selfExec(binPath); err != nil {
+		if err := selfRestart(binPath); err != nil {
 			upSet("error", "替换完成但自重启失败（"+err.Error()+"），请手动重启服务")
 		}
 	}()
@@ -380,26 +421,12 @@ func (h *UpdateHandler) downloadAndReplace(rel *releaseInfo, log *model.UpdateLo
 	}
 	defer os.Remove(bin)
 
-	// ---- 替换：备份旧二进制 → 移入新二进制（cur 在函数开头、改名前已取得）----
-	bak := cur + ".bak"
-	_ = os.Remove(bak)
-	if err := os.Rename(cur, bak); err != nil {
-		return "", fmt.Errorf("备份旧二进制失败（%w）", err)
-	}
-	if err := os.Rename(bin, cur); err != nil {
-		// 回滚
-		_ = os.Rename(bak, cur)
-		_ = os.Remove(bak)
-		return "", fmt.Errorf("替换新二进制失败（%w），已回滚", err)
-	}
-	if err := os.Chmod(cur, 0o755); err != nil {
-		// 回滚：把 .bak（旧二进制）换回 cur
-		_ = os.Remove(cur)
-		_ = os.Rename(bak, cur)
-		return "", fmt.Errorf("设置可执行权限失败（%w），已回滚", err)
+	// ---- 替换：备份旧二进制 → 移入新二进制（平台实现）----
+	if err := replaceRunningBinary(cur, bin); err != nil {
+		return "", err
 	}
 	// 注意：故意保留 .bak——若新二进制启动即崩，旧版本仍在原处可手动恢复；
-	// 下次更新开始时（上方 os.Remove(bak)）才会清掉，至多留一份。
+	// 下次更新开始时才会清掉，至多留一份。
 	return cur, nil
 }
 
@@ -414,7 +441,7 @@ func extractBinary(src, dir, name string) (string, error) {
 	head := make([]byte, 4)
 	n, _ := io.ReadFull(f, head)
 	f.Close()
-	if n == 4 && head[0] == 0x7f && head[1] == 'E' && head[2] == 'L' && head[3] == 'F' {
+	if n >= 2 && isExecutableMagic(head[:n]) {
 		return src, nil
 	}
 	lower := strings.ToLower(name)
@@ -461,7 +488,7 @@ func extractTarGz(src, out string) error {
 			return err
 		}
 		base := filepath.Base(hdr.Name)
-		if hdr.Typeflag == tar.TypeReg && (base == "cloudpan" || strings.HasPrefix(base, "cloudpan-") || strings.HasPrefix(base, "cloudpan_")) && !strings.Contains(base, ".") {
+		if hdr.Typeflag == tar.TypeReg && (isUpdatedBinaryName(base)) && !strings.Contains(base, ".") {
 			of, err := os.Create(out)
 			if err != nil {
 				return err
@@ -485,7 +512,7 @@ func extractZip(src, out string) error {
 	defer r.Close()
 	for _, zf := range r.File {
 		base := filepath.Base(zf.Name)
-		if !zf.FileInfo().IsDir() && (base == "cloudpan" || strings.HasPrefix(base, "cloudpan-") || strings.HasPrefix(base, "cloudpan_")) && !strings.Contains(base, ".") {
+		if !zf.FileInfo().IsDir() && (isUpdatedBinaryName(base)) && !strings.Contains(base, ".") {
 			rc, err := zf.Open()
 			if err != nil {
 				return err
@@ -516,17 +543,31 @@ func SetUpdateListener(l interface{ Close() error }) {
 	updateListener = l
 }
 
-// selfExec 用新二进制原地替换当前进程（继承工作目录/环境变量）。
-// 注意：不能用 os.Executable()——旧二进制已被改名，/proc/self/exe 指向已删除的
-// inode，exec 会报 "no such file or directory"；必须显式传替换后的新二进制路径。
-func selfExec(path string) error {
-	if updateListener != nil {
-		_ = updateListener.Close()
+// isExecutableMagic 识别 ELF / PE / Mach-O 可执行文件魔数，跨平台更新包校验不再写死 ELF。
+func isExecutableMagic(head []byte) bool {
+	if len(head) >= 4 && head[0] == 0x7f && head[1] == 'E' && head[2] == 'L' && head[3] == 'F' {
+		return true
 	}
-	if err := syscall.Exec(path, os.Args, os.Environ()); err != nil {
-		return err
+	if len(head) >= 2 && head[0] == 'M' && head[1] == 'Z' { // Windows PE/COFF
+		return true
 	}
-	return nil
+	if len(head) >= 4 {
+		switch string(head[:4]) {
+		case "\xfe\xed\xfa\xce", "\xfe\xed\xfa\xcf", "\xce\xfa\xed\xfe", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe":
+			return true // Mach-O 32/64 大小端与通用二进制
+		}
+	}
+	return false
+}
+
+func isUpdatedBinaryName(base string) bool {
+	if base == "cloudpan" || base == "cloudpan.exe" {
+		return true
+	}
+	if (strings.HasPrefix(base, "cloudpan-") || strings.HasPrefix(base, "cloudpan_")) && !strings.Contains(base, ".") {
+		return true
+	}
+	return false
 }
 
 func httpHeadSize(u string) (int64, error) {

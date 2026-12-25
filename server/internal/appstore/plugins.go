@@ -73,7 +73,7 @@ func (s *Service) pluginPIDPath(id string) string {
 	return filepath.Join(s.pluginRunDir(), id+".pid")
 }
 
-// killStalePluginProc 清理上次核心进程异常退出后仍存活的同 ID 插件过程（PID 文件 + cmdline 校验，避免误杀）。
+// killStalePluginProc 清理上次核心进程异常退出后仍存活的同 ID 插件过程（PID 文件 + 进程镜像/命令行校验，避免误杀）。
 func (s *Service) killStalePluginProc(id string) {
 	raw, err := os.ReadFile(s.pluginPIDPath(id))
 	if err != nil {
@@ -83,19 +83,15 @@ func (s *Service) killStalePluginProc(id string) {
 	if err != nil || pid <= 1 || pid == os.Getpid() {
 		return
 	}
-	cmdline, rerr := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
-	if rerr == nil {
-		line := strings.ReplaceAll(string(cmdline), "\x00", " ")
-		if !strings.Contains(line, "/data/apps/"+id+"/") || !strings.Contains(line, "--app-id "+id) {
-			_ = os.Remove(s.pluginPIDPath(id))
-			return
-		}
+	if !stalePluginCommandMatches(pid, id) {
+		_ = os.Remove(s.pluginPIDPath(id))
+		return
 	}
 	_ = syscallKill(pid)
 	_ = os.Remove(s.pluginPIDPath(id))
 }
 func (s *Service) pluginBinary(id, version string) string {
-	return filepath.Join(s.AppDir(id, version), "plugin")
+	return filepath.Join(s.AppDir(id, version), pluginExecutableName())
 }
 
 func (p *pluginProc) Socket() string { return p.sock }
@@ -169,7 +165,7 @@ func (s *Service) startPluginProc(id, version string) (*pluginProc, error) {
 	cmd.Dir = dataDir
 	cmd.Stdout = logf
 	cmd.Stderr = logf
-	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=" + dataDir, "TMPDIR=" + dataDir}
+	cmd.Env = pluginProcessEnv(dataDir)
 	cmd.SysProcAttr = pluginSysProcAttr()
 	if err := cmd.Start(); err != nil {
 		logf.Close()
@@ -191,7 +187,8 @@ func (s *Service) startPluginProc(id, version string) (*pluginProc, error) {
 			lastErr = fmt.Errorf("插件进程提前退出: %s", tailFile(logPath, 400))
 			break
 		}
-		if st, err := os.Stat(sock); err == nil && st.Mode()&os.ModeSocket != 0 {
+		// Windows 上 Go 的 AF_UNIX 套接字文件不一定带 ModeSocket 位，直接以 HTTP 探活为准
+		if _, err := os.Stat(sock); err == nil {
 			resp, err := client.Get("http://plugin/__cp/health")
 			if err == nil {
 				body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -268,6 +265,16 @@ func (s *Service) CleanupStalePluginProcs() {
 			continue
 		}
 		s.killStalePluginProc(strings.TrimSuffix(e.Name(), ".pid"))
+	}
+}
+
+// StopAllPlugins 核心退出（SIGTERM/SIGINT 或自更新重启）前回收全部插件子进程，避免遗留孤儿进程。
+func (s *Service) StopAllPlugins() {
+	procMu.Lock()
+	defer procMu.Unlock()
+	for id, p := range procs {
+		stopProcLocked(p)
+		delete(procs, id)
 	}
 }
 
@@ -1023,7 +1030,7 @@ func (s *Service) ValidatePluginBinary(bin string, e CatalogEntry) error {
 	sock := filepath.Join(tmpDir, "s.sock")
 	cmd := exec.Command(bin, "--socket", sock, "--app-id", e.ID)
 	cmd.Dir = tmpDir
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + tmpDir, "TMPDIR=" + tmpDir}
+	cmd.Env = pluginProbeEnv(tmpDir)
 	cmd.SysProcAttr = pluginSysProcAttr()
 	var logBuf bytes.Buffer
 	cmd.Stdout = &logBuf
