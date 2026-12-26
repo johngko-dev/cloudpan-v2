@@ -30,7 +30,7 @@ func Register(r *gin.Engine) {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "接口不存在"})
 			return
 		}
-		if isPrivatePath(p) {
+		if isPrivatePath(p) || isOfficialOnlyPath(p) {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "资源不存在"})
 			return
 		}
@@ -49,6 +49,18 @@ func Register(r *gin.Engine) {
 		}
 		index(c, httpFS)
 	})
+}
+
+// isOfficialOnlyPath：官方下载中心与应用商店静态托管只属于母程序；
+// 公开免费版未注册对应路由时直接 404，不能兜底成 SPA 页面（避免误以为公开版也提供官方下载站/商店托管）。
+func isOfficialOnlyPath(p string) bool {
+	lp := strings.ToLower(p)
+	for _, pre := range []string{"/downloads", "/appstore/v1"} {
+		if lp == pre || strings.HasPrefix(lp, pre+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // isPrivatePath 阻止通过 SPA fallback 探测私有目录（插件源码/发布产物/签名私钥/Git）。
