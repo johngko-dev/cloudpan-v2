@@ -677,6 +677,23 @@ html.cp-dragging .wx-widget {
 .dsk-hint { font-size: 11px; color: var(--text-3); margin-left: 4px; }
 
 .cp-brand-logo { width: 40px; height: 40px; border-radius: 10px; object-fit: contain; }
+
+/* 官方母程序登录页右上角「下载中心」入口（仅 edition=official 渲染） */
+a.cp-login-download {
+  position: absolute; top: 22px; right: 26px; z-index: 30;
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 8px 14px; border-radius: 10px;
+  color: #fff; font-size: 13px; line-height: 1; text-decoration: none; white-space: nowrap;
+  background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.24);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  transition: background 150ms, border-color 150ms;
+}
+a.cp-login-download:hover { background: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.36); }
+a.cp-login-download svg { flex: none; }
+@media (max-width: 640px) {
+  a.cp-login-download { top: 14px; right: 14px; padding: 7px 10px; font-size: 12px; }
+}
 /* B10 标签拖出成窗：跟随光标的幽灵标签 */
 .exp-tear-ghost { position: fixed; z-index: 9900; pointer-events: none; padding: 4px 10px; border-radius: 8px;
   font-size: 12px; background: rgba(30,30,40,.8); color: var(--text); border: 1px solid var(--stroke);

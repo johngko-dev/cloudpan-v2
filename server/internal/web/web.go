@@ -84,6 +84,11 @@ func setCacheHeaders(c *gin.Context, name string) {
 		c.Header("Cache-Control", "public, max-age=31536000, immutable")
 		return
 	}
+	// PWA manifest 每次协商校验：移除 window-controls-overlay 后，已安装桌面应用下次启动能尽快切换到标准 standalone 窗口。
+	if name == "manifest.json" {
+		c.Header("Cache-Control", "no-cache")
+		return
+	}
 	switch {
 	case strings.HasPrefix(name, "fonts/"), strings.HasPrefix(name, "vendor/"),
 		strings.HasPrefix(name, "icons/"), strings.HasPrefix(name, "wallpapers/"),

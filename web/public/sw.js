@@ -12,7 +12,7 @@
 
 const SW_VERSION = '__CP_SW_VERSION__'
 const CACHE = 'cp-static-' + SW_VERSION
-const PRECACHE = ['/', '/index.html', '/manifest.json', '/icons/pwa/icon-192.png', '/icons/pwa/icon-512.png', '/icons/pwa/maskable-512.png']
+const PRECACHE = ['/', '/index.html', '/icons/pwa/icon-192.png', '/icons/pwa/icon-512.png', '/icons/pwa/maskable-512.png']
 const MAX_RUNTIME_ENTRIES = 260
 const DB_NAME = 'cp_share'
 const STORE = 'queue'
@@ -44,7 +44,7 @@ self.addEventListener('message', (event) => {
 
 function isBypass(url) {
   const p = url.pathname
-  return p === '/sw.js' || p.startsWith('/api/') || p === '/api' || p.startsWith('/dav') || p === '/share-target'
+  return p === '/sw.js' || p === '/manifest.json' || p.startsWith('/api/') || p === '/api' || p.startsWith('/dav') || p === '/share-target'
     || p.startsWith('/downloads/') || p.startsWith('/uploads/')
 }
 
@@ -52,7 +52,6 @@ function isCacheableAsset(url, request) {
   const p = url.pathname
   if (p.startsWith('/assets/')) return true
   if (p.startsWith('/icons/') || p.startsWith('/fonts/') || p.startsWith('/wallpapers/')) return true
-  if (p === '/manifest.json') return true
   const d = request.destination
   return d === 'style' || d === 'script' || d === 'font' || d === 'image'
 }

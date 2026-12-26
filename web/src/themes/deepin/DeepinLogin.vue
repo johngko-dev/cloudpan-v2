@@ -1,6 +1,10 @@
 <template>
   <!-- DDE 25 登录：左 40% 大时钟 / 右 60% 用户区 / 右下圆形按钮 / 左下 logo -->
   <div class="login-screen" :class="wallpaperClass(session.wallpaper)">
+    <a v-if="session.site.edition === 'official'" class="cp-login-download" href="https://yun.johngko.com/downloads/" target="_blank" rel="noopener noreferrer" title="下载客户端与桌面程序">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+      <span>下载中心</span>
+    </a>
     <div class="dde-login-clock">
       <div class="t">{{ clock }}</div>
       <div class="d">{{ dateStr }}</div>

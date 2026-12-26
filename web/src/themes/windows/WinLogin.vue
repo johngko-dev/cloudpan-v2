@@ -2,6 +2,10 @@
   <!-- #loginback：壁纸 + 大时钟 + 居中账号区；账号登录为主入口（大选项卡切 账号/游客）；
        成功后 #login-welc（转环+欢迎）→ .close（整体压暗）→ 淡出进桌面 -->
   <div class="w12-login" :class="wallpaperClass(session.wallpaper)" :style="{ backgroundColor: 'transparent' }">
+    <a v-if="session.site.edition === 'official'" class="cp-login-download" href="https://yun.johngko.com/downloads/" target="_blank" rel="noopener noreferrer" title="下载客户端与桌面程序">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+      <span>下载中心</span>
+    </a>
     <div class="w12-login-clock">
       <div class="t">{{ clock }}</div>
       <div class="d">{{ dateStr }}</div>

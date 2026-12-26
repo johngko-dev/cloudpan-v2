@@ -2,6 +2,10 @@
   <!-- 真实 macOS 登录：壁纸上直接放 大时钟 + 头像 + 胶囊输入（无卡片）。
        默认游客登录（不暴露任何账号名）；「使用账号登录」切换账号密码模式 -->
   <div class="login-screen mac-login" :class="wallpaperClass(session.wallpaper)">
+    <a v-if="session.site.edition === 'official'" class="cp-login-download" href="https://yun.johngko.com/downloads/" target="_blank" rel="noopener noreferrer" title="下载客户端与桌面程序">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+      <span>下载中心</span>
+    </a>
     <div class="mac-clock">
       <div class="t">{{ clock }}</div>
       <div class="d">{{ dateStr }}</div>

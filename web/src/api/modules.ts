@@ -220,7 +220,7 @@ export const clipApi = {
 }
 
 export const siteApi = {
-  publicInfo: () => get<{ siteName: string; registerOpen: boolean; needInviteCode: boolean; officeConfigured: boolean; announcement: string; guestLogin: boolean; theme: string; demoShare: string; standaloneApps: boolean; totpEnforce?: boolean; s3Enabled?: boolean; wallpaperCatalog: { name: string; url: string }[]; brandLogo?: string }>('/site/public')
+  publicInfo: () => get<{ siteName: string; registerOpen: boolean; needInviteCode: boolean; officeConfigured: boolean; announcement: string; guestLogin: boolean; theme: string; demoShare: string; standaloneApps: boolean; totpEnforce?: boolean; s3Enabled?: boolean; wallpaperCatalog: { name: string; url: string }[]; brandLogo?: string; edition?: string; version?: string }>('/site/public')
 }
 
 // 在线 Office：实时协作「正在编辑」状态
