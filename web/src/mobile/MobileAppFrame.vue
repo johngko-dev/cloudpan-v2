@@ -21,6 +21,7 @@
         :props="win.props || {}"
         @back="$emit('back')"
         @changed="$emit('changed')"
+        @open="openFromCenter"
       />
     </div>
   </div>
