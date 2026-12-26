@@ -26,7 +26,7 @@
         @contextmenu.prevent="onDown(a)"
       >
         <span class="ms-app-icon" :style="iconTint(a)"><AppIcon :name="a.icon" :size="30" /></span>
-        <span class="ms-app-name">{{ a.name }}</span>
+        <span class="ms-app-name">{{ mobileAppLabel(a.id, a.name) }}</span>
         <span v-if="badge(a.id)" class="ms-badge">{{ badge(a.id) }}</span>
       </button>
       <button v-if="!orderedApps.length" class="ms-empty-add" @click="$emit('drawer')">
@@ -36,7 +36,7 @@
 
     <div v-if="menuApp" class="ms-sheet-mask" @click.self="menuApp = null">
       <div class="ms-sheet">
-        <div class="ms-sheet-title">{{ menuApp.name }}</div>
+        <div class="ms-sheet-title">{{ mobileAppLabel(menuApp.id, menuApp.name) }}</div>
         <p class="ms-sheet-desc">{{ menuApp.summary || (menuApp.feature ? 'CloudPan 核心应用' : '来自 CloudPan 应用中心') }}</p>
         <button @click="act('open')">打开应用</button>
         <button @click="act('pin')">移到最前</button>
@@ -52,6 +52,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useSession } from '../stores/session'
 import type { AppDef } from '../stores/apps'
+import { mobileAppLabel } from './registry'
 
 const props = defineProps<{ apps: AppDef[]; order: string[]; updates?: string[] }>()
 const emit = defineEmits<{ (e: 'open', app: AppDef): void; (e: 'drawer'): void; (e: 'control'): void; (e: 'pin', app: AppDef): void; (e: 'manage'): void; (e: 'blank'): void }>()

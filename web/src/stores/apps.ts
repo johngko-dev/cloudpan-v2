@@ -31,6 +31,7 @@ export interface AppDef {
   /** 商店包支持的设备；缺省 desktop，与后端 normalize 规则一致 */
   devices?: ('desktop' | 'mobile')[]
   mobileEntry?: string
+  mobilePortrait?: boolean
 }
 
 /** 手机云手机桌面可显示的核心应用（桌面重应用不进入手机端） */
@@ -72,7 +73,8 @@ function packageToDef(p: InstalledPackage): AppDef {
     multi: !!w.multi, heavy: !!w.heavy, unmountOnMinimize: !!w.unmountOnMinimize,
     version: p.version || m.version, summary: m.summary, package: true, privileged: !!p.privileged,
     devices: Array.isArray(m.devices) && m.devices.length ? m.devices : ['desktop'],
-    mobileEntry: m.mobileEntry || undefined
+    mobileEntry: m.mobileEntry || undefined,
+    mobilePortrait: m.mobilePortrait === true
   }
 }
 
@@ -105,7 +107,7 @@ export function visibleApps(device: 'desktop' | 'mobile' = 'desktop') {
   }
   if (device === 'mobile') {
     list = list.filter(a => {
-      if (a.package) return (a.devices || ['desktop']).includes('mobile')
+      if (a.package) return (a.devices || ['desktop']).includes('mobile') && !!a.mobileEntry && a.mobilePortrait === true
       return MOBILE_CORE_IDS.has(a.id)
     })
   } else {

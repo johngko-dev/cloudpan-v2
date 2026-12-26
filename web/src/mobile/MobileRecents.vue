@@ -24,7 +24,8 @@
 <script setup lang="ts">
 import AppIcon from '../components/AppIcon.vue'
 import { appDef } from '../stores/apps'
+import { mobileAppLabel } from './registry'
 defineProps<{ wins: { id: number; app: string; title: string; icon?: string }[] }>()
 defineEmits<{ (e: 'close'): void; (e: 'focus', id: number): void; (e: 'closeWin', id: number): void; (e: 'clearAll'): void; (e: 'home'): void }>()
-function appName(id: string) { return appDef(id)?.name || id }
+function appName(id: string) { return mobileAppLabel(id, appDef(id)?.name || id) }
 </script>

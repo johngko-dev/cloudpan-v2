@@ -1,3 +1,4 @@
+@import "./files/mobile-apps.css";
 /* CloudPan 手机云桌面（独立 MobileShell）—— 参考 HarmonyOS 简洁圆角卡片风格，全部自研样式 */
 .ms-root {
   --ms-ink: #f6f8ff;
@@ -197,3 +198,13 @@
   .ms-root { left: 50%; right: auto; width: min(100vw, 520px); transform: translateX(-50%); border-left: 1px solid rgba(255,255,255,.1); border-right: 1px solid rgba(255,255,255,.1); box-shadow: 0 0 60px rgba(0,0,0,.35); }
   .ms-drawer-mask, .ms-cc-mask, .ms-recents-mask, .ms-sheet-mask { position: fixed; left: 50%; width: min(100vw, 520px); right: auto; transform: translateX(-50%); }
 }
+
+
+/* 移动端独立核心应用全屏容器（自带页头，不套桌面窗口皮肤） */
+.maf-root.maf-standalone { margin-top: 0; border-radius: 0; box-shadow: none; background: var(--mf-bg, #f2f5fb); }
+.maf-standalone .maf-body { overflow: hidden; background: transparent; }
+.maf-blocked { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 28px; text-align: center; color: var(--mf-ink, #142039); background: var(--mf-bg, #f2f5fb); font-family: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+.maf-blocked-ico { width: 66px; height: 66px; border-radius: 22px; display: grid; place-items: center; background: var(--mf-accent-soft, #eaf1ff); color: var(--mf-accent, #3e7bf6); }
+.maf-blocked b { font-size: 17px; font-weight: 760; }
+.maf-blocked p { margin: 0; max-width: 280px; color: var(--mf-muted, #6f7b93); font-size: 12.5px; line-height: 1.65; }
+.maf-blocked button { margin-top: 8px; height: 42px; padding: 0 24px; border: 0; border-radius: 14px; background: var(--mf-accent, #3e7bf6); color: #fff; font: inherit; font-size: 13.5px; font-weight: 650; }

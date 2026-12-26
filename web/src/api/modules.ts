@@ -252,6 +252,14 @@ export const notifyApi = {
 }
 
 export const fsApi = {
+  /** 文件内联原流地址（图片/视频/音频/PDF 预览用，支持 Range 与 inline 展示） */
+  rawUrl: (policyId: number, path: string, params: Record<string, string> = {}) => {
+    const q = new URLSearchParams({ policyId: String(policyId), path, t: getToken() || '' })
+    for (const [k, v] of Object.entries(params)) q.set(k, v)
+    return `/api/fs/raw?${q.toString()}`
+  },
+  thumbUrl: (policyId: number, path: string) => fsApi.rawUrl(policyId, path, { thumb: '1' }),
+  coverUrl: (policyId: number, path: string) => fsApi.rawUrl(policyId, path, { cover: '1' }),
   policies: () => get<Policy[]>('/policies'),
   list: (policyId: number, path: string) => get<{ policy: Policy; path: string; items: FileItem[] }>(`/fs/list?policyId=${policyId}&path=${encodeURIComponent(path)}`),
   mkdir: (policyId: number, path: string, name: string) => post('/fs/mkdir', { policyId, path, name }),
@@ -339,6 +347,8 @@ export interface PackageManifest {
   runtime: 'web' | 'binary'; entry: string; icon?: string; iconKey?: string; featureKey?: string; window: PackageWindow
   permissions: string[]; fileHandlers?: PackageFileHandler[]; privileged?: boolean; changelog?: string; platform?: string
   devices?: ('desktop' | 'mobile')[]; mobileEntry?: string
+  /** 已完成手机竖屏适配验收，可进入手机应用中心 */
+  mobilePortrait?: boolean
   configSchema?: ConfigSchema
 }
 export interface InstalledPackage { appId: string; version: string; enabled: boolean; manifest: PackageManifest; privileged: boolean; allowed: boolean }

@@ -72,7 +72,9 @@ type Manifest struct {
 	// Devices 声明应用支持的客户端设备类型：desktop（桌面）/ mobile（手机云手机）。缺省为 desktop。
 	Devices []string `json:"devices,omitempty"`
 	// MobileEntry 可选移动端入口（相对插件包根目录）；缺省时移动端使用 entry。
-	MobileEntry  string        `json:"mobileEntry,omitempty"`
+	MobileEntry string `json:"mobileEntry,omitempty"`
+	// MobilePortrait 表示该应用已完成手机竖屏适配验收，允许进入手机应用中心（必须与 devices 含 mobile、mobileEntry 同时声明）。
+	MobilePortrait bool `json:"mobilePortrait,omitempty"`
 	ConfigSchema *ConfigSchema `json:"configSchema,omitempty"`
 	// Resource 可选插件资源包（大型前端/素材与启动器二进制分离分发）。
 	ResourceURL       string `json:"resourceUrl,omitempty"`
@@ -112,6 +114,7 @@ type CatalogEntry struct {
 	Platform          string                     `json:"platform,omitempty"`
 	Devices           []string                   `json:"devices,omitempty"`
 	MobileEntry       string                     `json:"mobileEntry,omitempty"`
+	MobilePortrait    bool                       `json:"mobilePortrait,omitempty"`
 	ConfigSchema      *ConfigSchema              `json:"configSchema,omitempty"`
 	Platforms         map[string]PlatformPackage `json:"platforms,omitempty"`
 	PackageURL        string                     `json:"packageUrl"`
@@ -135,7 +138,7 @@ func (e CatalogEntry) Manifest() Manifest {
 	return Manifest{SchemaVersion: 1, ID: e.ID, Name: e.Name, Summary: e.Summary, Version: e.Version, HostAPI: e.HostAPI, MinCore: e.MinCore,
 		Runtime: e.Runtime, Entry: e.Entry, Icon: e.Icon, IconKey: e.IconKey, FeatureKey: e.FeatureKey, Window: e.Window,
 		Permissions: e.Permissions, FileHandlers: e.FileHandlers, Privileged: e.Privileged, Changelog: e.Changelog,
-		Platform: e.Platform, Devices: NormalizeDevices(e.Devices), MobileEntry: e.MobileEntry,
+		Platform: e.Platform, Devices: NormalizeDevices(e.Devices), MobileEntry: e.MobileEntry, MobilePortrait: e.MobilePortrait,
 		ConfigSchema: e.ConfigSchema, ResourceURL: e.ResourceURL, ResourceSize: e.ResourceSize,
 		ResourceSHA256: e.ResourceSHA256, ResourceSignature: e.ResourceSignature}
 }
@@ -262,6 +265,14 @@ func ValidateManifest(m *Manifest) error {
 	if m.MobileEntry != "" {
 		if err := checkRelPath(m.MobileEntry); err != nil {
 			return fmt.Errorf("mobileEntry 路径非法: %w", err)
+		}
+	}
+	if m.MobilePortrait {
+		if !m.SupportsDevice("mobile") {
+			return fmt.Errorf("mobilePortrait 需要 devices 声明 mobile")
+		}
+		if strings.TrimSpace(m.MobileEntry) == "" {
+			return fmt.Errorf("mobilePortrait 需要独立的 mobileEntry（不能直接复用桌面入口）")
 		}
 	}
 	hasRes := m.ResourceURL != "" || m.ResourceSize > 0 || m.ResourceSHA256 != "" || m.ResourceSignature != ""

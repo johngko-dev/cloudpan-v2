@@ -19,10 +19,10 @@
           <span>清理静态缓存</span>
           <em>保留登录</em>
         </button>
-        <button class="ms-cc-tile" @click="desktopLayout">
-          <AppIcon name="explorer" :size="22" />
-          <span>切换桌面布局</span>
-          <em>电脑版界面</em>
+        <button class="ms-cc-tile" @click="openTransfers">
+          <AppIcon name="upload" :size="22" />
+          <span>传输任务</span>
+          <em>{{ transfer.activeCount ? `${transfer.activeCount} 个进行中` : '查看上传队列' }}</em>
         </button>
       </div>
       <div class="ms-cc-account">
@@ -42,10 +42,12 @@
 import { ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import { useSession } from '../stores/session'
-import { useViewport } from '../stores/viewport'
+import { useWindows } from '../stores/windows'
+import { useTransfer } from '../stores/transfer'
 const emit = defineEmits<{ (e: 'close'): void }>()
 const session = useSession()
-const viewport = useViewport()
+const windows = useWindows()
+const transfer = useTransfer()
 const msg = ref('')
 async function clearCache() {
   try {
@@ -57,8 +59,8 @@ async function clearCache() {
   } catch { msg.value = '缓存清理失败，请稍后重试' }
 }
 function refreshPage() { emit('close'); location.reload() }
-async function desktopLayout() {
-  await viewport.setOverride('off')
+function openTransfers() {
+  windows.open('tasks', {}, { title: '传输' })
   emit('close')
 }
 function logout() { emit('close'); session.logout() }

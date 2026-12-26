@@ -46,7 +46,7 @@
       <div class="ms-drawer-grid">
         <button v-for="a in filtered" :key="a.id" class="ms-app" @click="$emit('open', a)">
           <span class="ms-app-icon" :style="iconTint(a)"><AppIcon :name="a.icon" :size="28" /></span>
-          <span class="ms-app-name">{{ a.name }}</span>
+          <span class="ms-app-name">{{ mobileAppLabel(a.id, a.name) }}</span>
           <span v-if="updates?.includes(a.id)" class="ms-badge">新</span>
         </button>
         <div v-if="!filtered.length" class="ms-drawer-empty">
@@ -62,6 +62,7 @@
 import { computed, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import type { AppDef } from '../stores/apps'
+import { mobileAppLabel } from './registry'
 import { useTransfer } from '../stores/transfer'
 
 const props = defineProps<{ apps: AppDef[]; updates?: string[]; initialQuery?: string }>()

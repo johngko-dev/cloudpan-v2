@@ -75,8 +75,9 @@ func (h *SiteHandler) AppStoreApps(c *gin.Context) {
 	dto.OK(c, out)
 }
 
-// MobileAppStoreCatalog GET /api/mobile/appstore/catalog —— 移动云手机应用中心目录（只返回声明支持 mobile 的应用）。
-// 普通用户可查看目录与安装状态，但安装/更新/卸载仍走管理员端点，canInstall 明确告知前端是否有权执行。
+// MobileAppStoreCatalog GET /api/mobile/appstore/catalog —— 手机应用中心目录。
+// 只返回已完成竖屏适配门禁的应用（devices 含 mobile、独立 mobileEntry、mobilePortrait=true）；
+// 管理员可安装/更新，普通成员仅看到已安装且启用的竖屏应用。
 func (h *SiteHandler) MobileAppStoreCatalog(c *gin.Context) {
 	if !appStoreAvailable(c) {
 		return
@@ -95,7 +96,7 @@ func (h *SiteHandler) MobileAppStoreCatalog(c *gin.Context) {
 	out := make([]gin.H, 0, len(cat.Apps))
 	for _, e := range cat.Apps {
 		m := e.Manifest()
-		if !m.SupportsDevice("mobile") {
+		if !m.SupportsDevice("mobile") || !m.MobilePortrait || strings.TrimSpace(m.MobileEntry) == "" {
 			continue
 		}
 		row := gin.H{"entry": e, "installed": false, "installedVersion": "", "enabled": false, "status": appstore.PluginNotInstalled, "statusMessage": "", "updateAvailable": false, "installedVersions": []string{}}

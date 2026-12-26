@@ -6,6 +6,7 @@
     <main class="ms-main">
       <MobileAppFrame
         v-if="activeWin && !home"
+        ref="frameRef"
         :win="activeWin"
         @back="back"
         @home="goHome"
@@ -46,6 +47,7 @@
       @home="recentsOpen = false; goHome()"
     />
     <MobileControlCenter v-if="ccOpen" @close="ccOpen = false" />
+    <div v-if="guardMsg" class="mf-toast" style="position:absolute;z-index:95">{{ guardMsg }}</div>
   </div>
 </template>
 
@@ -58,6 +60,7 @@ import MobileDrawer from './MobileDrawer.vue'
 import MobileRecents from './MobileRecents.vue'
 import MobileControlCenter from './MobileControlCenter.vue'
 import MobileAppFrame from './MobileAppFrame.vue'
+import { canOpenMobileApp } from './registry'
 import { visibleApps, appDef, type AppDef } from '../stores/apps'
 import { useAppState } from '../stores/appstate'
 import { useWindows } from '../stores/windows'
@@ -74,6 +77,9 @@ const recentsOpen = ref(false)
 const ccOpen = ref(false)
 const iconOrder = ref<string[]>([])
 const updates = ref<string[]>([])
+const frameRef = ref<InstanceType<typeof MobileAppFrame> | null>(null)
+const guardMsg = ref('')
+let guardTimer = 0
 let edgeX = 0
 let edgeY = 0
 let edgeAt = 0
@@ -90,7 +96,7 @@ const dockApps = computed(() => {
   const items = ids.map(id => mobileApps.value.find(a => a.id === id)).filter(Boolean) as AppDef[]
   const gallery = mobileApps.value.find(a => a.package && /photo|gallery|album|picasa|相册/i.test(a.id + ' ' + a.name))
   if (gallery && !items.includes(gallery)) items.splice(2, 0, gallery)
-  return items
+  return items.map(a => ({ ...a, name: a.id === 'explorer' || a.id === 'thispc' ? '文件' : a.id === 'tasks' ? '传输' : a.name }))
 })
 const wallpaperStyle = computed(() => {
   const wp = session.wallpaper || ''
@@ -99,18 +105,32 @@ const wallpaperStyle = computed(() => {
 })
 
 function openCenter() { const a = appCenterDef.value; if (a) openApp(a) }
+function showGuard(msg: string) {
+  guardMsg.value = msg
+  if (guardTimer) window.clearTimeout(guardTimer)
+  guardTimer = window.setTimeout(() => { guardMsg.value = '' }, 2400)
+}
 function openApp(a: AppDef | undefined) {
   if (!a) return
   recentsOpen.value = false
   ccOpen.value = false
   if (a.id === 'thispc') a = appDef('explorer') || a
-  windows.open(a.id, a.id === 'explorer' ? { policyId: 0, path: '/' } : {})
+  if (!canOpenMobileApp(a.id, !!a.package)) {
+    showGuard(a.id === 'admin' ? '管理后台请在电脑端操作' : '该应用未适配手机端，请在电脑端使用')
+    return
+  }
+  const title = a.id === 'explorer' || a.id === 'thispc' ? '文件' : a.id === 'tasks' ? '传输' : a.name
+  windows.open(a.id, {}, { title })
   home.value = false
 }
 function goHome() { home.value = true; recentsOpen.value = false }
-function back() {
+async function back() {
   const w = activeWin.value
   if (!w) { goHome(); return }
+  if (w.app !== 'admin' && !home.value) {
+    const handled = await frameRef.value?.handleBack?.()
+    if (handled) return
+  }
   windows.close(w.id, true)
   if (!windows.wins.length) goHome()
   else home.value = false
@@ -132,7 +152,7 @@ function onAppsChanged() {
 async function refreshUpdates() {
   try {
     const c = await appStoreApiCatalog()
-    updates.value = c.filter(r => r.updateAvailable && (r.entry.devices || ['desktop']).includes('mobile')).map(r => r.entry.id)
+    updates.value = c.filter(r => r.updateAvailable && (r.entry.devices || []).includes('mobile') && !!r.entry.mobileEntry && r.entry.mobilePortrait === true).map(r => r.entry.id)
   } catch { /* 忽略：角标非关键路径 */ }
 }
 async function appStoreApiCatalog(): Promise<StoreCatalogRow[]> {
