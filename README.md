@@ -2,7 +2,7 @@
 
 **自托管云盘 + WebOS 云端桌面，一套真正部署在自己服务器上的私有云。**
 
-![Version](https://img.shields.io/badge/version-v2.6.3-2563eb)
+![Version](https://img.shields.io/badge/version-v2.6.4-2563eb)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3-42b883?logo=vue.js&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-22c55e)
