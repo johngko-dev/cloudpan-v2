@@ -353,56 +353,41 @@ CloudPan 的 Windows 12 主题不仅仅是外观模仿，而是提供了完整�
 
 > 只想快速部署？直接使用上方「一键在线安装部署」的一行命令即可。以下为源码开发/自托管方式。
 
-### Linux / macOS（源码方式，一条脚本全托管）
+### Linux / macOS（源码方式）
 
 ```bash
-./start.sh install    # 初次安装向导：依赖 → 运行配置 → 数据库(可自动建库) → 管理员账号 → 构建 → 启动
-bash start.sh         # 无参数运行进入数字菜单（启动/停止/重启/构建/日志/配置/初始化全都能点选）
+# 源码版一键在线安装（下载 Release 源码包并校验 SHA256，本机构建后启动）
+curl -fsSL https://raw.githubusercontent.com/johngko-dev/cloudpan-v2/main/install.sh | bash -s -- --source
+
+# 或下载 cloudpan-source-vX.Y.Z.tar.gz 解压后本地构建并安装
+bash build.sh
+bash install.sh --source --dir /opt/cloudpan --port 18322
 ```
 
-常用管理命令：
+首次构建需要 Go（版本按 `server/go.mod` 自动匹配）与 Node.js 18+。安装完成后由 `cloudpanctl` 管理服务：
 
 ```bash
-./start.sh status        # 运行状态（端口/健康/数据库）
-./start.sh log 100       # 看日志
-./start.sh build         # 重新构建（前端 + 嵌入 + 后端）
-./start.sh restart       # 重启
-./start.sh admin         # 修改管理员账号（交互式改用户名/密码，可只改一项）
-./start.sh init          # 一键恢复出厂（自动先备份再清空，需 y/n 确认，随后可自定义管理员账号）
-./start.sh test-db       # 测试 MySQL 连接（库不存在会自动创建）
-./start.sh set db mysql  # 切换数据库等配置项（改 env.local，重启生效）
-./start.sh ensure        # watchdog 健康拉起（cron 每分钟调用）
-./start.sh software --check      # 检查项目所需软件（Go 版本按 server/go.mod 自动匹配；去掉 --check 自动安装）
-./start.sh deps          # 安装项目依赖（核心 web/Go + 私有插件 Go/npm）
-./start.sh config        # 查看配置
-./start.sh reset-admin <新密码>  # 重置管理员密码
-
-# 插件制作与应用中心（作者母程序；公开核心无 private/ 时自动跳过）
-./start.sh plugin-list              # 查看 28 个插件的构建与上架状态
-./start.sh plugin-build [all|id...] # 一键构建插件单文件二进制
-./start.sh plugin-publish [all|id...] # 打包资源包、签名并更新官方商店 catalog
-./start.sh plugin-release [all|id...] # 构建 + 签名发布一步完成
-./start.sh appstore refresh         # 刷新母程序应用中心目录
-./start.sh appstore update [all|id...] # 刷新并增量安装/升级插件到母程序（已最新自动跳过，--force 强制重装）
-./start.sh pipeline                 # 一键全流程：软件→依赖→核心构建→全部插件发布→重启→更新应用中心
+cloudpanctl start | stop | restart | status | logs
+cloudpanctl upgrade                 # 在线更新（自动识别二进制版/源码版）
+bash build.sh                       # 源码版手动重新构建
 ```
 
-- 运行配置存放在 `env.local`（含数据库密码，已被 .gitignore 排除，绝不提交）：安装向导会自动生成，也可手动 `cp env.example env.local` 后修改；模板里每项都有注释（端口 / 数据目录 / SQLite 或 MySQL / 管理员账号 / 反代网段等）
-- **管理员账号**：初始化时可自定义用户名和密码（密码至少 8 位，也可以选择随机生成）；未自定义时用户名 `admin`、密码随机生成**仅在启动日志打印一次**，登录后请立即修改；`./start.sh admin` 随时可改用户名或密码（修改后所有登录会话失效）
+- 运行配置存放在 `env.local`（含数据库密码，已被 .gitignore 排除，绝不提交）：安装脚本会自动生成，也可手动 `cp env.example env.local` 后修改；模板里每项都有注释（端口 / 数据目录 / SQLite 或 MySQL / 管理员账号 / 反代网段等）
+- **管理员账号**：安装时可传 `--admin-user` / `--admin-password`（密码至少 8 位）；未指定密码时随机生成并仅在安装输出中显示一次，登录后请立即修改
 - 默认端口 `18322`（`CP_PORT` 修改）；数据目录默认 `server/data/`（`CP_DATA` 重定向），上传的文件全在这里，请定期备份
 - 首次使用：管理员登录 → 管理控制台 → 存储策略 → 挂载/调整磁盘，桌面「此电脑」即出现对应盘符
-- **服务器运维与迁移**：Linux root 可用 `install.sh` 安装为 systemd 服务，已安装 systemd 单元时 `cloudpanctl start|stop|restart|status` 自动改用 `systemctl` 管理；迁移或重装前请备份 `env.local`、`server/data/`（数据库、密钥、上传文件）以及 `logs/`，恢复到同版本安装目录后启动即可。
+- **服务器运维与迁移**：Linux root 用 `install.sh` 安装为 systemd 服务（macOS 为 launchd），由 `cloudpanctl` 管理；迁移或重装前请备份 `env.local`、`server/data/`（数据库、密钥、上传文件）以及 `logs/`。作者母程序专用的私有开发与插件发布脚本（`private/`、私有 `start.sh`）不随公开仓库分发
 
 ### Windows
 
 推荐使用上方「一键在线安装部署」的 PowerShell 命令（二进制版或源码版）。直接在仓库中开发构建时：
 
-```bat
-build.bat      :: 构建前端并嵌入，产出 server\cloudpan.exe
-start.bat      :: 启动，浏览器访问 http://localhost:18322
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1   # 构建前端并嵌入，产出 server\cloudpan.exe
+.\cloudpanctl.ps1 start                              # 启动（安装后也可用 cloudpanctl.ps1 管理服务）
 ```
 
-配置用系统环境变量（变量名与 `env.example` 相同，如 `CP_PORT`、`CP_DATA`、`CP_DB`），或使用 WSL / Git Bash 走 `./start.sh install` 向导。本地一键部署也可执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`（源码版加 `-Source`），安装后使用 `cloudpanctl.ps1 start|stop|status|logs|restart|uninstall` 管理。
+配置用系统环境变量（变量名与 `env.example` 相同，如 `CP_PORT`、`CP_DATA`、`CP_DB`）。本地一键部署执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`（源码版加 `-Source`），安装后使用 `cloudpanctl.ps1 start|stop|status|logs|restart|upgrade|uninstall` 管理。
 
 **开发模式**
 
@@ -426,10 +411,9 @@ cd web && npm run lint                 # ESLint
 
 ```
 cloudpan/
-├── AGENTS.md  LICENSE(MIT)  README.md  .gitignore
-├── build.sh / build.bat        # 对账脚本→npm build→嵌入 dist→go build -s -w（Version 注入 git short hash）
-├── start.sh / start.bat        # start.sh 唯一启动入口：menu/install/build/start[--build]/stop/restart/
-│                               #   status/ensure/log/deps/config/set/test-db/admin[/新密码]/init/reset-admin/help
+├── LICENSE(MIT)  README.md  .gitignore
+├── build.sh / build.ps1        # 对账脚本→npm build→嵌入 dist→go build -s -w（Version 注入）
+├── install.sh / install.ps1    # 公开一键安装（二进制版/源码版），生成 env.local、cloudpan.meta 与管理脚本
 ├── env.example                 # 模板→env.local（gitignore，绝不提交）
 ├── docs/                       # screenshots（README 演示截图）/ videos（演示视频）/ superpowers
 ├── server/
@@ -529,7 +513,7 @@ Nginx 参考：`location / { proxy_pass http://127.0.0.1:18322; proxy_set_header
 - **游客 TTL**：24h 临时工作区，写白名单 default-deny
 - **收集分享上限**：单文件 2GB、会话配额预检、IP 限速
 - **dlink 限速**：20MB/s
-- 备份建议：SQLite 部署定期备份 `server/data/`（数据库与上传文件同目录）；MySQL 部署用 `mysqldump` 备库 + 备份 `CP_DATA` 上传文件目录；`./start.sh init` 恢复出厂时会自动先备份这两者再清空
+- 备份建议：SQLite 部署定期备份 `server/data/`（数据库与上传文件同目录）；MySQL 部署用 `mysqldump` 备库 + 备份 `CP_DATA` 上传文件目录；重装或重置前请先手动备份这两者
 
 ## 云盘接入与扫码绑定教程
 
