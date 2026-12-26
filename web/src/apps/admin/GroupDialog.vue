@@ -36,6 +36,15 @@
           </div>
         </div>
       </div>
+      <div class="row">
+        <label>可访问存储策略（不勾选 = 全部允许）</label>
+        <div class="perm-grid">
+          <label v-for="p in policies" :key="p.id" style="display: flex; gap: 6px; align-items: center; font-weight: normal">
+            <input type="checkbox" :checked="groupPolicyIds(editGroup).includes(p.id)" @change="toggleGroupPolicy(p.id, ($event.target as HTMLInputElement).checked)" />
+            <span>{{ p.name }}（{{ p.letter }}:）</span>
+          </label>
+        </div>
+      </div>
       <div class="row"><label>备注</label><input class="input" v-model="editGroup.remark" style="width: 100%" /></div>
       </div>
       <div class="actions">
@@ -47,5 +56,5 @@
 </template>
 
 <script setup lang="ts">
-import { groupShow, editGroup, appDefs, setGroupPerm, saveGroup, savingGroup } from './state'
+import { groupShow, editGroup, appDefs, policies, setGroupPerm, saveGroup, savingGroup, groupPolicyIds, toggleGroupPolicy } from './state'
 </script>

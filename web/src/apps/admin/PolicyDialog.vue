@@ -10,7 +10,6 @@
           <option value="pan123">123云盘（官方开放平台）</option>
           <option value="aliyun">阿里云盘（开放平台）</option>
           <option value="baidu">百度网盘（官方 API，默认只读）</option>
-          <option v-if="editPolicy.type === 'tianyi'" value="tianyi" disabled>天翼云盘（实验性·暂不可用）</option>
         </select>
       </div>
       <div class="row"><label>显示名称</label><input class="input" v-model="editPolicy.name" placeholder="如：我的阿里云盘" style="width: 100%" /></div>
@@ -27,22 +26,22 @@
       </div>
       <template v-if="editPolicy.type === 'pan123'">
         <div class="row"><label>ClientID（123 开放平台）</label><input class="input" v-model="pOpts.client_id" style="width: 100%" /></div>
-        <div class="row"><label>ClientSecret</label><input class="input" v-model="pOpts.client_secret" style="width: 100%" /></div>
+        <div class="row"><label>ClientSecret</label><input class="input" v-model="pOpts.client_secret" :placeholder="secretPh('client_secret')" autocomplete="new-password" style="width: 100%" /></div>
       </template>
       <template v-else-if="editPolicy.type === 'aliyun'">
         <div class="row"><label>ClientID（开放平台应用 ID）</label><input class="input" v-model="pOpts.client_id" style="width: 100%" /></div>
-        <div class="row"><label>ClientSecret</label><input class="input" v-model="pOpts.client_secret" style="width: 100%" /></div>
+        <div class="row"><label>ClientSecret</label><input class="input" v-model="pOpts.client_secret" :placeholder="secretPh('client_secret')" autocomplete="new-password" style="width: 100%" /></div>
         <div class="row">
           <label>refresh_token</label>
-          <div style="display: flex; gap: 8px"><input class="input" v-model="pOpts.refresh_token" placeholder="扫码授权后自动填入，也可手动粘贴" style="flex: 1" /><button class="btn" @click="startAuth()">扫码授权</button></div>
+          <div style="display: flex; gap: 8px"><input class="input" v-model="pOpts.refresh_token" :placeholder="secretPh('refresh_token', '扫码授权后自动保存，也可手动粘贴')" autocomplete="off" style="flex: 1" /><button class="btn" @click="startAuth()">扫码授权</button></div>
         </div>
       </template>
       <template v-else-if="editPolicy.type === 'baidu'">
         <div class="row"><label>AppKey</label><input class="input" v-model="pOpts.client_id" style="width: 100%" /></div>
-        <div class="row"><label>SecretKey</label><input class="input" v-model="pOpts.client_secret" style="width: 100%" /></div>
+        <div class="row"><label>SecretKey</label><input class="input" v-model="pOpts.client_secret" :placeholder="secretPh('client_secret')" autocomplete="new-password" style="width: 100%" /></div>
         <div class="row">
           <label>access_token</label>
-          <div style="display: flex; gap: 8px"><input class="input" v-model="pOpts.access_token" placeholder="扫码授权后自动填入，也可手动粘贴" style="flex: 1" /><button class="btn" @click="startAuth()">扫码授权</button></div>
+          <div style="display: flex; gap: 8px"><input class="input" v-model="pOpts.access_token" :placeholder="secretPh('access_token', '扫码授权后自动保存，也可手动粘贴')" autocomplete="off" style="flex: 1" /><button class="btn" @click="startAuth()">扫码授权</button></div>
         </div>
         <div class="row">
           <label style="display: flex; align-items: center; gap: 8px; cursor: pointer">
@@ -52,7 +51,7 @@
         </div>
       </template>
       <template v-else-if="editPolicy.type === 'tianyi'">
-        <div class="row"><label>网页版 Cookie（实验性）</label><input class="input" v-model="pOpts.cookie" style="width: 100%" /></div>
+        <div class="ac-guide">天翼云盘已停用（历史遗留策略），仅可修改名称、盘符或状态，原配置保持不变。</div>
       </template>
       <!-- 扫码授权面板：二维码 = 厂商授权页地址（带签名 state），手机扫码→授权→厂商重定向回 /api/cloud/callback 自动完成 -->
       <div v-if="qrImg" class="qr-panel">
@@ -88,11 +87,6 @@
           ④ 如需上传文件，需在百度开放平台为应用申请「上传接口白名单」；获批后勾选上方「允许上传」即可
           ⑤ 未获批或未勾选时，挂载为只读模式（查看/下载不受限）
         </template>
-        <template v-else-if="editPolicy.type === 'tianyi'">
-          <b>天翼云盘（实验性·暂不可用）：</b>
-          接口仍处于联调阶段（当前所有操作都会返回“接口联调中”），新建策略已不再提供该类型。
-          此策略为历史遗留，仅保留配置信息；如需使用请先改用其他存储类型。
-        </template>
       </div>
       <div class="actions">
         <button class="btn" @click="closePolicy">取消</button>
@@ -103,5 +97,8 @@
 </template>
 
 <script setup lang="ts">
-import { policyShow, editPolicy, pOpts, authMsg, qrImg, qrUrl, startAuth, stopQr, closePolicy, createPolicy } from './state'
+import { policyShow, editPolicy, pOpts, policySecretSet, authMsg, qrImg, qrUrl, startAuth, stopQr, closePolicy, createPolicy } from './state'
+function secretPh(key: string, fallback = '未设置') {
+  return policySecretSet.value.includes(key) ? '已保存，留空保持原值' : fallback
+}
 </script>

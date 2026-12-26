@@ -1,13 +1,14 @@
 ﻿#Requires -Version 5.1
 <#
 CloudPan Windows 管理脚本
-用法: powershell -ExecutionPolicy Bypass -File cloudpanctl.ps1 <start|stop|restart|status|logs [N]|uninstall [-Purge]>
+用法: powershell -ExecutionPolicy Bypass -File cloudpanctl.ps1 <start|stop|restart|status|logs [N]|upgrade [--version vX.Y.Z]|uninstall [-Purge]>
 #>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string]$Command = 'status',
     [Parameter(Position = 1)][string]$Arg1 = '',
-    [switch]$Purge
+    [switch]$Purge,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest = @()
 )
 $ErrorActionPreference = 'Stop'
 $Dir = $PSScriptRoot
@@ -140,6 +141,14 @@ switch ($Command.ToLowerInvariant()) {
     'restart' { Stop-Service; Start-Sleep -Seconds 1; Start-Service }
     'status' { Show-Status }
     'logs' { Show-Logs $Arg1 }
+    'upgrade' {
+        if (-not (Test-Path $Exe)) { Die "找不到可执行文件 $Exe" }
+        $upArgs = @()
+        if ($Arg1) { $upArgs += $Arg1 }
+        if ($Rest) { $upArgs += $Rest }
+        & $Exe upgrade @upArgs
+        exit $LASTEXITCODE
+    }
     'uninstall' { Uninstall-Service }
-    default { Die "未知命令: $Command（可用: start|stop|restart|status|logs|uninstall）" }
+    default { Die "未知命令: $Command（可用: start|stop|restart|status|logs|upgrade|uninstall）" }
 }

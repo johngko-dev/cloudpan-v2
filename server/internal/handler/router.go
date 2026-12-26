@@ -385,17 +385,15 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ag.PUT("/settings", ad.SettingsSet)
 		ag.GET("/transcode/probe", ad.AdminTranscodeProbe)
 
-		// 系统版本更新（检查/下载/自重启/历史）
-		upd := &UpdateHandler{Site: site}
-		ag.GET("/update/check", upd.Check)
-		ag.POST("/update/start", upd.Start)
-		ag.GET("/update/status", upd.Status)
-		ag.GET("/update/history", upd.History)
-
-		ag.POST("/office-test", (&OfficeHandler{Site: site}).Health)
-		// 多 Document Server：列表 + 健康状态 / 保存（保存后立即探测一次）
-		ag.GET("/office-dses", (&OfficeHandler{Site: site}).DSEndpoint)
-		ag.POST("/office-dses", (&OfficeHandler{Site: site}).DSSave)
+		// 系统版本更新（仅 GitHub 公开免费版提供；官方母程序不注册任何更新端点）
+		if cfg == nil || !cfg.IsOfficial() {
+			upd := &UpdateHandler{Site: site}
+			ag.GET("/update/check", upd.Check)
+			ag.POST("/update/start", upd.Start)
+			ag.GET("/update/status", upd.Status)
+			ag.GET("/update/history", upd.History)
+		}
+		// 旧 ONLYOFFICE Document Server 管理端点已移除：Office 编辑器配置统一走应用中心插件配置
 		ag.GET("/logs", ad.LogList)
 		ag.GET("/logs/export", ad.LogExport)
 		ag.GET("/notifications", ad.NotificationList)
@@ -418,5 +416,8 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ag.PUT("/extensions/:id/config", ad.AdminPluginConfigPut)
 		ag.POST("/extensions/:id/test", ad.AdminPluginConfigTest)
 	}
-	RegisterStoreStatic(r)
+	// 应用商店静态目录（/appstore/v1/*）只由官方母程序托管；GitHub 公开免费版仅作为客户端读取远程商店
+	if cfg != nil && cfg.IsOfficial() {
+		RegisterStoreStatic(r)
+	}
 }

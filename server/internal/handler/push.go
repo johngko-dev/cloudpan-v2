@@ -52,7 +52,7 @@ func loadOrCreateVapid() (*ecdsa.PrivateKey, error) {
 	err := model.DB.Where("`key` = ?", "vapid_keys").First(&s).Error
 	if err == nil && s.Value != "" {
 		var k pushVapidKeys
-		if json.Unmarshal([]byte(s.Value), &k) == nil && k.D != "" {
+		if json.Unmarshal([]byte(openSecret(s.Value)), &k) == nil && k.D != "" {
 			// 必须按十六进制解码：big.Int.UnmarshalText 对无 0x 前缀的串按十进制解析会静默失败归零
 			db, e1 := hex.DecodeString(k.D)
 			xb, e2 := hex.DecodeString(k.X)
@@ -80,7 +80,7 @@ func loadOrCreateVapid() (*ecdsa.PrivateKey, error) {
 	}
 	b, _ := json.Marshal(&k)
 	// 落库失败必须留痕：否则每次请求都重新生成密钥，订阅永远对不上
-	if serr := model.DB.Save(&model.SiteSetting{Key: "vapid_keys", Value: string(b)}).Error; serr != nil {
+	if serr := model.DB.Save(&model.SiteSetting{Key: "vapid_keys", Value: sealSecret(string(b))}).Error; serr != nil {
 		log.Printf("[CloudPan] VAPID 密钥落库失败（本次订阅可能持续失效）: %v", serr)
 	}
 	return priv, nil
@@ -156,10 +156,10 @@ func (h *PushHandler) Mine(c *gin.Context) {
 
 // pushNotifyPayload 推给 SW 的载荷（点击通知打开通知面板的深链）
 type pushNotifyPayload struct {
-	Title   string `json:"title"`
-	Body    string `json:"body"`
-	Type    string `json:"type"`
-	Tag     string `json:"tag"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Type  string `json:"type"`
+	Tag   string `json:"tag"`
 }
 
 // pushUser 站内通知落库后异步推给该用户全部订阅；错误只记日志（脱敏：不打 endpoint 全串）
@@ -260,7 +260,7 @@ func originOf(endpoint string) (string, error) {
 func vapidJWT(priv *ecdsa.PrivateKey, aud string) (string, error) {
 	exp := time.Now().Add(12 * time.Hour).Unix()
 	header := map[string]string{"alg": "ES256", "typ": "JWT"}
-	claims := map[string]any{"aud": aud, "exp": exp, "sub": "https://github.com/johngko/cloudpan"}
+	claims := map[string]any{"aud": aud, "exp": exp, "sub": "https://github.com/johngko-dev/cloudpan-v2"}
 	hb, _ := json.Marshal(header)
 	cb, _ := json.Marshal(claims)
 	signing := base64.RawURLEncoding.EncodeToString(hb) + "." + base64.RawURLEncoding.EncodeToString(cb)
@@ -353,4 +353,3 @@ func webpushEncrypt(s model.PushSub, payload []byte) ([]byte, error) {
 	out.Write(ct)
 	return out.Bytes(), nil
 }
-

@@ -167,7 +167,7 @@ func sendWebhook(ss map[string]string, p outboundPayload) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "CloudPan-Notify/1.0")
-	if tok := strings.TrimSpace(ss["notify_webhook_token"]); tok != "" {
+	if tok := strings.TrimSpace(openSecret(ss["notify_webhook_token"])); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	client := &http.Client{Timeout: 10 * time.Second}

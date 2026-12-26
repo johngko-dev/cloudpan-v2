@@ -16,7 +16,8 @@ import {
 // 因此不安装类型包，仅在此局部忽略缺声明报错
 // @ts-ignore
 import QRCode from 'qrcode'
-import { fmt, quotaModeOf, quotaModeToMB, resolveUpdMode, type QuotaMode, type UpdMode } from './format'
+import { buildSettingsPayload, SECRET_SETTING_KEYS } from './settings_payload'
+import { fmt, quotaModeOf, quotaModeToMB, type QuotaMode } from './format'
 
 const session = useSession()
 const appstate = useAppState()
@@ -25,19 +26,25 @@ const toast = useToast()
 
 // ---- 页签 ----
 export const tab = ref('dash')
-export const tabs = computed<{ id: string; name: string; icon: string; badge?: string }[]>(() => [
-  { id: 'dash', name: '仪表盘', icon: 'info' },
-  { id: 'users', name: '用户管理', icon: 'user' },
-  { id: 'groups', name: '用户组', icon: 'lock' },
-  { id: 'policies', name: '存储策略', icon: 'drive' },
-  { id: 'shares', name: '分享审计', icon: 'share' },
-  { id: 'usershares', name: '共享审计', icon: 'share2' },
-  { id: 'tasks', name: '任务监控', icon: 'list' },
-  { id: 'settings', name: '站点设置', icon: 'settings' },
-  { id: 'update', name: '系统更新', icon: 'refresh' },
-  { id: 'logs', name: '审计日志', icon: 'edit' },
-  { id: 'notify', name: '通知记录', icon: 'bell' }
-])
+const edition = computed(() => dash.value?.edition || 'community')
+export const isOfficialEdition = computed(() => edition.value === 'official')
+export const tabs = computed<{ id: string; name: string; icon: string; badge?: string }[]>(() => {
+  const list = [
+    { id: 'dash', name: '仪表盘', icon: 'info' },
+    { id: 'users', name: '用户管理', icon: 'user' },
+    { id: 'groups', name: '用户组', icon: 'lock' },
+    { id: 'policies', name: '存储策略', icon: 'drive' },
+    { id: 'shares', name: '分享审计', icon: 'share' },
+    { id: 'usershares', name: '共享审计', icon: 'share2' },
+    { id: 'tasks', name: '任务监控', icon: 'list' },
+    { id: 'settings', name: '站点设置', icon: 'settings' },
+    // 官方母程序（yun.johngko.com）不提供系统更新；仅 GitHub 公开免费版显示该系统更新页签
+    ...(edition.value === 'official' ? [] : [{ id: 'update', name: '系统更新', icon: 'refresh' }]),
+    { id: 'logs', name: '审计日志', icon: 'edit' },
+    { id: 'notify', name: '通知记录', icon: 'bell' }
+  ]
+  return list
+})
 
 // ---- 数据（列表类用 api 层的契约类型；表单/三方形状保持宽松，与原实现一致）----
 export const dash = ref<any>({})
@@ -70,6 +77,23 @@ export const notifTotal = ref(0)
 export const notifKw = ref('')
 export const notifClearedOnly = ref(false)
 export const settings = ref<Record<string, string>>({})
+// 敏感设置只写不回显：仅记录“是否已保存”和用户是否点了清除
+export const settingsSecrets = ref<Record<string, boolean>>({})
+export const settingsSecretClear = ref<Record<string, boolean>>({})
+function applySettingsView(v: { values?: Record<string, string>; secrets?: Record<string, boolean> }) {
+  settings.value = { ...(v.values || {}) }
+  if (!settings.value.video_transcode) settings.value.video_transcode = 'off'
+  settingsSecrets.value = { ...(v.secrets || {}) }
+  settingsSecretClear.value = {}
+  for (const k of SECRET_SETTING_KEYS) settings.value[k] = ''
+}
+export function toggleSecretClear(key: string) {
+  settingsSecretClear.value = { ...settingsSecretClear.value, [key]: !settingsSecretClear.value[key] }
+  if (settingsSecretClear.value[key]) settings.value[key] = ''
+}
+export function onSecretInput(key: string) {
+  if (settings.value[key]) settingsSecretClear.value = { ...settingsSecretClear.value, [key]: false }
+}
 // 系统功能清单（应用权限 UI 数据源）
 export const appDefs = ref<SysApp[]>([])
 
@@ -97,29 +121,22 @@ export function stopSysPoll() {
   if (sysTimer) { clearInterval(sysTimer); sysTimer = undefined }
 }
 
-// ---- 系统更新（检查/下载/自重启；更新中 2s 轮询状态）----
-export const updStatus = ref<any>({ current: '', status: 'idle', progress: 0, received: 0, total: 0, speed: 0, msg: '' })
+// ---- 系统更新（仅公开免费版；二进制版下载发布包 / 源码版下载源码包本地重建）----
+export const updStatus = ref<any>({ current: '', status: 'idle', progress: 0, received: 0, total: 0, speed: 0, msg: '', error: '', target: '', mode: '' })
 export const updInfo = ref<any>({})
 export const updHistory = ref<any[]>([])
 export const updChecking = ref(false)
 let updTimer: number | undefined
-export const updBusy = computed(() => ['downloading', 'replacing'].includes(updStatus.value.status))
+const UPD_ACTIVE = ['downloading', 'building', 'applying', 'healthcheck']
+export const updBusy = computed(() => UPD_ACTIVE.includes(updStatus.value.status))
 export const updMsgText = computed(() => {
-  const m = updStatus.value.msg || ''
-  if (updStatus.value.status === 'downloading') return m || '下载中…'
-  if (updStatus.value.status === 'replacing') return '重启中，页面几秒后自动恢复…'
-  return m
-})
-// 更新来源模式。后端以「update_url 是否为空」判定直链/仓库，而地址为空时选中「直链」并不改变
-// 该真值 → Vue 判定绑定值未变、不回写已被用户交互改动的 DOM，表现为「下拉变直链、面板仍是仓库」。
-// 这里用一层本地覆盖（用户本次手动选择）让面板立即跟随；保存成功后清空覆盖、重新以数据为准。
-const updModeOverride = ref<UpdMode | null>(null)
-export const updMode = computed<UpdMode>({
-  get: () => resolveUpdMode(settings.value.update_url, updModeOverride.value),
-  set: (m: UpdMode) => {
-    updModeOverride.value = m
-    if (m === 'github') settings.value.update_url = '' // 切回仓库模式时清掉直链地址（原语义）
-  }
+  const s = updStatus.value
+  if (s.msg) return s.msg
+  if (s.status === 'downloading') return '下载中…'
+  if (s.status === 'building') return '正在构建源码版（前端 + 后端），构建期间服务仍可访问…'
+  if (s.status === 'applying') return '正在停止服务并应用新版本…'
+  if (s.status === 'healthcheck') return '正在启动并检查健康状态…'
+  return ''
 })
 export async function loadUpdStatus() {
   try { updStatus.value = await adminApi.updateStatus() } catch { /* ignore */ }
@@ -131,6 +148,7 @@ export async function checkUpdate() {
   updChecking.value = true
   try {
     updInfo.value = await adminApi.updateCheck()
+    if (updBusy.value) startUpdPoll()
   } catch (e: any) {
     toast.error('检查更新失败：' + (e.message || ''))
   } finally {
@@ -138,9 +156,11 @@ export async function checkUpdate() {
   }
 }
 export async function startUpdate() {
-  if (!confirm('将下载并替换当前运行的二进制（自动备份旧版本后重启）。继续？')) return
+  const modeText = updInfo.value?.mode === 'source' ? '下载源码包并在本机重新构建（保留 env.local 与数据）' : '下载对应平台的二进制发布包'
+  if (!confirm(`将${modeText}，校验 SHA256 后停止服务、备份、应用并启动健康检查；失败会自动回滚。更新期间服务会短暂重启，继续？`)) return
   try {
     await adminApi.updateStart()
+    await loadUpdStatus()
     startUpdPoll()
   } catch (e: any) {
     toast.error('启动更新失败：' + (e.message || ''))
@@ -151,11 +171,17 @@ export function startUpdPoll() {
   loadUpdStatus()
   updTimer = window.setInterval(async () => {
     await loadUpdStatus()
-    // 重启完成（状态回到 idle 且版本号变化）或出错 → 停止轮询
-    if (['idle', 'error'].includes(updStatus.value.status)) {
+    const st = updStatus.value.status
+    if (!UPD_ACTIVE.includes(st)) {
       stopUpdPoll()
-      loadUpdHistory()
-      if (updStatus.value.status === 'idle') checkUpdate()
+      await loadUpdHistory()
+      try { await session.loadSite() } catch { /* ignore */ }
+      if (st === 'success') {
+        toast.success('系统已更新到 ' + (updStatus.value.target || '新版本'))
+        checkUpdate()
+      } else if (st === 'rolled_back' || st === 'failed') {
+        toast.error(updStatus.value.error || updStatus.value.msg || '更新失败')
+      }
     }
   }, 2000)
 }
@@ -164,14 +190,9 @@ export function stopUpdPoll() {
 }
 export async function saveUpdSource() {
   try {
-    await adminApi.settingsSet({
-      update_repo: settings.value.update_repo || 'johngko/cloudpan',
-      update_proxy: settings.value.update_proxy || '',
-      update_url: settings.value.update_url || '',
-      update_version: settings.value.update_version || ''
-    })
-    updModeOverride.value = null // 已落库：显示重新以数据为准（保存后模式与实际生效来源一致）
-    toast.success('更新来源已保存')
+    const view = await adminApi.settingsSet({ update_proxy: settings.value.update_proxy || '' })
+    applySettingsView(view)
+    toast.success('下载代理设置已保存')
   } catch (e: any) {
     toast.error('保存失败：' + (e.message || ''))
   }
@@ -229,7 +250,7 @@ export async function savePerms() {
 // ---- 用户组对话框 ----
 export const groupShow = ref(false)
 export const editGroup = ref<any>({})
-export const emptyGroup = { name: '', quotaMB: 10240, allowShare: true, allowWebdav: true, allowArchive: true, allowOffline: false, shareAllowDownload: true, readOnly: false, downloadSpeedKB: 0, recycleRetentionDays: 0, keepVersions: 10, versionRetentionDays: 0, appPerms: {}, remark: '' }
+export const emptyGroup = { name: '', quotaMB: 10240, allowShare: true, allowWebdav: true, allowArchive: true, allowOffline: false, shareAllowDownload: true, readOnly: false, downloadSpeedKB: 0, recycleRetentionDays: 0, keepVersions: 10, versionRetentionDays: 0, allowedPolicyIds: '', appPerms: {}, remark: '' }
 export const savingGroup = ref(false)
 export async function saveGroup() {
   if (savingGroup.value) return // 保存中防重：远端 DB 慢响应时连点会打出多个重复写请求
@@ -247,6 +268,7 @@ export const policyShow = ref(false)
 export const editPolicy = ref<any>({})
 export const emptyPolicy = { type: 'local', name: '', letter: '', rootPath: '', quotaGB: 0 }
 export const pOpts = ref<Record<string, string>>({})
+export const policySecretSet = ref<string[]>([])
 export const authMsg = ref('')
 
 // ---- 页签切换与载入 ----
@@ -255,8 +277,9 @@ export function switchTab(id: string) {
   if (id === 'tasks') loadTasks()
   if (id === 'notify') loadNotif()
   if (id === 'update') {
+    if (isOfficialEdition.value) return
     loadUpdStatus(); loadUpdHistory()
-    loadUpdStatus().then(() => { if (['downloading', 'replacing'].includes(updStatus.value.status)) startUpdPoll() })
+    loadUpdStatus().then(() => { if (UPD_ACTIVE.includes(updStatus.value.status)) startUpdPoll() })
   } else stopUpdPoll()
   if (id === 'dash') startSysPoll(); else stopSysPoll()
 }
@@ -291,8 +314,7 @@ export async function loadAll() {
       groups.value = await adminApi.groups()
       appDefs.value = await appsApi.list()
       policies.value = await adminApi.policies()
-      settings.value = await adminApi.settings()
-      if (!settings.value.video_transcode) settings.value.video_transcode = 'off'
+      applySettingsView(await adminApi.settings())
       allShares.value = await fetchPaged((p, s) => adminApi.shares(p, s))
       allUserShares.value = await fetchPaged((p, s) => adminApi.userShares(p, s))
       tasks.value = await adminApi.tasks()
@@ -342,11 +364,29 @@ export async function delUser(u: AdminUser) {
 }
 
 // ---- 用户组 ----
-export function openNewUser() { userForm.value = { ...emptyUser }; userShow.value = true }
+export function openNewUser() {
+  const defaultGid = groups.value.find(g => g.isDefault)?.id || groups.value[0]?.id || 0
+  userForm.value = { ...emptyUser, groupId: defaultGid }
+  userShow.value = true
+}
 export function openNewGroup() { editGroup.value = { ...emptyGroup }; groupShow.value = true }
 // 编辑用深拷贝：否则 appPerms 三态开关会直接改到列表数据上
 export function openEditGroup(g: UserGroup) { editGroup.value = JSON.parse(JSON.stringify(g)); groupShow.value = true }
 
+export function groupPolicyIds(g: any): number[] {
+  try {
+    const raw = g?.allowedPolicyIds
+    if (!raw) return []
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return Array.isArray(arr) ? arr.map(Number).filter((n: number) => n > 0) : []
+  } catch { return [] }
+}
+export function toggleGroupPolicy(pid: number, checked: boolean) {
+  const cur = new Set(groupPolicyIds(editGroup.value))
+  if (checked) cur.add(pid); else cur.delete(pid)
+  const ids = [...cur].sort((a, b) => a - b)
+  editGroup.value.allowedPolicyIds = ids.length ? JSON.stringify(ids) : ''
+}
 export async function delGroup(g: UserGroup) {
   if (!confirm(`删除用户组 ${g.name}？`)) return
   try { await adminApi.groupDelete(g.id); loadAll() } catch (e: any) { toast.error(e.message) }
@@ -359,12 +399,14 @@ export async function editPolicyRow(p: AdminPolicyRow) {
     quotaGB: p.quotaBytes > 0 ? p.quotaBytes / (1 << 30) : 0
   }
   pOpts.value = { ...(p.options || {}) }
+  policySecretSet.value = [...(p.secretOptions || [])]
   stopQr()
   policyShow.value = true
 }
 export function newPolicy() {
   editPolicy.value = { ...emptyPolicy }
   pOpts.value = {}
+  policySecretSet.value = []
   stopQr()
   policyShow.value = true
 }
@@ -429,6 +471,7 @@ export async function startAuth(codeMode = false) {
       if (!code) return
       await post('/cloud/exchange', { policyId: editPolicy.value.id, type: editPolicy.value.type, code })
       authMsg.value = '授权成功！'
+      await refreshPolicySecrets()
       loadAll()
     }
   } catch (e: any) { authMsg.value = e.message }
@@ -443,14 +486,23 @@ function pollAuth() {
       stopAuthPoll()
       qrImg.value = ''
       authMsg.value = '授权成功！'
-      // 拉取最新 options 回填 token 字段
-      const list = await get<AdminPolicyRow[]>('/admin/policies')
-      const p = (list || []).find((x: AdminPolicyRow) => x.id === editPolicy.value.id)
-      if (p) pOpts.value = { ...(p.options || {}) }
+      // 拉取最新脱敏 options 与已设置标记（token 不回显）
+      await refreshPolicySecrets()
       toast.success('云盘绑定成功')
       loadAll()
     } catch { /* 轮询中的网络抖动忽略 */ }
   }, 2500)
+}
+async function refreshPolicySecrets() {
+  try {
+    const { get } = await import('../../api/http')
+    const list = await get<AdminPolicyRow[]>('/admin/policies')
+    const p = (list || []).find((x: AdminPolicyRow) => x.id === editPolicy.value.id)
+    if (p) {
+      pOpts.value = { ...(p.options || {}) }
+      policySecretSet.value = [...(p.secretOptions || [])]
+    }
+  } catch { /* 忽略 */ }
 }
 export function stopAuthPoll() { if (authPoll) { clearInterval(authPoll); authPoll = null } }
 export function stopQr() { stopAuthPoll(); qrImg.value = ''; authMsg.value = '' }
@@ -471,7 +523,9 @@ export async function probeTranscode() {
 }
 export async function saveSettings() {
   try {
-    await adminApi.settingsSet(settings.value)
+    const payload = buildSettingsPayload(settings.value, settingsSecretClear.value)
+    const view = await adminApi.settingsSet(payload)
+    applySettingsView(view)
     await session.loadSite()
     toast.success('设置已保存')
   } catch (e: any) { toast.error(e.message) }

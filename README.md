@@ -333,16 +333,12 @@ CloudPan 的 Windows 12 主题不仅仅是外观模仿，而是提供了完整�
 
 ### 系统管理与运维
 
-- **管理控制台页签**：总览（仪表盘）/ 用户 / 用户组 / 存储策略 / 站点设置 / 日志（可导出）/ 通知 / 任务 / 分享审计 / 用户共享审计 / 系统更新
-- **系统自更新**：GitHub Releases 模式（update_repo + update_proxy 镜像前缀）或直链模式（update_url），下载进度→解包→备份旧二进制→原子替换→syscall.Exec 自重启，更新历史
+- **管理控制台页签**：总览（仪表盘）/ 用户 / 用户组 / 存储策略 / 站点设置 / 日志（可导出）/ 通知 / 任务 / 分享审计 / 用户共享审计 / 系统更新（仅 GitHub 公开免费版；官方母程序不提供）
+- **系统自更新（仅公开免费版）**：固定使用 GitHub 公开核心仓库 `johngko-dev/cloudpan-v2` 的 `vX.Y.Z` Release，自动识别当前部署是二进制版还是源码版，并分别选择平台二进制包或源码包；下载后必须通过 `SHA256SUMS` 校验，二进制版备份旧二进制后替换并重启，源码版在暂存目录构建成功后再切换（保留 `env.local` / 数据 / 日志），健康检查失败自动回滚；支持更新代理、进度显示、更新历史。命令行可执行 `cloudpanctl upgrade`（Windows 为 `cloudpan.exe upgrade`），与管理台使用同一套更新逻辑
 - **系统监控**：gopsutil 采样器，CPU/内存/磁盘/网络
 - **外部壁纸同源代理**：`/fs/wallpaper`，SSRF 段检查 + 20MB 上限
 - **网络测速**：仿 LibreSpeed，下载并发 3/上传 2，随机 payload 防压缩虚高
-- **运维三件套**（AGENTS.md §8 + `ops/backup-cloudpan.sh`）：
-  - root cron 每分钟 `start.sh ensure` watchdog（健康静默跳过；进程不在则拉起并写日志）
-  - 每日 03:30 `ops/backup-cloudpan.sh`（mysqldump→gzip→/www/backup/database/cloudpan/，保留 14 份，MYSQL_PWD 防 ps 泄露，umask 077）
-  - logrotate `/tmp/cloudpan-native.log` 50M×7 copytruncate
-  - env.local/secret.key 600 权限
+- **部署与备份建议**：Linux root 安装时 `install.sh` 自动生成并启用 `cloudpan.service` systemd 单元（macOS 生成 launchd 服务），非 root 用 `cloudpanctl start|stop|restart|status` 管理；请按自己的部署路径定期备份 `env.local`、`server/data/` 与存储目录，并为 `env.local` / `server/data/secret.key` 设置 600 权限。作者母程序专用的运维与私有备份脚本不随公开仓库分发。
 
 ### 终端
 
@@ -395,7 +391,7 @@ bash start.sh         # 无参数运行进入数字菜单（启动/停止/重启
 - **管理员账号**：初始化时可自定义用户名和密码（密码至少 8 位，也可以选择随机生成）；未自定义时用户名 `admin`、密码随机生成**仅在启动日志打印一次**，登录后请立即修改；`./start.sh admin` 随时可改用户名或密码（修改后所有登录会话失效）
 - 默认端口 `18322`（`CP_PORT` 修改）；数据目录默认 `server/data/`（`CP_DATA` 重定向），上传的文件全在这里，请定期备份
 - 首次使用：管理员登录 → 管理控制台 → 存储策略 → 挂载/调整磁盘，桌面「此电脑」即出现对应盘符
-- **服务器运维与迁移**：`bash ops/setup-ops.sh --all` 一键安装 systemd 服务、日志轮转（`/var/log/cloudpan/`）、4G swap、磁盘空间告警和备份定时任务；数据库/私有插件源码/签名私钥/用户数据备份与完整恢复步骤见 [`ops/README.md`](ops/README.md)，`bash ops/restore-drill.sh` 可在隔离环境做恢复演练。已安装 systemd 单元时 `./start.sh start|stop|restart|status|ensure` 自动改用 `systemctl` 管理。
+- **服务器运维与迁移**：Linux root 可用 `install.sh` 安装为 systemd 服务，已安装 systemd 单元时 `cloudpanctl start|stop|restart|status` 自动改用 `systemctl` 管理；迁移或重装前请备份 `env.local`、`server/data/`（数据库、密钥、上传文件）以及 `logs/`，恢复到同版本安装目录后启动即可。
 
 ### Windows
 
@@ -435,7 +431,6 @@ cloudpan/
 ├── start.sh / start.bat        # start.sh 唯一启动入口：menu/install/build/start[--build]/stop/restart/
 │                               #   status/ensure/log/deps/config/set/test-db/admin[/新密码]/init/reset-admin/help
 ├── env.example                 # 模板→env.local（gitignore，绝不提交）
-├── ops/backup-cloudpan.sh      # MySQL 每日备份（mysqldump→gzip，保留 14 份）
 ├── docs/                       # screenshots（README 演示截图）/ videos（演示视频）/ superpowers
 ├── server/
 │   ├── main.go                 # 5 驱动注册、显式 listener（自更新 syscall.Exec）、trusted proxies、reset/rename-admin

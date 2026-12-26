@@ -104,19 +104,6 @@ export function quotaModeOf(u: { quotaMB: number }): QuotaMode {
   return 'group'
 }
 
-/** 更新来源模式：后端以「update_url 是否为空」判定（update.go: latestRelease） */
-export type UpdMode = 'github' | 'direct'
-
-/**
- * 推导更新来源模式。
- * override 是「用户本次手动切换的选择」：非空时优先（否则空地址下选「直链」会被数据立即拉回
- * GitHub，表现为下拉变化但面板不跟随）；保存后应清空 override，重新以落库数据为准。
- */
-export function resolveUpdMode(updateUrl: string | undefined, override: UpdMode | null = null): UpdMode {
-  if (override) return override
-  return updateUrl ? 'direct' : 'github'
-}
-
 /** 对话框模式 → 落库的 quotaMB（自定义值非法时按「不限量」处理，与原实现一致） */
 export function quotaModeToMB(mode: QuotaMode, custom: number): number {
   if (mode === 'group') return -1

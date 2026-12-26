@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CloudPan 服务管理脚本（Linux / macOS 二进制版与源码版通用）
-# 用法: cloudpanctl <start|stop|restart|status|logs [N]|uninstall [--purge]>
+# 用法: cloudpanctl <start|stop|restart|status|logs [N]|upgrade [--version vX.Y.Z]|uninstall [--purge]>
 set -euo pipefail
 
 SELF="$0"
@@ -252,6 +252,10 @@ case "$cmd" in
         ;;
     status) cmd_status ;;
     logs) cmd_logs "${1:-80}" ;;
+    upgrade)
+        [ -x "$BIN_PATH" ] || die "找不到可执行文件 $BIN_PATH"
+        exec "$BIN_PATH" upgrade "$@"
+        ;;
     uninstall) cmd_uninstall "$@" ;;
     -h|--help|help)
         cat <<EOF
@@ -261,6 +265,7 @@ case "$cmd" in
   restart            重启服务
   status             查看运行状态与健康检查
   logs [N]           查看最近 N 行日志（默认 80）
+  upgrade [--version vX.Y.Z]  检查并在线更新（二进制版/源码版自动识别，校验 SHA256，失败自动回滚）
   uninstall [--purge] 停止并移除自启动；加 --purge 彻底删除安装目录与数据
 EOF
         ;;

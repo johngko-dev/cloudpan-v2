@@ -44,17 +44,20 @@ func openSecret(val string) string {
 // migrateSiteSecrets 启动时把历史明文的敏感设置一次性密封（幂等：带前缀的跳过）。
 // 在 router 装配处（termSecret 已注入）之后调用。
 func migrateSiteSecrets() {
-	var rows []model.SiteSetting
-	if err := model.DB.Where("`key` = ? AND value != ''", "notify_email_pass").Find(&rows).Error; err != nil {
-		return
-	}
-	for _, r := range rows {
-		if strings.HasPrefix(r.Value, secretEncPrefix) {
+	secretKeys := []string{"notify_email_pass", "notify_webhook_token", "vapid_keys"}
+	for _, key := range secretKeys {
+		var rows []model.SiteSetting
+		if err := model.DB.Where("`key` = ? AND value != ''", key).Find(&rows).Error; err != nil {
 			continue
 		}
-		if sealed := sealSecret(r.Value); sealed != "" {
-			model.DB.Model(&model.SiteSetting{}).Where("`key` = ?", r.Key).Update("value", sealed)
-			log.Printf("[secrets] 已密封站点设置 %s（历史明文迁移）", r.Key)
+		for _, r := range rows {
+			if strings.HasPrefix(r.Value, secretEncPrefix) {
+				continue
+			}
+			if sealed := sealSecret(r.Value); sealed != "" {
+				model.DB.Model(&model.SiteSetting{}).Where("`key` = ?", r.Key).Update("value", sealed)
+				log.Printf("[secrets] 已密封站点设置 %s（历史明文迁移）", r.Key)
+			}
 		}
 	}
 }

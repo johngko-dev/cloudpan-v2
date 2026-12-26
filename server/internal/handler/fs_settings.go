@@ -30,6 +30,7 @@ const siteSettingsTTL = 30 * time.Second
 var internalSiteSettingKeys = map[string]bool{
 	"visitor_group_synced":    true, // 访客组同步标记（model.seed 维护）
 	"default_policies_seeded": true, // 默认存储策略已预置标记（model.seed 维护）
+	"vapid_keys":              true, // Web Push 私钥（仅 push.go 直接读库并解密，绝不下发管理端）
 }
 
 func GetSiteSettings() map[string]string {
@@ -37,7 +38,7 @@ func GetSiteSettings() map[string]string {
 	if siteSettingsMap != nil && time.Since(siteSettingsAt) < siteSettingsTTL {
 		m := siteSettingsMap
 		siteSettingsMu.RUnlock()
-		return m
+		return cloneSiteSettings(m)
 	}
 	siteSettingsMu.RUnlock()
 
@@ -53,7 +54,15 @@ func GetSiteSettings() map[string]string {
 	siteSettingsMu.Lock()
 	siteSettingsMap, siteSettingsAt = m, time.Now()
 	siteSettingsMu.Unlock()
-	return m
+	return cloneSiteSettings(m)
+}
+
+func cloneSiteSettings(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // InvalidateSiteSettings 管理端写入站点设置后立即失效缓存，否则最长 30s 仍读到旧值
@@ -99,8 +108,16 @@ func (h *SiteHandler) PublicInfo(c *gin.Context) {
 	if wpCatalog == nil {
 		wpCatalog = []map[string]string{}
 	}
+	edition := "community"
+	if h != nil && h.Cfg != nil {
+		edition = h.Cfg.Edition
+	}
+	if edition == "" {
+		edition = "community"
+	}
 	dto.OK(c, gin.H{
 		"siteName": s["site_name"], "registerOpen": regOpen, "needInviteCode": invite,
+		"version": Version, "edition": edition,
 		"officeConfigured": activeDS() != nil,               // 多 DS 列表优先，回退单 DS 设置
 		"standaloneApps":   s["standalone_apps"] != "false", // 独立应用模式（#/app/:app）开关，默认开
 		"announcement":     s["announcement"],

@@ -7,20 +7,33 @@ import (
 	"strings"
 )
 
+const (
+	EditionCommunity = "community"
+	EditionOfficial  = "official"
+)
+
 type Config struct {
 	Port        string
 	DataDir     string // 绝对路径：数据库、回收站、上传临时区
 	Secret      []byte // JWT/签名共用密钥（持久化在 DataDir/secret.key）
 	PublicURL   string // 对外可访问地址（ONLYOFFICE 拉取文件/回调用）
 	AppStoreURL string // 官方应用商店目录地址
-	AppStoreDir string // 本机托管商店静态目录（仅商店服务器设置）
+	AppStoreDir string // 本机托管商店静态目录（仅官方母程序使用）
+	// DownloadsDir 官方母程序的下载中心私有目录（/downloads/ 静态文件，不进公开仓库）
+	DownloadsDir string
+	// Edition 发布形态：community（GitHub 公开免费版，默认，提供系统更新）
+	// / official（作者母程序 yun.johngko.com，不提供系统更新与商店静态托管等公开版专属功能）
+	Edition string
 	// PublicURLOverridden 仅当环境变量 CP_PUBLIC_URL 显式设置时为真；
 	// 未设置时 PublicURL 是 localhost 默认值，不代表运维意图
 	PublicURLOverridden bool
 }
 
 func Load() *Config {
-	c := &Config{Port: "18322"}
+	c := &Config{Port: "18322", Edition: EditionCommunity}
+	if ed := strings.ToLower(strings.TrimSpace(os.Getenv("CP_EDITION"))); ed == EditionOfficial {
+		c.Edition = EditionOfficial
+	}
 	if p := os.Getenv("CP_PORT"); p != "" {
 		c.Port = p
 	}
@@ -48,6 +61,7 @@ func Load() *Config {
 	}
 	c.AppStoreURL = strings.TrimRight(c.AppStoreURL, "/")
 	c.AppStoreDir = os.Getenv("CP_APPSTORE_DIR")
+	c.DownloadsDir = strings.TrimSpace(os.Getenv("CP_DOWNLOADS_DIR"))
 
 	keyPath := filepath.Join(c.DataDir, "secret.key")
 	if b, err := os.ReadFile(keyPath); err == nil && len(b) >= 32 {
@@ -59,6 +73,21 @@ func Load() *Config {
 		c.Secret = buf
 	}
 	return c
+}
+
+func (c *Config) IsOfficial() bool { return c != nil && c.Edition == EditionOfficial }
+
+// OfficialDownloadsDir 返回官方下载中心目录：优先 CP_DOWNLOADS_DIR；
+// 未显式设置时按安装根（server/data 的上两级）下的 private/downloads 推断。
+func (c *Config) OfficialDownloadsDir() string {
+	if c == nil {
+		return ""
+	}
+	if c.DownloadsDir != "" {
+		return c.DownloadsDir
+	}
+	root := filepath.Dir(filepath.Dir(c.DataDir))
+	return filepath.Join(root, "private", "downloads")
 }
 
 func (c *Config) Sub(name string) string {

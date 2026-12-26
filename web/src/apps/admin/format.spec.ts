@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   TB, fmt, fmtGB, fmtBytes, fmtRate, fmtUptime, yn,
   typeName, taskTypeName, taskStatusName, notifTypeName,
-  permSummary, userQuotaText, quotaModeOf, quotaModeToMB, resolveUpdMode
+  permSummary, userQuotaText, quotaModeOf, quotaModeToMB
 } from './format'
 
 describe('容量格式化', () => {
@@ -100,23 +100,5 @@ describe('用户配额文案与模式', () => {
     expect(quotaModeToMB('custom', 0)).toBe(0)
     expect(quotaModeToMB('custom', -5)).toBe(0)
     expect(quotaModeToMB('custom', NaN)).toBe(0)
-  })
-})
-
-describe('更新来源模式推导', () => {
-  it('无覆盖时：由 update_url 是否有值决定', () => {
-    expect(resolveUpdMode(undefined)).toBe('github')
-    expect(resolveUpdMode('')).toBe('github')
-    expect(resolveUpdMode('https://example.com/cp')).toBe('direct')
-  })
-
-  it('有覆盖时：以用户手动选择为准（空地址选直链也能显示直链面板）', () => {
-    expect(resolveUpdMode('', 'direct')).toBe('direct')
-    expect(resolveUpdMode('https://example.com/cp', 'github')).toBe('github')
-  })
-
-  it('覆盖为 null 表示不覆盖（保存后回到数据驱动）', () => {
-    expect(resolveUpdMode('https://example.com/cp', null)).toBe('direct')
-    expect(resolveUpdMode('', null)).toBe('github')
   })
 })

@@ -136,7 +136,7 @@ function openTasks() {
   emit('close')
 }
 function openGithub() {
-  window.open('https://github.com/johngko/cloudpan', '_blank', 'noopener')
+  window.open('https://github.com/johngko-dev/cloudpan-v2', '_blank', 'noopener')
   emit('close')
 }
 

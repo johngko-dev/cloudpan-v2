@@ -93,11 +93,15 @@ function Verify-Checksum([string]$file, [string]$sumsFile, [string]$name) {
     Say "完整性校验通过: $name"
 }
 
-function Wait-Health([int]$p) {
-    for ($i = 0; $i -lt 45; $i++) {
+function Wait-Health([int]$p, [string]$Expected = '') {
+    for ($i = 0; $i -lt 60; $i++) {
         try {
             $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$p/api/site/public" -TimeoutSec 2
-            if ($r.StatusCode -eq 200) { return $true }
+            if ($r.StatusCode -eq 200) {
+                if (-not $Expected) { return $true }
+                $j = $r.Content | ConvertFrom-Json
+                if ($j.data -and ([string]$j.data.version).TrimStart('v') -eq $Expected.TrimStart('v')) { return $true }
+            }
         } catch {}
         Start-Sleep -Seconds 1
     }
@@ -214,7 +218,7 @@ Resolve-Version
 Say "目标版本: $Version  平台: windows-amd64  模式: $Mode"
 
 if (Test-Path (Join-Path $Dir 'env.local')) {
-    Die "检测到已有 CloudPan 安装: $Dir（为保护数据已中止；升级请用管理后台在线更新）"
+    Die "检测到已有 CloudPan 安装: $Dir（为保护数据已中止；升级请用管理后台在线更新或 cloudpanctl.ps1 upgrade）"
 }
 
 New-Item -ItemType Directory -Path $Dir -Force | Out-Null
@@ -251,8 +255,8 @@ if ($Mode -eq 'binary') {
     }
     if (-not (Test-Path (Join-Path $Dir 'cloudpanctl.ps1'))) { Die '安装包缺少 cloudpanctl.ps1 管理脚本' }
 } else {
-    # 源码版：要求 Go + Node，缺失时尝试 winget
-    $env:Path = $env:Path + ';C:\Program Files\Go\bin;C:\Program Files\nodejs'
+    # 源码版：下载源码 Release 资产（cloudpan-source-vX.Y.Z.tar.gz）→ 校验 SHA256 → 本机 build.ps1 构建
+    $env:Path = $env:Path + ';C:\Program Files\Go\bin;C:\Program Files\nodejs;' + (Join-Path $env:LOCALAPPDATA 'Programs\Go\bin')
     if (-not (Get-Command go -ErrorAction SilentlyContinue) -or -not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Get-Command npm -ErrorAction SilentlyContinue)) {
         if (Get-Command winget -ErrorAction SilentlyContinue) {
             Say '缺少 Go/Node，尝试通过 winget 安装（可能需要几分钟）...'
@@ -262,21 +266,30 @@ if ($Mode -eq 'binary') {
             if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
                 & winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements --silent | Out-Null
             }
-            $env:Path = $env:Path + ';C:\Program Files\Go\bin;C:\Program Files\nodejs'
+            $env:Path = $env:Path + ';C:\Program Files\Go\bin;C:\Program Files\nodejs;' + (Join-Path $env:LOCALAPPDATA 'Programs\Go\bin')
         }
         if (-not (Get-Command go -ErrorAction SilentlyContinue)) { Die '缺少 Go 1.27+，请安装后重试: winget install -e --id GoLang.Go' }
         if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Die '缺少 Node.js 18+，请安装后重试: winget install -e --id OpenJS.NodeJS.LTS' }
     }
     $goVer = ((& go version) -replace '^go version go','').Split(' ')[0]
     Say "Go: $goVer  Node: $(& node --version)"
-    Say "下载源码归档 $Version ..."
-    $srcZip = Join-Path $tmpDir 'source.zip'
-    Download-File "https://github.com/$Repo/archive/refs/tags/$Version.zip" $srcZip
+    Say "下载源码发布包 cloudpan-source-$Version.tar.gz ..."
+    $asset = "cloudpan-source-$Version.tar.gz"
+    $tarPath = Join-Path $tmpDir $asset
+    $sumsPath = Join-Path $tmpDir 'SHA256SUMS'
+    Download-File "https://github.com/$Repo/releases/download/$Version/$asset" $tarPath
+    Download-File "https://github.com/$Repo/releases/download/$Version/SHA256SUMS" $sumsPath
+    Verify-Checksum $tarPath $sumsPath $asset
     $extractDir = Join-Path $tmpDir 'src'
-    Expand-Archive -LiteralPath $srcZip -DestinationPath $extractDir -Force
-    $srcRoot = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
-    if (-not $srcRoot -or -not (Test-Path (Join-Path $srcRoot.FullName 'server\go.mod'))) { Die '源码归档不完整' }
-    Copy-Item -Path (Join-Path $srcRoot.FullName '*') -Destination $Dir -Recurse -Force
+    New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+    & tar.exe -xzf $tarPath -C $extractDir
+    if ($LASTEXITCODE -ne 0) { Die '源码归档解压失败' }
+    $srcRoot = Join-Path $extractDir "cloudpan-source-$Version"
+    if (-not (Test-Path (Join-Path $srcRoot 'build.ps1'))) {
+        $found = Get-ChildItem -LiteralPath $extractDir -Recurse -Depth 2 -Filter 'build.ps1' -File | Select-Object -First 1
+        if ($found) { $srcRoot = $found.DirectoryName } else { Die '源码发布包不完整（缺少 build.ps1）' }
+    }
+    Copy-Item -Path (Join-Path $srcRoot '*') -Destination $Dir -Recurse -Force
     if (-not (Test-Path (Join-Path $Dir 'cloudpanctl.ps1'))) {
         if (Test-Path (Join-Path $Dir 'deploy\cloudpanctl.ps1')) {
             Copy-Item -LiteralPath (Join-Path $Dir 'deploy\cloudpanctl.ps1') -Destination (Join-Path $Dir 'cloudpanctl.ps1') -Force
@@ -284,31 +297,10 @@ if ($Mode -eq 'binary') {
     }
     if (-not (Test-Path (Join-Path $Dir 'cloudpanctl.ps1'))) { Die '源码包缺少 cloudpanctl.ps1' }
 
-    Say '安装前端依赖（npm ci）...'
-    Push-Location (Join-Path $Dir 'web')
-    try {
-        & npm ci --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { Die 'npm ci 失败' }
-        if (Test-Path 'scripts\check-app-registry.mjs') {
-            & node 'scripts\check-app-registry.mjs'
-            if ($LASTEXITCODE -ne 0) { Die '应用注册表对账失败' }
-        }
-        & npm run build
-        if ($LASTEXITCODE -ne 0) { Die '前端构建失败' }
-    } finally { Pop-Location }
-    $embedded = Join-Path $Dir 'server\internal\web\dist'
-    if (Test-Path $embedded) { Remove-Item -LiteralPath $embedded -Recurse -Force }
-    Copy-Item -LiteralPath (Join-Path $Dir 'web\dist') -Destination $embedded -Recurse -Force
-    Say '编译后端（go build）...'
-    Push-Location (Join-Path $Dir 'server')
-    try {
-        $env:CGO_ENABLED = '0'
-        & go mod download
-        if ($LASTEXITCODE -ne 0) { Die 'go mod download 失败' }
-        & go build -ldflags "-s -w -X cloudpan/internal/handler.Version=$Version" -o cloudpan.exe .
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'cloudpan.exe')) { Die '后端编译失败' }
-    } finally { Pop-Location }
-    Copy-Item -LiteralPath (Join-Path $Dir 'server\cloudpan.exe') -Destination (Join-Path $Dir 'cloudpan.exe') -Force
+    Say '构建源码版（build.ps1：npm ci + 前端构建 + 嵌入 + Go 编译）...'
+    $env:CP_VERSION = $Version
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Dir 'build.ps1')
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $Dir 'cloudpan.exe'))) { Die '源码版构建失败' }
 }
 
 $pw = $AdminPassword
@@ -325,6 +317,7 @@ CP_PORT=$Port
 CP_DATA=$dataDir
 CP_DB=sqlite
 CP_PUBLIC_URL=
+CP_EDITION=community
 CP_APPSTORE_URL=$StoreUrl
 CP_ADMIN_USER=$AdminUser
 CP_ADMIN_PASSWORD=$pw
@@ -344,14 +337,14 @@ try {
     }
     Set-Acl -LiteralPath $envFile -AclObject $acl
 } catch { Warn '未能收紧 env.local 文件权限，请自行确保该文件不被他人读取' }
-Set-Content -LiteralPath (Join-Path $Dir 'cloudpan.meta') -Value "MODE=$Mode`r`nVERSION=$Version`r`nLOG=$(Join-Path $Dir 'logs\cloudpan.log')`r`n" -Encoding ASCII
+Set-Content -LiteralPath (Join-Path $Dir 'cloudpan.meta') -Value "MODE=$Mode`r`nVERSION=$Version`r`nINSTALL_ROOT=$Dir`r`nLOG=$(Join-Path $Dir 'logs\cloudpan.log')`r`n" -Encoding ASCII
 Write-Runner $Dir
 Add-UserPath $Dir
 
 $ctl = Join-Path $Dir 'cloudpanctl.ps1'
 if (-not $NoStart) {
     Register-Service $Dir
-    if (Wait-Health $Port) {
+    if (Wait-Health $Port ($Version.TrimStart('v'))) {
         Say '服务健康检查通过'
     } else {
         Warn '健康检查超时，最近日志：'

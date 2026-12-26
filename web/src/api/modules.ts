@@ -23,11 +23,11 @@ export interface Policy {
   quotaBytes?: number // 管理员设定的分区标称大小（0=自动）
   uploadCapable?: boolean // 云盘驱动是否允许上传；local 恒支持，缺省按原驱动能力判断
 }
-/** 管理端存储行（GET /admin/policies）：内含 options（密钥）等仅管理员可见字段，
- *  与基础 Policy 的差别是 totalBytes/quotaBytes 恒有值、并多出 statusMsg —— 别把它当 Policy 用 */
+/** 管理端存储行（GET /admin/policies）：options 仅含非敏感字段，敏感项只返回 secretOptions 是否已设置 */
 export interface AdminPolicyRow {
   id: number; name: string; letter: string; type: string; rootPath: string
   options: Record<string, string>
+  secretOptions?: string[]
   status: string; statusMsg: string
   usageBytes: number; quotaBytes: number; totalBytes: number
   createdAt: string
@@ -419,7 +419,7 @@ export interface PageOut<T> { total: number; items: T[] }
 /** 总览（GET /admin/dashboard） */
 export interface AdminDashboard {
   users: number; shares: number; policies: number; recycle: number
-  usedBytes: number; serverTime: number; weekUsers?: number
+  usedBytes: number; serverTime: number; weekUsers?: number; edition?: string; version?: string
 }
 /** 管理端近 7 天聚合趋势（GET /admin/activity；不含日志详情） */
 export interface AdminActivityDay { date: string; operations: number; activeUsers: number; newUsers: number }
@@ -455,27 +455,27 @@ export interface AdminUserShare {
   owner: string; ownerName: string; targetType: string; targetName: string
   views: number; downloads: number; createdAt: string
 }
-/** Document Server 健康态（GET /admin/office-dses；jwt 明文，仅管理员端点） */
-export interface OfficeDs {
-  name: string; url: string; jwt: string; priority: number
-  healthy: boolean; latencyMs: number; active: boolean; origin: string
-}
-export interface OfficeDsState { list: OfficeDs[]; lastCheck: number; active: OfficeDs | null }
-/** 更新检查（GET /admin/update/check） */
+/** 更新检查（GET /admin/update/check；仅公开免费版） */
 export interface UpdateCheck {
   current: string; latest: string; hasUpdate: boolean
-  release: { version: string; name: string; notes: string; url: string; size: number; mode: string }
-  checkedAt: number; busy: boolean
+  checkedAt: number; busy: boolean; mode: 'binary' | 'source'
+  release: { tag: string; version: string; name: string; notes: string; url: string; size: number; asset: string }
 }
 /** 更新进度（GET /admin/update/status） */
 export interface UpdateStatus {
   current: string; status: string; progress: number; received: number; total: number
-  speed: number; target: string; msg: string; started: number
+  speed: number; target: string; msg: string; error?: string; started: number; finished?: number
+  from?: string; mode?: string; busy?: boolean
 }
 /** 更新历史（GET /admin/update/history） */
 export interface UpdateLog {
-  id: number; from: string; to: string; url: string; bytes: number
+  id: number; from: string; to: string; url: string; mode?: string; bytes: number
   status: string; error: string; createdAt: string
+}
+/** 管理端站点设置视图：values 只含公开可编辑项；secrets 只标记敏感项是否已保存 */
+export interface AdminSettingsView {
+  values: Record<string, string>
+  secrets: Record<string, boolean>
 }
 /** 转码能力探测（GET /admin/transcode/probe） */
 export interface TranscodeProbe { ffmpeg: boolean; version: string; hw: string; working: string[] }
@@ -497,8 +497,8 @@ export const adminApi = {
   policyUpdate: (id: number, d: PolicyIn) => put<Policy>(`/admin/policies/${id}`, d),
   policyToggle: (id: number, status: string) => put(`/admin/policies/${id}/status`, { status }),
   policyDelete: (id: number) => del(`/admin/policies/${id}`),
-  settings: () => get<Record<string, string>>('/admin/settings'),
-  settingsSet: (d: Record<string, string>) => put('/admin/settings', d),
+  settings: () => get<AdminSettingsView>('/admin/settings'),
+  settingsSet: (d: Record<string, string>) => put<AdminSettingsView>('/admin/settings', d),
   logs: (page = 1, size = 20, keyword = '') => get<PageOut<AuditItem>>(`/admin/logs?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}`),
   logsExport: (keyword = '') => `/api/admin/logs/export?keyword=${encodeURIComponent(keyword)}&t=${getToken()}`,
   notifications: (page = 1, size = 20, keyword = '', clearedOnly = false) =>
@@ -509,13 +509,9 @@ export const adminApi = {
   userShares: (page = 1, size = 100, keyword = '') => get<PageOut<AdminUserShare>>(`/admin/usershares?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}`),
   userShareDelete: (id: number) => del(`/admin/usershares/${id}`),
   appToggle: (key: string, enabled: boolean) => post(`/admin/apps/${key}/toggle`, { enabled }),
-  officeTest: (url?: string) => post<{ ok: boolean; msg: string }>(url ? `/admin/office-test?url=${encodeURIComponent(url)}` : '/admin/office-test'),
-  // 多 Document Server（健康检查 + 故障切换）
-  officeDses: () => get<OfficeDsState>('/admin/office-dses'),
-  officeDsesSave: (list: { name: string; url: string; jwt: string; priority: number }[]) => post<{ saved: number }>('/admin/office-dses', list),
   // 系统更新
   updateCheck: () => get<UpdateCheck>('/admin/update/check'),
-  updateStart: () => post<{ started: boolean; target: string }>('/admin/update/start'),
+  updateStart: (version?: string) => post<{ started: boolean; target: string; mode: string }>('/admin/update/start', version ? { version } : {}),
   updateStatus: () => get<UpdateStatus>('/admin/update/status'),
   updateHistory: () => get<UpdateLog[]>('/admin/update/history'),
   transcodeProbe: () => get<TranscodeProbe>('/admin/transcode/probe'),

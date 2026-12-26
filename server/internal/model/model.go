@@ -417,8 +417,9 @@ type UpdateLog struct {
 	From      string    `gorm:"size:64" json:"from"`
 	To        string    `gorm:"size:64" json:"to"`
 	URL       string    `gorm:"size:512" json:"url"`
+	Mode      string    `gorm:"size:16" json:"mode"` // binary | source
 	Bytes     int64     `json:"bytes"`
-	Status    string    `gorm:"size:16" json:"status"` // success | failed
+	Status    string    `gorm:"size:16" json:"status"` // running | success | failed | rolled_back
 	Error     string    `gorm:"size:512" json:"error"`
 	CreatedAt time.Time `json:"createdAt"`
 }

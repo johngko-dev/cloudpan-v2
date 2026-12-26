@@ -78,7 +78,10 @@
     </div>
     <div class="ac-set-row">
       <div class="ac-set-lbl"><b>Webhook Token</b><span>可选，作为 Authorization 请求头发给接收端</span></div>
-      <input class="input" v-model="settings.notify_webhook_token" style="width: 340px" placeholder="留空 = 不带" />
+      <div style="display: flex; gap: 8px; align-items: center">
+        <input class="input" type="password" autocomplete="new-password" v-model="settings.notify_webhook_token" @input="onSecretInput('notify_webhook_token')" :disabled="settingsSecretClear.notify_webhook_token" style="width: 340px" :placeholder="settingsSecrets.notify_webhook_token ? '已保存，留空保持不变' : '留空 = 不带'" />
+        <button v-if="settingsSecrets.notify_webhook_token" class="mini-btn" @click="toggleSecretClear('notify_webhook_token')">{{ settingsSecretClear.notify_webhook_token ? '撤销清除' : '清除' }}</button>
+      </div>
     </div>
     <div class="ac-set-row">
       <div class="ac-set-lbl"><b>邮件通知</b><span>通过 SMTP 把通知发到固定邮箱</span></div>
@@ -107,7 +110,8 @@
       <div class="ac-set-lbl"><b>SMTP 账号</b><span>登录账号与密码（授权码）</span></div>
       <div style="display: flex; gap: 8px">
         <input class="input" v-model="settings.notify_email_user" style="width: 220px" placeholder="noreply@example.com" />
-        <input class="input" type="password" v-model="settings.notify_email_pass" style="width: 150px" placeholder="密码/授权码" />
+        <input class="input" type="password" autocomplete="new-password" v-model="settings.notify_email_pass" @input="onSecretInput('notify_email_pass')" :disabled="settingsSecretClear.notify_email_pass" style="width: 190px" :placeholder="settingsSecrets.notify_email_pass ? '已保存，留空保持不变' : '密码/授权码'" />
+        <button v-if="settingsSecrets.notify_email_pass" class="mini-btn" @click="toggleSecretClear('notify_email_pass')">{{ settingsSecretClear.notify_email_pass ? '撤销清除' : '清除' }}</button>
       </div>
     </div>
     <div class="ac-set-row">
@@ -124,6 +128,7 @@
 <script setup lang="ts">
 import AppIcon from '../../components/AppIcon.vue'
 import {
-  settings, tcProbing, tcInfo, saveSettings, probeTranscode
+  settings, settingsSecrets, settingsSecretClear, toggleSecretClear, onSecretInput,
+  tcProbing, tcInfo, saveSettings, probeTranscode
 } from './state'
 </script>

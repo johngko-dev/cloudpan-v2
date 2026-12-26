@@ -138,14 +138,18 @@ for target in $TARGETS; do
     echo "     $(basename "$out") $(du -h "$out" | awk '{print $1}')"
 done
 
-echo "[build-release] 2.5/4 生成公开源码包（排除私有脚本与凭据）"
+echo "[build-release] 2.5/4 生成公开源码包（排除私有脚本与凭据，内置公开运行模板）"
 python3 - "$ROOT" "$OUT_DIR" "$VERSION" <<'PYSRC'
-import os, sys, tarfile
+import os, sys, shutil, tarfile
 root, out_dir, version = sys.argv[1], sys.argv[2], sys.argv[3]
 out = os.path.join(out_dir, f"cloudpan-source-{version}.tar.gz")
 prefix = f"cloudpan-source-{version}"
-exclude_dirs = {".git", "node_modules", "release-artifacts", "private", "备份", "backups", "backup", "data", "server/data", "web/dist", "web/public/downloads"}
-root_private_files = {"start.sh", "build.bat", "start.bat"}
+stage = os.path.join(out_dir, f".src-stage-{prefix}")
+if os.path.isdir(stage):
+    shutil.rmtree(stage)
+os.makedirs(stage)
+exclude_dirs = {".git", "node_modules", "release-artifacts", "private", "备份", "backups", "backup", "data", "server/data", "web/dist", "web/public/downloads", "ops"}
+root_private_files = {"start.sh", "build.bat", "start.bat", "AGENTS.md"}
 exclude_files_anywhere = {"AGENTS.md", "env.local", ".env", "cloudpan.exe", "cloudpan"}
 def skip(path):
     rel = os.path.relpath(path, root).replace(os.sep, "/")
@@ -156,17 +160,68 @@ def skip(path):
     if parts[-1].endswith((".key", ".pem", ".p12", ".pfx", ".cpapp", ".db", ".sqlite", ".sqlite3")): return True
     if rel.startswith("server/internal/web/dist/") and parts[-1] != ".keep": return True
     return False
-with tarfile.open(out, "w:gz") as tar:
+import subprocess
+# 以 Git 清单为准（已跟踪 + 未忽略的新文件），彻底排除本地构建缓存、node_modules、下载包、私有目录等未跟踪垃圾
+try:
+    raw = subprocess.check_output(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    candidates = [x for x in raw.decode("utf-8", "replace").split("\0") if x]
+except Exception:
+    candidates = []
     for base, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if not skip(os.path.join(base, d)))
         for f in sorted(files):
             full = os.path.join(base, f)
-            if skip(full): continue
-            rel = os.path.relpath(full, root).replace(os.sep, "/")
-            ti = tar.gettarinfo(full, arcname=os.path.join(prefix, rel))
+            if not skip(full):
+                candidates.append(os.path.relpath(full, root).replace(os.sep, "/"))
+exclude_prefixes = (
+    "clients/android/app/build/", "clients/android/.gradle/", "clients/android/.kotlin/", "clients/android/build/",
+    "clients/harmony/entry/build/", "clients/harmony/build/", "clients/harmony/.hvigor/", "clients/harmony/oh_modules/",
+    "web/node_modules/", "web/dist/", "server/internal/web/dist/",
+)
+for rel in candidates:
+    if rel in root_private_files: continue
+    if any(rel == d or rel.startswith(d + "/") for d in ("ops", "private", "web/public/downloads")):
+        continue
+    if rel.startswith(exclude_prefixes) and rel != "server/internal/web/dist/.keep":
+        continue
+    if skip(os.path.join(root, rel)):
+        continue
+    full = os.path.join(root, rel)
+    if not os.path.isfile(full):
+        continue
+    dst = os.path.join(stage, rel)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(full, dst)
+# 公开源码包根目录内置公开运行/管理模板（仓库按要求不跟踪根 start.sh，但发布包必须可独立运行）
+def add_root(src_rel, dst_name, mode=None):
+    src = os.path.join(root, src_rel)
+    if not os.path.isfile(src):
+        raise SystemExit(f"missing public template: {src_rel}")
+    dst = os.path.join(stage, dst_name)
+    shutil.copy2(src, dst)
+    if mode is not None:
+        os.chmod(dst, mode)
+for f in ("start.sh", "stop.sh", "restart.sh", "status.sh", "logs.sh", "upgrade.sh"):
+    add_root(os.path.join("deploy", "user", "unix", f), f, 0o755)
+for f in ("start.bat", "stop.bat", "restart.bat", "status.bat", "logs.bat", "upgrade.bat", "install.bat", "upgrade.ps1"):
+    add_root(os.path.join("deploy", "user", "windows", f), f)
+add_root(os.path.join("deploy", "cloudpanctl.sh"), "cloudpanctl", 0o755)
+add_root(os.path.join("deploy", "cloudpanctl.ps1"), "cloudpanctl.ps1")
+with tarfile.open(out, "w:gz") as tar:
+    for base, dirs, files in os.walk(stage):
+        dirs[:] = sorted(dirs)
+        for f in sorted(files):
+            full = os.path.join(base, f)
+            rel = os.path.relpath(full, stage).replace(os.sep, "/")
+            ti = tar.gettarinfo(full, arcname=prefix + "/" + rel)
             ti.uid = ti.gid = 0; ti.uname = ti.gname = "root"
             with open(full, "rb") as fp: tar.addfile(ti, fp)
+shutil.rmtree(stage)
 PYSRC
+if tar -tzf "$OUT_DIR/cloudpan-source-${VERSION}.tar.gz" | grep -Eq "^cloudpan-source-${VERSION}/(ops|private|web/public/downloads)(/|$)"; then
+    echo "[build-release] 源码包含有私有/官方专属目录，停止发布" >&2
+    exit 1
+fi
 ASSETS+=("cloudpan-source-${VERSION}.tar.gz")
 echo "     cloudpan-source-${VERSION}.tar.gz $(du -h "$OUT_DIR/cloudpan-source-${VERSION}.tar.gz" | awk '{print $1}')"
 

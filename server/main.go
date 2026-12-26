@@ -23,6 +23,7 @@ import (
 	"cloudpan/internal/handler"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
+	"cloudpan/internal/updater"
 	"cloudpan/internal/web"
 )
 
@@ -87,6 +88,16 @@ func runRenameAdmin() {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "update-run" {
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "用法: cloudpan update-run <job.json>")
+			os.Exit(2)
+		}
+		os.Exit(updater.RunJob(os.Args[2]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "upgrade" {
+		os.Exit(runUpgradeCLI(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "reset-admin" {
 		runResetAdmin()
 		return
@@ -98,6 +109,7 @@ func main() {
 	cfg := config.Load()
 	appstore.Init(cfg.DataDir, cfg.AppStoreURL, cfg.AppStoreDir)
 	model.InitDB(cfg.DataDir)
+	updater.SyncLogFromState(cfg.DataDir)         // 补记上次在线更新的终态（服务重启后状态仍持久化）
 	appstore.Default.MigrateLegacyPluginConfigs() // 幂等迁移旧 Office 站点设置到插件配置
 	appstore.Default.MigratePremiereToYunmu()     // 幂等迁移旧 Premiere 自动保存等到 yunmu 命名空间（保留旧键备份）
 	appstore.Default.CleanupStalePluginProcs()    // 启动时回收上次留存的插件子进程
@@ -140,24 +152,24 @@ func main() {
 	handler.Setup(r, cfg, site)
 	handler.RegisterDav(r, site.Fs)
 	handler.RegisterS3(r, site)
-	web.Register(r)
-
-	// 显式监听器（而非 r.Run）：系统更新自重启（Unix exec / Windows 新进程）需要先释放端口，
-	// 若不先释放端口，新进程绑定同端口会 EADDRINUSE；update 流程持有引用以便关闭
-	ln, err := net.Listen("tcp", ":"+cfg.Port)
-	if err != nil && strings.TrimSpace(os.Getenv("CP_UPDATE_RESTART")) == "1" {
-		// Windows 在线更新：旧进程退出需要时间，新进程短暂重试绑定同一端口。
-		for i := 0; i < 40; i++ {
-			time.Sleep(150 * time.Millisecond)
-			if ln, err = net.Listen("tcp", ":"+cfg.Port); err == nil {
-				break
-			}
+	// 官方下载中心（Windows 本机增强组件/移动客户端/核心包）只由官方母程序从私有目录托管，
+	// 不随公开仓库或公开发布包分发；公开版页面中的官方组件下载链接指向 yun.johngko.com。
+	if cfg.IsOfficial() {
+		dlDir := cfg.OfficialDownloadsDir()
+		if st, err := os.Stat(dlDir); err == nil && st.IsDir() {
+			r.StaticFS("/downloads", http.Dir(dlDir))
+			log.Printf("[CloudPan] 官方下载中心已挂载: /downloads -> %s", dlDir)
+		} else {
+			log.Printf("[CloudPan] 官方下载中心目录不可用，跳过挂载: %s", dlDir)
 		}
 	}
+	web.Register(r)
+
+	// 显式监听器（而非 r.Run）：便于优雅退出与端口管理
+	ln, err := net.Listen("tcp", ":"+cfg.Port)
 	if err != nil {
 		log.Fatalf("监听 :%s 失败: %v", cfg.Port, err)
 	}
-	handler.SetUpdateListener(ln)
 	log.Printf("CloudPan 启动: http://localhost:%s  数据目录: %s", cfg.Port, cfg.DataDir)
 	// 读侧超时：卡住不传 body 的分片连接会无限占用 goroutine/FD/已创建的分片文件
 	// （慢速上传 4MB 分片远小于 30min，正常流量不受影响）。
@@ -179,10 +191,7 @@ func main() {
 	}()
 	if err := srv.Serve(ln); err != nil {
 		if errors.Is(err, net.ErrClosed) {
-			// 系统更新自重启：更新流程 exec 前会关闭监听器，此时主流程退出，
-			// 睡一段时间给 exec 留出接管时间（exec 成功后本进程已不存在，睡眠无副作用）
-			log.Printf("监听器已关闭（系统更新自重启中），等待 exec 接管…")
-			time.Sleep(10 * time.Second)
+			log.Printf("[CloudPan] 服务已停止")
 			return
 		}
 		log.Fatalf("启动失败: %v", err)

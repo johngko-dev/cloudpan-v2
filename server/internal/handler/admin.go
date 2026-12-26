@@ -2,11 +2,13 @@ package handler
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -34,9 +36,14 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 	// 最近 7 天新增用户
 	var weekUsers int64
 	model.DB.Model(&model.User{}).Where("created_at >= ?", time.Now().AddDate(0, 0, -7)).Count(&weekUsers)
+	edition := "community"
+	if h.Site != nil && h.Site.Cfg != nil && h.Site.Cfg.Edition != "" {
+		edition = h.Site.Cfg.Edition
+	}
 	dto.OK(c, gin.H{
 		"users": users, "shares": shares, "policies": policies, "recycle": recycle,
 		"usedBytes": usedSum, "weekUsers": weekUsers, "serverTime": nowUnix(),
+		"edition": edition, "version": Version,
 	})
 }
 
@@ -111,11 +118,11 @@ func (h *AdminHandler) UserCreate(c *gin.Context) {
 
 func (h *AdminHandler) UserUpdate(c *gin.Context) {
 	var in struct {
-		Nickname *string         `json:"nickname"`
-		Role     *string         `json:"role"`
-		GroupID  *uint           `json:"groupId"`
-		Disabled *bool           `json:"disabled"`
-		QuotaMB  *int64          `json:"quotaMB"`
+		Nickname *string          `json:"nickname"`
+		Role     *string          `json:"role"`
+		GroupID  *uint            `json:"groupId"`
+		Disabled *bool            `json:"disabled"`
+		QuotaMB  *int64           `json:"quotaMB"`
 		AppPerms *map[string]bool `json:"appPerms"` // 个人权限覆盖；传 {} = 全部恢复跟随用户组
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
@@ -222,23 +229,23 @@ func (h *AdminHandler) GroupList(c *gin.Context) {
 
 func (h *AdminHandler) GroupSave(c *gin.Context) {
 	var in struct {
-		ID                   uint             `json:"id"`
-		Name                 string           `json:"name" binding:"required"`
-		QuotaMB              int64            `json:"quotaMB"`
-		AllowShare           bool             `json:"allowShare"`
-		AllowWebdav          bool             `json:"allowWebdav"`
-		AllowArchive         bool             `json:"allowArchive"`
-		AllowOffline         bool             `json:"allowOffline"`
-		ShareAllowDownload   bool             `json:"shareAllowDownload"`
-		ReadOnly             bool             `json:"readOnly"`
-		DownloadSpeedKB      int64            `json:"downloadSpeedKB"`
-		RecycleRetentionDays int              `json:"recycleRetentionDays"`
-		KeepVersions         int              `json:"keepVersions"`
-		VersionRetentionDays int              `json:"versionRetentionDays"`
-		AllowedPolicyIDs     string           `json:"allowedPolicyIds"`
-		AppPerms             map[string]bool  `json:"appPerms"` // 组级应用权限；缺省键 = 允许
-		IsDefault            bool             `json:"isDefault"`
-		Remark               string           `json:"remark"`
+		ID                   uint            `json:"id"`
+		Name                 string          `json:"name" binding:"required"`
+		QuotaMB              int64           `json:"quotaMB"`
+		AllowShare           bool            `json:"allowShare"`
+		AllowWebdav          bool            `json:"allowWebdav"`
+		AllowArchive         bool            `json:"allowArchive"`
+		AllowOffline         bool            `json:"allowOffline"`
+		ShareAllowDownload   bool            `json:"shareAllowDownload"`
+		ReadOnly             bool            `json:"readOnly"`
+		DownloadSpeedKB      int64           `json:"downloadSpeedKB"`
+		RecycleRetentionDays int             `json:"recycleRetentionDays"`
+		KeepVersions         int             `json:"keepVersions"`
+		VersionRetentionDays int             `json:"versionRetentionDays"`
+		AllowedPolicyIDs     string          `json:"allowedPolicyIds"`
+		AppPerms             map[string]bool `json:"appPerms"` // 组级应用权限；缺省键 = 允许
+		IsDefault            bool            `json:"isDefault"`
+		Remark               string          `json:"remark"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		dto.Fail(c, 400, "参数错误")
@@ -266,7 +273,7 @@ func (h *AdminHandler) GroupSave(c *gin.Context) {
 		"allow_webdav": in.AllowWebdav, "allow_archive": in.AllowArchive, "allow_offline": in.AllowOffline,
 		"share_allow_download": in.ShareAllowDownload, "read_only": in.ReadOnly, "download_speed_kb": in.DownloadSpeedKB,
 		"recycle_retention_days": in.RecycleRetentionDays,
-		"keep_versions": in.KeepVersions, "version_retention_days": in.VersionRetentionDays,
+		"keep_versions":          in.KeepVersions, "version_retention_days": in.VersionRetentionDays,
 		"allowed_policy_ids": in.AllowedPolicyIDs, "app_perms": perms,
 		"is_default": in.IsDefault, "remark": in.Remark,
 	}).Error; err != nil {
@@ -301,19 +308,58 @@ func (h *AdminHandler) GroupDelete(c *gin.Context) {
 // ---- 存储策略 ----
 
 type policyIn struct {
-	Name     string `json:"name" binding:"required"`
-	Letter   string `json:"letter" binding:"required"`
-	Type     string `json:"type" binding:"required"`
-	RootPath string `json:"rootPath"`
+	Name     string            `json:"name" binding:"required"`
+	Letter   string            `json:"letter" binding:"required"`
+	Type     string            `json:"type" binding:"required"`
+	RootPath string            `json:"rootPath"`
 	Options  map[string]string `json:"options"`
 	// QuotaGB 分区标称大小（GB）：0=自动（本地盘取根目录所在分区真实大小）
 	QuotaGB int64 `json:"quotaGB"`
 }
 
+// 云盘策略的敏感选项：只写不回显，管理端列表仅返回是否已设置（secretOptions）
+var policySecretOptionKeys = map[string]bool{
+	"client_secret": true, "refresh_token": true, "access_token": true, "cookie": true,
+}
+
+func splitPolicyOptions(opts map[string]string) (map[string]string, []string) {
+	pub := map[string]string{}
+	set := []string{}
+	for k, v := range opts {
+		if policySecretOptionKeys[k] {
+			if strings.TrimSpace(v) != "" {
+				set = append(set, k)
+			}
+			continue
+		}
+		pub[k] = v
+	}
+	sort.Strings(set)
+	return pub, set
+}
+
+// mergePolicyOptions 合并策略选项：敏感项留空/缺省表示保持原值，非敏感项按提交覆盖。
+func mergePolicyOptions(existing, incoming map[string]string) map[string]string {
+	out := make(map[string]string, len(existing)+len(incoming))
+	for k, v := range existing {
+		out[k] = v
+	}
+	for k, v := range incoming {
+		if policySecretOptionKeys[k] {
+			if strings.TrimSpace(v) != "" {
+				out[k] = v
+			}
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
 func (h *AdminHandler) PolicyList(c *gin.Context) {
 	var items []model.Policy
 	model.DB.Order("letter").Find(&items)
-	// admin 专用 DTO：包含 options（密钥），普通用户接口不会暴露
+	// admin 专用 DTO：options 只含非敏感字段，敏感项仅给 secretOptions 标记
 	out := make([]gin.H, 0, len(items))
 	for _, p := range items {
 		total := int64(0)
@@ -333,9 +379,10 @@ func (h *AdminHandler) PolicyList(c *gin.Context) {
 			}
 		}
 
+		pubOpts, secretSet := splitPolicyOptions(map[string]string(p.Opts()))
 		out = append(out, gin.H{
 			"id": p.ID, "name": p.Name, "letter": p.Letter, "type": p.Type,
-			"rootPath": p.RootPath, "options": p.Opts(), "status": p.Status,
+			"rootPath": p.RootPath, "options": pubOpts, "secretOptions": secretSet, "status": p.Status,
 			"statusMsg": p.StatusMsg, "usageBytes": used,
 			"quotaBytes": p.QuotaBytes, "totalBytes": total, "createdAt": p.CreatedAt,
 		})
@@ -356,7 +403,7 @@ func (h *AdminHandler) PolicyCreate(c *gin.Context) {
 	u := middleware.CurrentUser(c)
 	opts := "{}"
 	if in.Options != nil {
-		opts = marshalOpts(in.Options)
+		opts = marshalOpts(mergePolicyOptions(nil, in.Options))
 	}
 	p := model.Policy{Name: in.Name, Letter: in.Letter, Type: in.Type, RootPath: in.RootPath, Options: opts, CreatedBy: u.ID, QuotaBytes: quotaBytesFromGB(in.QuotaGB)}
 	if in.Type == "local" {
@@ -411,11 +458,15 @@ func (h *AdminHandler) PolicyUpdate(c *gin.Context) {
 	}
 	opts := p.Options
 	if in.Options != nil {
-		opts = marshalOpts(in.Options)
+		existing := map[string]string{}
+		if len(p.Options) > 0 {
+			_ = json.Unmarshal([]byte(p.Options), &existing)
+		}
+		opts = marshalOpts(mergePolicyOptions(existing, in.Options))
 	}
 	model.DB.Model(&p).Updates(map[string]interface{}{
 		"name": in.Name, "letter": in.Letter, "root_path": in.RootPath, "options": opts,
-		"status": orDefault(c.Query("status"), p.Status),
+		"status":      orDefault(c.Query("status"), p.Status),
 		"quota_bytes": quotaBytesFromGB(in.QuotaGB),
 	})
 	h.Site.Fs.Invalidate(p.ID)
@@ -482,22 +533,52 @@ func (h *AdminHandler) PolicyDelete(c *gin.Context) {
 
 // ---- 站点设置 ----
 
-func (h *AdminHandler) SettingsGet(c *gin.Context) {
-	dto.OK(c, GetSiteSettings())
+// AdminSettingsView 管理端设置视图：只返回公开可编辑项；敏感项只告诉前端是否已设置，
+// 永不把明文/密文/内部键（VAPID 私钥、旧 ONLYOFFICE 密钥等）下发浏览器。
+type AdminSettingsView struct {
+	Values  map[string]string `json:"values"`
+	Secrets map[string]bool   `json:"secrets"`
 }
 
-// siteSettingKeys 允许通过管理接口写入的站点设置键白名单。
-// 拒绝未知键：既避免写入任意键污染后续逻辑，也防止覆盖 visitor_group_synced 等内部标记。
+// siteSettingKeys 允许通过管理接口写入的公开站点设置键白名单（敏感键单列）。
+// 不再包含旧 ONLYOFFICE 设置与更新仓库/直链配置：前者已迁移到 Office 编辑器插件配置，
+// 后者由公开版更新器固定读取公开 GitHub 仓库。
 var siteSettingKeys = map[string]bool{
 	"site_name": true, "announcement": true, "site_theme": true, "public_url": true,
 	"register_open": true, "register_invite_code": true, "guest_login": true,
 	"demo_share": true, "standalone_apps": true, "wallpaper_catalog": true, "brand_logo": true,
 	"video_transcode": true, "webdav_enabled": true, "totp_enforce": true, "s3_enabled": true,
-	"onlyoffice_url": true, "onlyoffice_jwt": true, "onlyoffice_dses": true,
-	"notify_webhook_url": true, "notify_webhook_token": true,
+	"notify_webhook_url":   true,
 	"notify_email_enabled": true, "notify_email_host": true, "notify_email_port": true,
-	"notify_email_user": true, "notify_email_pass": true, "notify_email_from": true, "notify_email_to": true,
-	"update_url": true, "update_version": true, "update_repo": true, "update_proxy": true,
+	"notify_email_user": true, "notify_email_from": true, "notify_email_to": true,
+	"update_proxy": true,
+}
+
+// 敏感设置：只写不回显；前端提交非空值表示覆盖，提交空串表示清除。
+var siteSettingSecretKeys = map[string]bool{
+	"notify_webhook_token": true,
+	"notify_email_pass":    true,
+}
+
+func buildAdminSettingsView() AdminSettingsView {
+	all := GetSiteSettings()
+	v := AdminSettingsView{Values: map[string]string{}, Secrets: map[string]bool{}}
+	for k := range siteSettingKeys {
+		if siteSettingSecretKeys[k] {
+			continue
+		}
+		if x, ok := all[k]; ok {
+			v.Values[k] = x
+		}
+	}
+	for k := range siteSettingSecretKeys {
+		v.Secrets[k] = strings.TrimSpace(all[k]) != ""
+	}
+	return v
+}
+
+func (h *AdminHandler) SettingsGet(c *gin.Context) {
+	dto.OK(c, buildAdminSettingsView())
 }
 
 func (h *AdminHandler) SettingsSet(c *gin.Context) {
@@ -508,21 +589,29 @@ func (h *AdminHandler) SettingsSet(c *gin.Context) {
 	}
 	// 先整批校验再落库：命中未知键时不做任何写入，避免半批生效
 	for k := range in {
-		if !siteSettingKeys[k] {
+		if !siteSettingKeys[k] && !siteSettingSecretKeys[k] {
 			dto.Fail(c, 400, "不支持的设置项: "+k)
 			return
 		}
 	}
 	for k, v := range in {
-		// 敏感设置（SMTP 授权码等）落库前密封；历史密文原样透传（前缀防二次加密）
-		if k == "notify_email_pass" {
+		if siteSettingSecretKeys[k] {
+			// 空串 = 清除；非空值落库前统一密封（密文幂等透传）
+			if v == "" {
+				model.DB.Save(&model.SiteSetting{Key: k, Value: ""})
+				continue
+			}
 			v = sealSecret(v)
+			if v == "" {
+				dto.Fail(c, 500, "敏感设置加密失败，未保存")
+				return
+			}
 		}
 		model.DB.Save(&model.SiteSetting{Key: k, Value: v})
 	}
 	middleware.Audit(c, "admin", "更新站点设置")
 	InvalidateSiteSettings() // 立即失效读缓存，保证返回与下次读取都是新值
-	dto.OK(c, GetSiteSettings())
+	dto.OK(c, buildAdminSettingsView())
 }
 
 // ---- 审计日志 / 任务 ----
@@ -687,7 +776,7 @@ func (h *AdminHandler) ShareDelete(c *gin.Context) {
 	if sh.Token != "" {
 		_ = os.RemoveAll(filepath.Join(h.Site.Cfg.Sub("sharedata"), filepath.Base(sh.Token)))
 	}
-	middleware.Audit(c, "admin", "管理员取消分享 #" + c.Param("id"))
+	middleware.Audit(c, "admin", "管理员取消分享 #"+c.Param("id"))
 	dto.OK(c, nil)
 }
 
@@ -780,7 +869,7 @@ func (h *AdminHandler) UserShareAudit(c *gin.Context) {
 		out = append(out, gin.H{
 			"id": s.ID, "name": s.Name, "path": s.Path, "perm": s.Perm,
 			"policy": polNames[s.PolicyID],
-			"owner": o.Nickname, "ownerName": o.Username,
+			"owner":  o.Nickname, "ownerName": o.Username,
 			"targetType": tt, "targetName": targetName,
 			"views": s.Views, "downloads": s.Downloads,
 			"createdAt": s.CreatedAt,
@@ -792,7 +881,7 @@ func (h *AdminHandler) UserShareAudit(c *gin.Context) {
 // UserShareCancel 管理员取消站内共享（与分享审计的取消分享对应）
 func (h *AdminHandler) UserShareCancel(c *gin.Context) {
 	model.DB.Delete(&model.UserShare{}, c.Param("id"))
-	middleware.Audit(c, "admin", "管理员取消站内共享 #" + c.Param("id"))
+	middleware.Audit(c, "admin", "管理员取消站内共享 #"+c.Param("id"))
 	dto.OK(c, nil)
 }
 
@@ -832,4 +921,3 @@ func marshalOpts(m map[string]string) string {
 	b, _ := jsonMarshal(m)
 	return string(b)
 }
-

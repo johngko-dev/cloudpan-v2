@@ -156,12 +156,15 @@ verify_checksum() {
 }
 
 wait_health() {
-    local port="$1" i code
+    local port="$1" expected="${2:-}" i code body
     i=0
-    while [ "$i" -lt 45 ]; do
+    while [ "$i" -lt 60 ]; do
+        body="$(curl -s --max-time 2 "http://127.0.0.1:${port}/api/site/public" 2>/dev/null || true)"
         code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${port}/api/site/public" 2>/dev/null || echo 000)"
         if [ "$code" = "200" ]; then
-            return 0
+            if [ -z "$expected" ] || printf '%s' "$body" | grep -Fq "\"version\":\"${expected}\""; then
+                return 0
+            fi
         fi
         sleep 1
         i=$((i + 1))
@@ -179,6 +182,7 @@ CP_PORT=$PORT
 CP_DATA=$data_dir
 CP_DB=sqlite
 CP_PUBLIC_URL=
+CP_EDITION=community
 CP_APPSTORE_URL=$STORE_URL
 CP_ADMIN_USER=$ADMIN_USER
 CP_ADMIN_PASSWORD=$pw
@@ -213,7 +217,7 @@ print_summary() {
 ensure_not_installed() {
     local dir="$1"
     if [ -f "$dir/env.local" ] || [ -d "$dir/data" ] || [ -f "$dir/server/data" ]; then
-        die "检测到已有 CloudPan 安装或数据目录: $dir（为避免覆盖数据已中止；升级请使用管理后台在线更新，卸载请用 cloudpanctl uninstall）"
+        die "检测到已有 CloudPan 安装或数据目录: $dir（为避免覆盖数据已中止；升级请使用管理后台在线更新或 cloudpanctl upgrade，卸载请用 cloudpanctl uninstall）"
     fi
 }
 
@@ -271,6 +275,7 @@ install_binary() {
     cat > "$INSTALL_DIR/cloudpan.meta" <<EOF
 MODE=binary
 VERSION=$VERSION
+INSTALL_ROOT=$INSTALL_DIR
 LOG=$INSTALL_DIR/logs/cloudpan.log
 EOF
     chmod 644 "$INSTALL_DIR/cloudpan.meta"
@@ -300,7 +305,7 @@ EOF
         ln -sf "$INSTALL_DIR/cloudpanctl" /usr/local/bin/cloudpanctl
         CTL_CMD="cloudpanctl"
     elif [ "$TARGET_OS" = "darwin" ]; then
-        setup_macos_service "$INSTALL_DIR/cloudpan" "$INSTALL_DIR" "$INSTALL_DIR/logs/cloudpan.log"
+        setup_macos_service "$INSTALL_DIR/cloudpan" "$INSTALL_DIR" "$INSTALL_DIR/logs/cloudpan.log" "$INSTALL_DIR/env.local"
         mkdir -p "$HOME/.local/bin"
         ln -sf "$INSTALL_DIR/cloudpanctl" "$HOME/.local/bin/cloudpanctl"
         CTL_CMD="$HOME/.local/bin/cloudpanctl"
@@ -312,7 +317,7 @@ EOF
         CTL_CMD="$HOME/.local/bin/cloudpanctl"
     fi
 
-    if wait_health "$PORT"; then
+    if wait_health "$PORT" "${VERSION#v}"; then
         say "服务健康检查通过"
     else
         warn "健康检查超时，最近日志："
@@ -328,16 +333,17 @@ EOF
 }
 
 setup_macos_service() {
-    local exec_path="$1" work_dir="$2" log_file="$3"
+    local exec_path="$1" work_dir="$2" log_file="$3" env_file="${4:-}"
     local dir; dir="$(dirname "$log_file")"
     mkdir -p "$dir" "$work_dir"
     touch "$log_file" && chmod 600 "$log_file" 2>/dev/null || true
+    [ -n "$env_file" ] || env_file="$work_dir/env.local"
     local runner="$work_dir/cloudpan-run.sh"
     cat > "$runner" <<EOF
 #!/bin/bash
 set -e
 DIR="$work_dir"
-ENV_FILE="$work_dir/env.local"
+ENV_FILE="$env_file"
 if [ -f "\$ENV_FILE" ]; then
     while IFS='=' read -r k v || [ -n "\$k" ]; do
         case "\$k" in ''|\\#*) continue ;; esac
@@ -376,47 +382,55 @@ install_source() {
         if [ "$IS_ROOT" = "1" ]; then
             INSTALL_DIR="/opt/cloudpan"
         else
-            [ "$TARGET_OS" = "darwin" ] && INSTALL_DIR="$HOME/cloudpan" || INSTALL_DIR="$HOME/cloudpan"
+            INSTALL_DIR="$HOME/cloudpan"
         fi
     fi
     ensure_not_installed "$INSTALL_DIR"
     if [ -e "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null || true)" ]; then
         die "目标目录已存在且不为空: $INSTALL_DIR"
     fi
-    say "下载源码归档 $VERSION ..."
-    local archive="$TMP_DIR/source.tar.gz"
-    download "https://github.com/$REPO/archive/refs/tags/$VERSION.tar.gz" "$archive"
+
+    # 源码版构建依赖：Go 1.27+ 与 Node.js 18+/npm
+    export PATH="/usr/local/go/bin:/opt/go/bin:/opt/homebrew/bin:$PATH"
+    for _d in /opt/nodejs/*/bin /www/server/nodejs/*/bin "$HOME"/.nvm/versions/node/*/bin; do
+        [ -d "$_d" ] && PATH="$_d:$PATH"
+    done
+    export PATH
+    if [ "$TARGET_OS" = "darwin" ] && command -v brew >/dev/null 2>&1; then
+        for c in go node npm; do
+            if ! command -v "$c" >/dev/null 2>&1; then
+                say "通过 Homebrew 安装缺失构建依赖: $c ..."
+                case "$c" in go) brew install go ;; *) brew install node ;; esac || die "Homebrew 安装依赖失败"
+            fi
+        done
+    fi
+    command -v go >/dev/null 2>&1 || die "源码版需要 Go 1.27+：请先安装 Go（https://go.dev/dl/），或改用默认二进制版安装"
+    command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || die "源码版需要 Node.js 18+ 与 npm：请先安装 Node.js，或改用默认二进制版安装"
+
+    say "下载源码发布包 cloudpan-source-${VERSION}.tar.gz ..."
+    local asset="cloudpan-source-${VERSION}.tar.gz"
+    local archive="$TMP_DIR/$asset"
+    download "https://github.com/$REPO/releases/download/$VERSION/$asset" "$archive"
+    download "https://github.com/$REPO/releases/download/$VERSION/SHA256SUMS" "$TMP_DIR/SHA256SUMS"
+    verify_checksum "$archive" "$TMP_DIR/SHA256SUMS" "$asset"
     mkdir -p "$TMP_DIR/src"
     tar -xzf "$archive" -C "$TMP_DIR/src"
     local src_root
-    src_root="$(find "$TMP_DIR/src" -mindepth 1 -maxdepth 1 -type d | head -1)"
-    [ -n "$src_root" ] || die "源码归档解压失败"
-    [ -f "$src_root/start.sh" ] || die "源码归档不完整（缺少 start.sh）"
+    src_root="$TMP_DIR/src/cloudpan-source-${VERSION}"
+    if [ ! -f "$src_root/build.sh" ]; then
+        # 兼容 tar 顶层目录名变化：POSIX 遍历查找，不依赖 GNU find -printf（macOS 可用）
+        for cand in "$TMP_DIR/src"/*; do
+            if [ -f "$cand/build.sh" ]; then src_root="$cand"; break; fi
+            if [ -f "$cand/build.ps1" ] && [ -f "$cand/build.sh" ]; then src_root="$cand"; break; fi
+        done
+    fi
+    [ -n "$src_root" ] && [ -f "$src_root/build.sh" ] || die "源码发布包不完整（缺少 build.sh）"
     mkdir -p "$INSTALL_DIR"
     cp -R "$src_root/." "$INSTALL_DIR/"
-    install -m 755 "$INSTALL_DIR/deploy/cloudpanctl.sh" "$INSTALL_DIR/cloudpanctl"
-
-    if [ "$TARGET_OS" = "linux" ]; then
-        say "安装系统依赖与 Go/Node 工具链（源码版，可能需要 sudo/apt/dnf）..."
-        ( cd "$INSTALL_DIR" && bash start.sh software ) || die "系统软件安装失败，请查看上方输出"
-        ( cd "$INSTALL_DIR" && bash start.sh deps ) || die "项目依赖安装失败，请查看上方输出"
-    else
-        if ! command -v brew >/dev/null 2>&1; then
-            die "macOS 源码版需要 Homebrew 安装 Go/Node。请先安装 Homebrew 后重试，或使用二进制版一行命令。"
-        fi
-        local need_brew=""
-        command -v go >/dev/null 2>&1 || need_brew="$need_brew go"
-        command -v node >/dev/null 2>&1 || need_brew="$need_brew node"
-        command -v npm >/dev/null 2>&1 || need_brew="$need_brew node"
-        if [ -n "$need_brew" ]; then
-            say "通过 Homebrew 安装缺失依赖:$need_brew（可能需要几分钟）..."
-            brew install $need_brew || die "Homebrew 安装依赖失败"
-        fi
-        command -v python3 >/dev/null 2>&1 || warn "未找到 python3（核心构建不需要，可忽略）"
-        say "安装前端依赖与 Go 模块..."
-        ( cd "$INSTALL_DIR/web" && npm ci --no-audit --no-fund ) || die "npm ci 失败"
-        ( cd "$INSTALL_DIR/server" && go mod download ) || die "go mod download 失败"
-    fi
+    # 兼容：公开源码包根目录自带公开运行模板；若缺失则从包内模板补齐（不涉及任何私有脚本）
+    [ -f "$INSTALL_DIR/start.sh" ] || cp "$INSTALL_DIR/deploy/user/unix/start.sh" "$INSTALL_DIR/start.sh" 2>/dev/null || true
+    [ -x "$INSTALL_DIR/cloudpanctl" ] || install -m 755 "$INSTALL_DIR/deploy/cloudpanctl.sh" "$INSTALL_DIR/cloudpanctl"
+    [ -f "$INSTALL_DIR/deploy/cloudpan.source.service.tpl" ] || die "源码发布包缺少 deploy/cloudpan.source.service.tpl"
 
     local pw="$ADMIN_PASSWORD"
     local generated=0
@@ -429,18 +443,21 @@ install_source() {
     cat > "$INSTALL_DIR/cloudpan.meta" <<EOF
 MODE=source
 VERSION=$VERSION
+INSTALL_ROOT=$INSTALL_DIR
 LOG=$INSTALL_DIR/logs/cloudpan.log
 EOF
     chmod 644 "$INSTALL_DIR/cloudpan.meta"
+    mkdir -p "$INSTALL_DIR/logs"
 
-    say "构建核心（前端 + 后端嵌入），首次约 1-3 分钟..."
-    ( cd "$INSTALL_DIR" && CP_VERSION="$VERSION" PATH="/usr/local/go/bin:/opt/go/bin:/opt/homebrew/bin:$PATH" bash start.sh build ) || die "源码构建失败"
+    say "构建源码版（npm ci + 前端构建 + 嵌入 + Go 编译），首次约 1-5 分钟..."
+    ( cd "$INSTALL_DIR" && CP_VERSION="$VERSION" bash build.sh ) || die "源码构建失败，请查看上方输出"
+    [ -x "$INSTALL_DIR/server/cloudpan" ] || die "源码构建后缺少可执行文件 server/cloudpan"
 
     if [ "$TARGET_OS" = "darwin" ]; then
         xattr -dr com.apple.quarantine "$INSTALL_DIR" 2>/dev/null || true
     fi
     if [ "$NO_START" = "1" ]; then
-        say "源码已构建但未启动。启动方式: cd $INSTALL_DIR && bash start.sh start"
+        say "源码版已构建但未启动。启动方式: $INSTALL_DIR/cloudpanctl start"
         print_summary "source" "$pw" "$INSTALL_DIR" "$INSTALL_DIR/cloudpanctl"
         return 0
     fi
@@ -452,7 +469,8 @@ EOF
         mkdir -p /var/log/cloudpan
         touch /var/log/cloudpan/cloudpan.log
         chmod 600 /var/log/cloudpan/cloudpan.log
-        sed "s|__ROOT__|$INSTALL_DIR|g" "$INSTALL_DIR/ops/cloudpan.service.tpl" > /etc/systemd/system/cloudpan.service
+        sed -e "s|__ROOT__|$INSTALL_DIR|g" -e "s|__WORKDIR__|$INSTALL_DIR/server|g" -e "s|__LOG__|/var/log/cloudpan/cloudpan.log|g" \
+            "$INSTALL_DIR/deploy/cloudpan.source.service.tpl" > /etc/systemd/system/cloudpan.service
         chmod 644 /etc/systemd/system/cloudpan.service
         systemctl daemon-reload
         systemctl enable --now cloudpan.service
@@ -460,18 +478,18 @@ EOF
         CTL_CMD="cloudpanctl"
     elif [ "$TARGET_OS" = "darwin" ]; then
         chmod 755 "$INSTALL_DIR/cloudpanctl" 2>/dev/null || true
-        setup_macos_service "$INSTALL_DIR/server/cloudpan" "$INSTALL_DIR/server" "$INSTALL_DIR/logs/cloudpan.log"
+        setup_macos_service "$INSTALL_DIR/server/cloudpan" "$INSTALL_DIR/server" "$INSTALL_DIR/logs/cloudpan.log" "$INSTALL_DIR/env.local"
         mkdir -p "$HOME/.local/bin"
         ln -sf "$INSTALL_DIR/cloudpanctl" "$HOME/.local/bin/cloudpanctl"
         CTL_CMD="$HOME/.local/bin/cloudpanctl"
     else
-        ( cd "$INSTALL_DIR" && bash start.sh start ) || die "源码版启动失败"
+        "$INSTALL_DIR/cloudpanctl" start || die "源码版启动失败"
         ln -sf "$INSTALL_DIR/cloudpanctl" "$HOME/.local/bin/cloudpanctl" 2>/dev/null || true
         CTL_CMD="$INSTALL_DIR/cloudpanctl"
     fi
 
-    if wait_health "$PORT"; then
-        say "服务健康检查通过"
+    if wait_health "$PORT" "${VERSION#v}"; then
+        say "服务健康检查通过（版本 ${VERSION#v}）"
     else
         warn "健康检查超时，最近日志："
         tail -n 30 "$INSTALL_DIR/logs/cloudpan.log" 2>/dev/null >&2 || true
