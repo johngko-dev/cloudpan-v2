@@ -171,6 +171,23 @@ async function handleRpc(method: string, params: any): Promise<any> {
       out.url = params.folder ? '' : safeRaw(r.policyId, r.path)
       return out
     }
+    case 'file.list': {
+      if (!allowed.has('fs.read') && !allowed.has('fs.pick')) throw new Error('应用无文件浏览权限')
+      const policyId = Number(params.policyId || 0)
+      const dirPath = String(params.path || '')
+      if (!policyId) throw new Error('缺少云盘')
+      const r = await fsApi.list(policyId, dirPath)
+      const list = (r.items || []).map((it: any) => {
+        const itemPath = String(it.path || it.name || '').replace(/^\/+/, '')
+        const url = it.isDir ? '' : safeRaw(policyId, itemPath)
+        return {
+          name: it.name, path: itemPath, isDir: !!it.isDir, size: it.size || 0,
+          ext: it.ext || '', modTime: it.modTime || 0,
+          url, thumb: url ? url + '&thumb=1' : '', cover: url ? url + '&cover=1' : ''
+        }
+      })
+      return { policyId, path: r.path || dirPath, items: list }
+    }
     case 'file.saveAs': {
       if (!allowed.has('fs.write')) throw new Error('应用无文件写入权限')
       const r = await requestFilePick({ title: params.title || '保存文件', folder: true })

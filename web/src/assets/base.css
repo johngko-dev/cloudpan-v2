@@ -425,7 +425,8 @@ html.cp-dragging .wx-widget {
 
 /* ============ 对话框 ============ */
 .dialog-mask {
-  position: absolute; inset: 0; background: rgba(0,0,0,0.25); z-index: 800;
+  /* 全屏对话框需高于手机云桌面壳 (.ms-root z-index:900)，否则移动端应用内选择的文件/保存对话框会被插件 iframe 盖住 */
+  position: absolute; inset: 0; background: rgba(0,0,0,0.25); z-index: 1000;
   display: flex; align-items: center; justify-content: center;
 }
 .dialog {
