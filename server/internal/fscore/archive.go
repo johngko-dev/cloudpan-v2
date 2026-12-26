@@ -36,8 +36,9 @@ type ArchEntry struct {
 
 // ArchMeta 归档元信息
 type ArchMeta struct {
-	Format   string `json:"format"` // zip | 7z | tar
+	Format   string `json:"format"`   // zip | 7z | tar
 	Compress string `json:"compress"` // "" | gzip | bzip2 | xz（仅 tar）
+	Size     int64  `json:"size"`     // 归档文件本身字节数
 }
 
 // ZipEncodings zip 文件名编码（hdr.NonUTF8 时按所选编码解码；空 = 不转码）
@@ -117,6 +118,33 @@ func extractRootOf(arcVP string) (string, error) {
 		rootName = "extracted"
 	}
 	return Join(parent, rootName)
+}
+
+// resolveExtractRoot 默认解压根目录并规避同名冲突：若归档同目录下已存在同名文件
+// （例如先前解压过同名 txt、这次解压 auto-upload.txt.zip），自动改用「名称 (2)」等唯一目录，
+// 否则 Mkdir 失败被忽略后写入会报 "not a directory"。
+func resolveExtractRoot(d Driver, arcVP string) (string, error) {
+	root, err := extractRootOf(arcVP)
+	if err != nil {
+		return "", err
+	}
+	st, err := d.Stat(root)
+	if err != nil || st == nil || st.IsDir {
+		return root, nil
+	}
+	parent := path.Dir(root)
+	base := path.Base(root)
+	for i := 2; i < 1000; i++ {
+		cand, jerr := Join(parent, fmt.Sprintf("%s (%d)", base, i))
+		if jerr != nil {
+			continue
+		}
+		e2, err2 := d.Stat(cand)
+		if err2 != nil || e2 == nil || e2.IsDir {
+			return cand, nil
+		}
+	}
+	return root, nil
 }
 
 // copyToTmp 把归档完整复制到临时区（zip/7z 需要可寻址读取）；返回临时文件路径，调用方负责删除
@@ -579,7 +607,7 @@ func (s *Service) Extract7zOrRar(d Driver, arcVP, mask, dst, password string, on
 	}
 	rootVP := dst
 	if rootVP == "" {
-		rootVP, err = extractRootOf(arcVP)
+		rootVP, err = resolveExtractRoot(d, arcVP)
 		if err != nil {
 			return 0, err
 		}

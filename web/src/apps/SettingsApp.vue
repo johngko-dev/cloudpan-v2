@@ -120,7 +120,7 @@
                 <button class="btn" @click="doDavPwd">保存</button>
               </div>
               <div v-if="session.group && session.group.allowWebdav" style="font-size: 12px; color: var(--text-3); margin-top: 6px">
-                挂载地址：http://你的服务器地址/dav/{{ session.user?.username }}
+                挂载地址：{{ davOrigin }}/dav/{{ session.user?.username }}
               </div>
               <div v-else style="font-size: 12px; color: var(--text-3); margin-top: 6px">当前用户组未启用 WebDAV</div>
             </div>
@@ -513,8 +513,8 @@
           <div style="display: flex; align-items: center; gap: 16px">
             <AppIcon name="windows" :size="52" />
             <div>
-              <div style="font-size: 18px; font-weight: 600">CloudPan 网盘</div>
-              <div style="font-size: 12.5px; color: var(--text-3)">Go + Vue 仿 Windows12 桌面网盘系统 · v1.0.0</div>
+              <div style="font-size: 18px; font-weight: 600">{{ session.site.siteName || 'CloudPan' }}</div>
+              <div style="font-size: 12.5px; color: var(--text-3)">Go + Vue 桌面网盘系统 · {{ siteEdition }} v{{ siteVersion }}</div>
             </div>
           </div>
         </template>
@@ -544,6 +544,9 @@ const session = useSession()
 // 主题
 const themes = availableThemes()
 const theme = computed(() => resolveTheme(session.osTheme))
+const davOrigin = computed(() => (typeof window !== 'undefined' ? window.location.origin : ''))
+const siteVersion = computed(() => String((session.site as any).version || 'dev').replace(/^v/i, ''))
+const siteEdition = computed(() => ((session.site as any).edition === 'official' ? '官方版' : '社区版'))
 // 离线下载
 const policies = ref<any[]>([])
 const stars = ref<any[]>([])

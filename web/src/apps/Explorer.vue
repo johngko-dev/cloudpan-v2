@@ -1333,7 +1333,12 @@ async function pdfInfoFor(f: FileItem) {
 function openPdfBox(files: FileItem[]) {
   const pid = pdfTargetPolicy(files[0])
   if (!pid || !requirePkg('pdfbox')) return
-  store.open('pdfbox', { policyId: pid, paths: files.map(x => x.path) },
+  const first = files[0]
+  const pdfProps: any = { policyId: pid, paths: files.map(x => x.path) }
+  // 单文件双击/右键打开时同时传 path/name/ext（工具栏「工具箱」与单文件入口一致），
+  // 多文件保留 paths 供「合并 PDF」使用。
+  if (files.length === 1) Object.assign(pdfProps, { path: first.path, name: first.name, ext: first.ext || 'pdf', size: first.size })
+  store.open('pdfbox', pdfProps,
     { title: files.length === 1 ? `PDF 工具箱 - ${files[0].name}` : `PDF 合并（${files.length} 个）`, icon: 'pdfreader' })
 }
 function buildPdfMenu(f: FileItem): any[] {
@@ -1612,6 +1617,10 @@ async function openItem(f: FileItem) {
   } else if (ARCHIVE_EXTS.includes(ext)) {
     if (hasApp('archiveviewer')) store.open('archiveviewer', p, { title: f.name + ' - 压缩包浏览器', icon: 'archive', w: 1000, h: 620 })
     else if (requirePkg('archiveviewer')) {}
+    else dlFallback()
+  } else if (ext === 'epub') {
+    if (hasApp('epubreader')) store.open('epubreader', p, { title: f.name + ' - Epub 阅读器', icon: 'book', w: 1000, h: 700 })
+    else if (requirePkg('epubreader')) {}
     else dlFallback()
   } else {
     dlFallback()

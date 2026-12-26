@@ -7,7 +7,7 @@
       <div class="dlg-title">{{ dlg.d.title }}</div>
       <div class="dlg-msg" v-if="dlg.d.message">{{ dlg.d.message }}</div>
       <input v-if="dlg.d.kind === 'prompt'" class="input dlg-input" v-model="dlg.d.inputValue"
-        ref="inputEl" @keyup.enter="dlg.ok()" />
+        :type="dlg.d.inputType || 'text'" ref="inputEl" @keyup.enter="dlg.ok()" />
       <div class="dlg-btns">
         <button v-if="dlg.d.kind !== 'alert'" class="btn" @click="dlg.cancel()">{{ dlg.d.cancelText }}</button>
         <button class="btn" :class="dlg.d.danger ? 'danger' : 'primary'" @click="dlg.ok()">{{ dlg.d.okText }}</button>

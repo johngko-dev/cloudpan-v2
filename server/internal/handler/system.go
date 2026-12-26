@@ -3,6 +3,7 @@ package handler
 import (
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,8 +32,8 @@ type sysDisk struct {
 
 type sysNet struct {
 	Name    string `json:"name"`
-	RxRate  uint64 `json:"rxRate"`  // 字节/秒
-	TxRate  uint64 `json:"txRate"`  // 字节/秒
+	RxRate  uint64 `json:"rxRate"` // 字节/秒
+	TxRate  uint64 `json:"txRate"` // 字节/秒
 	RxTotal uint64 `json:"rxTotal"`
 	TxTotal uint64 `json:"txTotal"`
 }
@@ -102,6 +103,26 @@ func systemSamplerLoop() {
 	}
 }
 
+// isVirtualDisk 判断是否为伪文件系统/内核虚拟挂载（不应当出现在管理员仪表盘）
+func isVirtualDisk(p disk.PartitionStat) bool {
+	ft := strings.ToLower(p.Fstype)
+	switch ft {
+	case "proc", "sysfs", "cgroup", "cgroup2", "devtmpfs", "devpts", "tmpfs", "ramfs",
+		"pstore", "debugfs", "tracefs", "securityfs", "mqueue", "hugetlbfs", "fusectl",
+		"binfmt_misc", "autofs", "nsfs", "rpc_pipefs", "configfs", "efivarfs", "fuse.lxcfs":
+		return true
+	}
+	if ft == "overlay" && p.Mountpoint != "/" {
+		return true
+	}
+	for _, pre := range []string{"/proc/", "/sys/", "/dev/", "/run/"} {
+		if strings.HasPrefix(p.Mountpoint, pre) {
+			return true
+		}
+	}
+	return false
+}
+
 func takeSystemSnapshot(dt float64) (*sysSnapshot, error) {
 	s := &sysSnapshot{At: time.Now().Unix(), GoVersion: runtime.Version(), CPU: []float64{}, Disks: []sysDisk{}, Nets: []sysNet{}}
 
@@ -146,16 +167,17 @@ func takeSystemSnapshot(dt float64) (*sysSnapshot, error) {
 		s.Kernel = hi.KernelVersion
 	}
 
-	// 磁盘：去重（Windows 上同一盘可能出现 \\.\C: 与 C: 两条）
+	// 磁盘：去重（Windows 上同一盘可能出现 \\.\C: 与 C: 两条），
+	// 过滤 /proc/keys、/sys、cgroup、tmpfs 等伪挂载与异常超大容量，仅保留真实可用磁盘。
 	seen := map[string]bool{}
-	if parts, err := disk.Partitions(true); err == nil {
+	if parts, err := disk.Partitions(false); err == nil {
 		for _, p := range parts {
-			if p.Mountpoint == "" || seen[p.Mountpoint] {
+			if p.Mountpoint == "" || seen[p.Mountpoint] || isVirtualDisk(p) {
 				continue
 			}
 			seen[p.Mountpoint] = true
 			u, err := disk.Usage(p.Mountpoint)
-			if err != nil || u.Total == 0 {
+			if err != nil || u.Total == 0 || u.Total > 1<<60 || u.Used > u.Total {
 				continue
 			}
 			s.Disks = append(s.Disks, sysDisk{

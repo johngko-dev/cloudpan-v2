@@ -98,7 +98,7 @@ func genRecoveryCodes() (shown []string, hashes []string) {
 
 func (h *AuthHandler) TotpStatus(c *gin.Context) {
 	u := middleware.CurrentUser(c)
-	dto.OK(c, gin.H{"enabled": u.TOTPEnabled, "seedPending": u.TOTPSeed != ""})
+	dto.OK(c, gin.H{"enabled": u.TOTPEnabled, "seedPending": !u.TOTPEnabled && u.TOTPSeed != ""})
 }
 
 // TotpSetup 生成（或重新生成）待启用密钥；已启用需先关闭，防止旧设备无声失效

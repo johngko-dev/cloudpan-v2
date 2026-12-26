@@ -928,7 +928,7 @@ func (s *Service) ExtractZip(d Driver, zipVP, encodingName, mask, dst string, on
 	}
 	rootVP := dst
 	if rootVP == "" {
-		rootVP, err = extractRootOf(zipVP)
+		rootVP, err = resolveExtractRoot(d, zipVP)
 		if err != nil {
 			return 0, err
 		}
@@ -1191,7 +1191,7 @@ func (s *Service) ExtractTar(d Driver, arcVP, mask, dst string, onFile ZipEntryP
 	}
 	rootVP := dst
 	if rootVP == "" {
-		rootVP, err = extractRootOf(arcVP)
+		rootVP, err = resolveExtractRoot(d, arcVP)
 		if err != nil {
 			return 0, err
 		}

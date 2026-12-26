@@ -157,7 +157,7 @@ export async function checkUpdate() {
 }
 export async function startUpdate() {
   const modeText = updInfo.value?.mode === 'source' ? '下载源码包并在本机重新构建（保留 env.local 与数据）' : '下载对应平台的二进制发布包'
-  if (!confirm(`将${modeText}，校验 SHA256 后停止服务、备份、应用并启动健康检查；失败会自动回滚。更新期间服务会短暂重启，继续？`)) return
+  if (!(await uiDlg.confirm('开始系统更新', `将${modeText}，校验 SHA256 后停止服务、备份、应用并启动健康检查；失败会自动回滚。更新期间服务会短暂重启，继续？`, { okText: '开始更新' }))) return
   try {
     await adminApi.updateStart()
     await loadUpdStatus()
@@ -354,7 +354,7 @@ export async function toggleUser(u: AdminUser) {
   try { await adminApi.userUpdate(u.id, { disabled: !u.disabled }); loadAll() } catch (e: any) { toast.error(e.message) }
 }
 export async function resetPwd(u: AdminUser) {
-  const pwd = await uiDlg.prompt(`重置 ${u.username} 的密码`, '', '重置')
+  const pwd = await uiDlg.prompt(`重置 ${u.username} 的密码`, '', '重置', { inputType: 'password', message: '请输入新密码（至少 6 位）' })
   if (!pwd) return
   try { await adminApi.userResetPwd(u.id, pwd); toast.success('密码已重置') } catch (e: any) { toast.error(e.message) }
 }
@@ -388,7 +388,7 @@ export function toggleGroupPolicy(pid: number, checked: boolean) {
   editGroup.value.allowedPolicyIds = ids.length ? JSON.stringify(ids) : ''
 }
 export async function delGroup(g: UserGroup) {
-  if (!confirm(`删除用户组 ${g.name}？`)) return
+  if (!(await uiDlg.confirm('删除用户组', `删除用户组 ${g.name}？`, { danger: true, okText: '删除' }))) return
   try { await adminApi.groupDelete(g.id); loadAll() } catch (e: any) { toast.error(e.message) }
 }
 
@@ -427,7 +427,7 @@ export async function togglePolicy(p: AdminPolicyRow) {
   try { await adminApi.policyToggle(p.id, p.status === 'disabled' ? 'active' : 'disabled'); loadAll() } catch (e: any) { toast.error(e.message) }
 }
 export async function delPolicy(p: AdminPolicyRow) {
-  if (!confirm(`卸载存储 ${p.name}？（不会删除磁盘上的文件）`)) return
+  if (!(await uiDlg.confirm('卸载存储策略', `卸载存储 ${p.name}？（不会删除磁盘上的文件）`, { danger: true, okText: '卸载' }))) return
   try { await adminApi.policyDelete(p.id); loadAll() } catch (e: any) { toast.error(e.message) }
 }
 export async function savePolicy(silent = false) {

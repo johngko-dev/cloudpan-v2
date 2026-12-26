@@ -21,8 +21,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"cloudpan/internal/fscore"
 	"cloudpan/internal/dto"
+	"cloudpan/internal/fscore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -181,6 +181,11 @@ func (h *SiteHandler) servePV(c *gin.Context, x ctx3, d fscore.Driver, vp string
 	}
 	e, err := d.Stat(vp)
 	if err != nil || e.IsDir || e.Size <= 0 {
+		if want == "json" {
+			c.Header("Cache-Control", "no-cache")
+			c.Data(http.StatusOK, "application/json", []byte(`{"kind":"none"}`))
+			return
+		}
 		dto.FailHTTP(c, 404, "文件不存在")
 		return
 	}
@@ -202,6 +207,13 @@ func (h *SiteHandler) servePV(c *gin.Context, x ctx3, d fscore.Driver, vp string
 		// 键含 size/mtime，文件改写后键即变——可安全长缓存
 		c.Header("Cache-Control", "public, max-age=86400")
 		c.Data(http.StatusOK, mime, b)
+		return
+	}
+	// 播放器会对音频/视频无条件拉取 pv=json 探测是否有波形/雪碧图；
+	// 没有边车时返回 200 {"kind":"none"} 让其静默降级，避免控制台 404 噪音。
+	if want == "json" {
+		c.Header("Cache-Control", "no-cache")
+		c.Data(http.StatusOK, "application/json", []byte(`{"kind":"none"}`))
 		return
 	}
 	dto.FailHTTP(c, 404, "无预览数据")

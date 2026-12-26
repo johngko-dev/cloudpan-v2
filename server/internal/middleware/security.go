@@ -83,7 +83,9 @@ func buildCSP(origins []string) string {
 		// 离线时前端优雅降级显示「暂无法获取天气」/隐藏 AQI 徽章
 		// blob:：/webapps/* 移植应用（如音乐播放器）用页面内创建的 Blob URL 喂给
 		// 内嵌播放器的 fetch；blob URL 只能由同源页面创建，不扩大外部可达面
-		"connect-src 'self' blob: https://api.open-meteo.com https://air-quality-api.open-meteo.com http://127.0.0.1:* http://localhost:*; " +
+		// data:：音乐播放器在 opaque-origin 沙箱 iframe 内无法 fetch 父页 blob URL，
+		// 改用自包含的 data:application/json 播放列表（不发起网络请求，安全面不变）
+		"connect-src 'self' blob: data: https://api.open-meteo.com https://air-quality-api.open-meteo.com http://127.0.0.1:* http://localhost:*; " +
 		"font-src 'self' data:; " +
 		// worker-src：C2 的 tesseract.js 把同源 worker.min.js 包成 blob: worker 启动
 		//（与 ace/picasa 例外同款）；blob worker 脚本只可能由同源页面构造，无外部面
@@ -153,7 +155,7 @@ func SecurityHeaders() gin.HandlerFunc {
 				"style-src " + net + " 'unsafe-inline'; " +
 				"img-src " + media + " data:; " +
 				"media-src " + media + "; " +
-				"connect-src " + media + " " + wxNet + "; " +
+				"connect-src " + media + " data: " + wxNet + "; " +
 				"font-src " + media + "; " +
 				"worker-src " + net + "; " +
 				"frame-src " + media + "; " +

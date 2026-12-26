@@ -617,14 +617,14 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 		return
 	}
 	x := ctxOf(c)
-	
+
 	// B13 协作硬锁：不能删除他人正在编辑的文件
 	for _, src := range in.Paths {
 		if vp, ok2 := cleanLockPath(src); ok2 && rejectIfEditLocked(c, p.ID, vp) {
 			return
 		}
 	}
-	
+
 	// 远程存储驱动：直接调用 Delete 方法（不经过回收站）
 	if p.Type != "local" {
 		for _, src := range in.Paths {
@@ -641,7 +641,7 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 		dto.OK(c, nil)
 		return
 	}
-	
+
 	// 本地存储：移到回收站
 	recycleUserDir := filepath.Join(h.Fs.RecycleDir, fmt.Sprint(x.user.ID))
 	_ = os.MkdirAll(recycleUserDir, 0o755)
@@ -1151,6 +1151,9 @@ func (h *SiteHandler) ArchiveList(c *gin.Context) {
 	if err != nil {
 		dto.Fail(c, 400, err.Error())
 		return
+	}
+	if meta != nil {
+		meta.Size = st.Size
 	}
 	middleware.Audit(c, "archive-list", "在线浏览 "+vp)
 	dto.OK(c, gin.H{"meta": meta, "entries": entries})

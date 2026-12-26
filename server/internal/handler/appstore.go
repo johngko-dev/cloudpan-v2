@@ -205,7 +205,8 @@ func (h *SiteHandler) AppStoreSessionSettingsSet(c *gin.Context) {
 		Key   string `json:"key"`
 		Value string `json:"value"`
 	}
-	if err := c.ShouldBindJSON(&in); err != nil || len(in.Key) > 64 || len(in.Value) > 1024*1024 {
+	// 插件的项目自动保存（如云幕剪辑时间线 + 素材索引）可能超过 1MB，单独放宽到 8MB。
+	if err := c.ShouldBindJSON(&in); err != nil || len(in.Key) > 64 || len(in.Value) > 8*1024*1024 {
 		dto.Fail(c, 400, "参数错误")
 		return
 	}

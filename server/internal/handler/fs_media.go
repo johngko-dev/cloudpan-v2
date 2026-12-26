@@ -11,6 +11,7 @@ import (
 	"cloudpan/internal/mediainfo"
 	"cloudpan/internal/model"
 	"crypto/sha1"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -181,12 +182,12 @@ var coverExts = map[string]bool{"mp3": true, "flac": true, "ogg": true, "oga": t
 func (h *SiteHandler) serveCover(c *gin.Context, x ctx3, d fscore.Driver, rc fscore.ReadSeekCloser, vp, name string) {
 	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 	if !coverExts[ext] {
-		dto.FailHTTP(c, 404, "该格式不支持封面提取")
+		serveNoCover(c)
 		return
 	}
 	e, err := d.Stat(vp)
 	if err != nil || e.Size <= 0 {
-		dto.FailHTTP(c, 404, "文件不存在")
+		serveNoCover(c)
 		return
 	}
 	// cover2| 前缀：2026-12-22 修复 mediainfo 帧头/偏移缺陷后作废旧缓存键
@@ -201,13 +202,22 @@ func (h *SiteHandler) serveCover(c *gin.Context, x ctx3, d fscore.Driver, rc fsc
 	n, _ := io.ReadFull(rc, head)
 	_, data := mediainfo.Extract(head[:n]) // MIME 由 serveCoverBytes 按图片魔数重新判定
 	if data == nil {
-		dto.FailHTTP(c, 404, "未找到内嵌封面")
+		serveNoCover(c)
 		return
 	}
 	if err := os.WriteFile(cachePath, data, 0o644); err == nil {
 		pruneThumbs(h.Fs.ThumbDir, 5000)
 	}
 	serveCoverBytes(c, data)
+}
+
+// 1x1 透明 PNG：媒体播放器对每个音视频都渲染封面位，无内嵌封面时返回 200 透明图，
+// 避免控制台刷出大量 404（前端无需感知封面缺失）。
+var transparentPNGBytes, _ = base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=")
+
+func serveNoCover(c *gin.Context) {
+	c.Header("Cache-Control", "no-cache")
+	c.Data(http.StatusOK, "image/png", transparentPNGBytes)
 }
 
 // serveCoverBytes 按图片魔数定 MIME 输出（缓存文件不带扩展名，不能靠 c.File 推断）

@@ -36,6 +36,25 @@
     </div>
 
     <div class="w12-smr">
+      <!-- 所有应用：开始菜单内二级视图（不再跳转应用中心） -->
+      <div v-if="showAll" class="w12-allapps">
+        <div class="w12-allapps-head">
+          <button class="w12-allapps-back" @click="showAll = false" title="返回">
+            <svg viewBox="0 0 16 16"><path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            返回
+          </button>
+          <span>所有应用</span>
+        </div>
+        <div class="w12-allapps-grid">
+          <button v-for="a in allApps" :key="a.id" class="w12-smapp enable" @click="launch(a.id)"
+            draggable="true" @dragstart="onTileDrag(a, $event)"
+            @contextmenu.stop.prevent="onTileCtx(a, $event)">
+            <AppIcon :name="a.icon" :size="36" /><p>{{ a.name }}</p>
+          </button>
+        </div>
+      </div>
+
+      <template v-else>
       <!-- row1：文件夹快捷 + 时钟/电源 -->
       <div class="w12-smr-row1">
         <div class="w12-smr-folder">
@@ -94,12 +113,13 @@
         </div>
         <div v-else class="w12-tj-empty">在“此电脑”中右键文件夹即可收藏</div>
       </div>
+      </template>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useSession } from '../../stores/session'
 import { visibleApps, type AppDef } from '../../stores/apps'
 import { useAppState } from '../../stores/appstate'
@@ -120,6 +140,7 @@ const userName = computed(() => session.user?.nickname || session.user?.username
 const allApps = computed(() => visibleApps().filter(a => a.id !== 'thispc' && a.id !== 'recycle'))
 const pinned = computed(() => allApps.value.filter(a => a.pinned).slice(0, 8))
 const stars = ref<any[]>([])
+const showAll = ref(false)
 const time = ref('')
 const dateFull = ref('')
 
@@ -142,6 +163,7 @@ onMounted(async () => {
   try { stars.value = await fsApi.starList() } catch {}
 })
 onBeforeUnmount(() => clearInterval(timer))
+watch(() => props.shown, (v) => { if (!v) showAll.value = false })
 
 function launch(id: string) {
   if (id === 'explorer') store.open('explorer', null, { title: '此电脑', icon: 'thispc' })
@@ -164,7 +186,7 @@ function onTileCtx(a: AppDef, e: MouseEvent) {
 }
 function openFolder(_f?: { name: string; icon: string }) { store.open('explorer', null, { title: '此电脑', icon: 'thispc' }); emit('close') }
 function openExplorer() { store.open('explorer', null, { title: '此电脑', icon: 'thispc' }); emit('close') }
-function openAll() { store.open('appcenter'); emit('close') }
+function openAll() { showAll.value = true }
 function openStar(s: any) {
   store.open('explorer', { policyId: s.policyId, path: s.path }, { title: s.name, icon: 'explorer', w: 1000, h: 640 })
   emit('close')

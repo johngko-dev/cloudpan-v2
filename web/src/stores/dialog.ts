@@ -8,6 +8,8 @@ interface DialogState {
   okText: string
   cancelText: string
   danger: boolean
+  /** prompt 输入框类型（如 password；默认 text） */
+  inputType?: string
   // 异构 Promise resolver 槽：confirm/prompt/alert 的 resolve 签名各不相同（boolean / string|null / void），
   // 参数位置是逆变的，写 unknown 反而放不进去，故此处保留 any（唯一一处刻意保留）
   resolver: (v: any) => void
@@ -31,10 +33,10 @@ export const useUiDialog = defineStore('uiDialog', {
         this.d = { kind: 'confirm', title, message, inputValue: '', okText: opts.okText || '确定', cancelText: '取消', danger: !!opts.danger, resolver: resolve }
       })
     },
-    prompt(title: string, defaultValue = '', okText = '确定'): Promise<string | null> {
+    prompt(title: string, defaultValue = '', okText = '确定', opts: { inputType?: string; message?: string } = {}): Promise<string | null> {
       this.dismissStale()
       return new Promise(resolve => {
-        this.d = { kind: 'prompt', title, message: '', inputValue: defaultValue, okText, cancelText: '取消', danger: false, resolver: resolve }
+        this.d = { kind: 'prompt', title, message: opts.message || '', inputValue: defaultValue, okText, cancelText: '取消', danger: false, inputType: opts.inputType || 'text', resolver: resolve }
       })
     },
     alert(title: string, message = ''): Promise<void> {

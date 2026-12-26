@@ -67,7 +67,7 @@ import { useRoute } from 'vue-router'
 import axios from 'axios'
 import AppIcon from '../components/AppIcon.vue'
 import DialogHost from './DialogHost.vue'
-import { appDef } from '../stores/apps'
+import { appDef, syncPackages } from '../stores/apps'
 import { useAppState } from '../stores/appstate'
 import { appComponent } from '../themes/registry'
 import { wallpaperClass } from '../assets/wallpapers'
@@ -114,6 +114,26 @@ async function loadPublic() {
   } catch { /* 离线 */ }
 }
 
+// 应用商店里的插件按「已安装包」动态注册进 APPS；独立模式直达 #/app/<插件id> 时
+// 桌面外壳没有运行过，必须先同步已安装包，否则 appDef() 会误判「应用不存在」。
+async function loadPackagesAndSync() {
+  await appstate.loadPackages()
+  syncPackages(appstate.packages)
+}
+
+async function checkFeatureGate(): Promise<boolean> {
+  if (!app.value?.feature) return true
+  try {
+    const list: any[] = await appsApi.list()
+    const f = list.find((x: any) => x.key === app.value!.feature)
+    if (f && !f.allowed) {
+      blocked('功能未开启', `「${app.value.name}」对应的系统功能未对你开启，请联系管理员`)
+      return false
+    }
+  } catch { /* 查询失败不拦截 */ }
+  return true
+}
+
 async function checkAuth() {
   if (!getToken()) {
     authed.value = false
@@ -121,24 +141,15 @@ async function checkAuth() {
   }
   try {
     await session.loadMe()
+    await loadPackagesAndSync()
     authed.value = true
   } catch {
     clearToken()
     authed.value = false
     return
   }
-  // 功能门控：应用声明了 feature 且当前用户不可用 → 拦截页
-  if (app.value?.feature) {
-    try {
-      const list: any[] = await appsApi.list()
-      const f = list.find((x: any) => x.key === app.value!.feature)
-      if (f && !f.allowed) {
-        blocked('功能未开启', `「${app.value.name}」对应的系统功能未对你开启，请联系管理员`)
-        return
-      }
-    } catch { /* 查询失败不拦截 */ }
-  }
   blockReason.value = ''
+  await checkFeatureGate()
 }
 
 async function init() {
@@ -149,8 +160,12 @@ async function init() {
     ready.value = true
     return
   }
+  if (getToken()) await checkAuth()
   if (!app.value) {
-    blocked('应用不存在', '该应用未注册或已被移除（#/app/<应用ID>）')
+    // 未登录时暂不判定不存在（插件包需登录后才能拉取），先允许账号/游客登录
+    if (authed.value) {
+      blocked('应用不存在', '该应用未注册或已被移除（#/app/<应用ID>）')
+    }
     ready.value = true
     return
   }
@@ -162,7 +177,7 @@ async function init() {
     ready.value = true
     return
   }
-  await checkAuth()
+  if (authed.value) await checkFeatureGate()
   ready.value = true
 }
 
@@ -174,6 +189,7 @@ async function doLogin() {
     await session.loadMe()
     authed.value = true
     await checkAuth()
+    if (authed.value && !app.value) blocked('应用不存在', '该应用未注册或已被移除（#/app/<应用ID>）')
   } catch (e: any) {
     errMsg.value = e.message || '登录失败'
   } finally {
@@ -188,6 +204,7 @@ async function doGuest() {
     await session.loadMe()
     authed.value = true
     await checkAuth()
+    if (authed.value && !app.value) blocked('应用不存在', '该应用未注册或已被移除（#/app/<应用ID>）')
   } catch (e: any) {
     errMsg.value = e.message || '游客登录失败'
   } finally {

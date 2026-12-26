@@ -991,3 +991,12 @@ html.cp-dragging .theme-win12 .wx-widget.wx-widget {
     radial-gradient(ellipse 820px 520px at 76% 70%, rgba(40, 140, 180, 0.35), transparent 62%),
     linear-gradient(160deg, #061418 0%, #0a2430 55%, #041014 100%);
 }
+
+/* Win12 开始菜单「所有应用」内嵌视图 */
+.w12-allapps { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.w12-allapps-head { display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 600; color: var(--w12-text); padding: 4px 4px 12px; flex: none; }
+.w12-allapps-back { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--stroke); background: var(--w12-card, transparent); color: inherit; font: inherit; font-size: 12.5px; font-weight: 500; padding: 5px 10px; border-radius: 8px; cursor: pointer; }
+.w12-allapps-back:hover { background: var(--w12-hover); }
+.w12-allapps-back svg { width: 14px; height: 14px; }
+.w12-allapps-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; align-content: start; padding: 4px 4px 12px; }
+.w12-allapps-grid .w12-smapp { height: 86px; }
