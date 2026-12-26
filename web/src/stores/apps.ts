@@ -108,6 +108,8 @@ export function visibleApps(device: 'desktop' | 'mobile' = 'desktop') {
   if (device === 'mobile') {
     list = list.filter(a => {
       if (a.package) return (a.devices || ['desktop']).includes('mobile') && !!a.mobileEntry && a.mobilePortrait === true
+      // 手机端「此电脑」与「文件」共用同一个移动文件应用，只展示一个入口
+      if (a.id === 'thispc' || a.id === 'files') return false
       return MOBILE_CORE_IDS.has(a.id)
     })
   } else {
