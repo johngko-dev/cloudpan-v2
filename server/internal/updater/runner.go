@@ -66,6 +66,13 @@ func RunJob(jobPath string) int {
 		fmt.Fprintf(os.Stderr, "[update] 解析任务失败: %v\n", err)
 		return 1
 	}
+	if job.Root != "" {
+		LoadEnvLocal(job.Root)
+	}
+	if OfficialEdition() {
+		fmt.Fprintln(os.Stderr, "[update] 官方母程序（CP_EDITION=official）不提供系统更新，拒绝执行更新任务")
+		return 1
+	}
 	updDir := job.UpdateDir
 	if updDir == "" {
 		updDir = UpdateDir(job.DataDir)

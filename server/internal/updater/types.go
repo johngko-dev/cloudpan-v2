@@ -293,6 +293,12 @@ func DetectDeployment(exePath, dataDir, port string) (Deployment, error) {
 }
 
 // LoadEnvLocal 把安装根目录的 env.local 载入当前进程环境（不覆盖已显式设置的非空环境变量，CP_EDITION 等价保留调用方）。
+// OfficialEdition 当前进程/环境是否为作者官方母程序（CP_EDITION=official）。
+// 官方母程序由作者私有脚本发布，不提供系统更新（包括 CLI 与 runner 入口）。
+func OfficialEdition() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("CP_EDITION")), "official")
+}
+
 func LoadEnvLocal(root string) {
 	b, err := os.ReadFile(filepath.Join(root, "env.local"))
 	if err != nil {

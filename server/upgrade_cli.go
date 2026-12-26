@@ -49,6 +49,10 @@ func runUpgradeCLI(args []string) int {
 	}
 	root := updater.RootForExecutable(exe)
 	updater.LoadEnvLocal(root)
+	if updater.OfficialEdition() {
+		fmt.Fprintln(os.Stderr, "[upgrade] 官方母程序（CP_EDITION=official）不提供系统更新，请由作者使用私有 ./start.sh build && ./start.sh restart 发布")
+		return 1
+	}
 	dep, err := updater.DetectDeployment(exe, "", "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "识别部署形态失败:", err)
