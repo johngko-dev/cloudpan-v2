@@ -79,12 +79,33 @@ func OpenBlob(policyRoot, hash string) (*os.File, error) {
 
 // BlobExists 检查对象文件是否存在且大小一致。
 func BlobExists(policyRoot, hash string, size int64) bool {
+	exists, actual, err := BlobPhysicalInfo(policyRoot, hash)
+	return err == nil && exists && (size < 0 || actual == size)
+}
+
+// BlobPhysicalInfo 返回对象文件的物理存在性与实际大小（只读检查，不校验内容哈希）。
+func BlobPhysicalInfo(policyRoot, hash string) (exists bool, size int64, err error) {
 	p, err := blobPath(policyRoot, hash)
 	if err != nil {
-		return false
+		return false, 0, err
 	}
 	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular() && (size < 0 || fi.Size() == size)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, 0, nil
+		}
+		return false, 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		return false, 0, nil
+	}
+	return true, fi.Size(), nil
+}
+
+// ValidateBlobHash 校验内容哈希格式（64 位小写十六进制）。
+func ValidateBlobHash(hash string) bool {
+	_, err := blobPath("", hash)
+	return err == nil
 }
 
 // PutBlob 从流写入不可变对象。返回内容 SHA-256 与实际大小；相同内容已存在时直接复用。
@@ -353,20 +374,19 @@ func SweepPolicyBlobGC(policy *model.Policy) (count int, freed int64) {
 }
 
 // sweepZeroRefBlobsLocked 立即回收策略内已无任何引用的 Blob，调用方必须已持有 PolicyLock。
-// 仅用于删除用户账号：账号文件必须同步从磁盘清理，不能等待 24 小时宽限期；
-// 仍被其他用户/版本引用的共享对象会被保留，不受影响。
-func sweepZeroRefBlobsLocked(policy *model.Policy) error {
+// 返回删除的对象数与释放的逻辑字节数。仍被其他用户/版本引用的共享对象会被保留。
+func sweepZeroRefBlobsLocked(policy *model.Policy) (count int, freed int64, err error) {
 	if policy == nil || policy.Type != "local" || policy.RootPath == "" {
-		return nil
+		return 0, 0, nil
 	}
 	var objs []model.BlobObject
 	if err := model.DB.Where("policy_id = ? AND ref_count = ?", policy.ID, 0).Find(&objs).Error; err != nil {
-		return err
+		return 0, 0, err
 	}
 	for _, obj := range objs {
 		var refs int64
 		if err := model.DB.Model(&model.BlobRef{}).Where("policy_id = ? AND hash = ?", policy.ID, obj.Hash).Count(&refs).Error; err != nil {
-			return err
+			return count, freed, err
 		}
 		if refs > 0 {
 			_ = model.DB.Model(&model.BlobObject{}).Where("policy_id = ? AND hash = ?", policy.ID, obj.Hash).
@@ -374,11 +394,25 @@ func sweepZeroRefBlobsLocked(policy *model.Policy) error {
 			continue
 		}
 		if err := DeleteBlobPhysical(policy.RootPath, obj.Hash); err != nil {
-			return err
+			return count, freed, err
 		}
 		if err := model.DB.Where("policy_id = ? AND hash = ?", policy.ID, obj.Hash).Delete(&model.BlobObject{}).Error; err != nil {
-			return err
+			return count, freed, err
 		}
+		count++
+		freed += obj.Size
 	}
-	return nil
+	return count, freed, nil
+}
+
+// SweepZeroRefBlobsNow 由管理员手动触发：在策略锁内立即删除所有零引用对象（含宽限期内对象）。
+// 与定时 GC 不同，它不等待 gc_after；有引用的共享对象不会被删除。
+func SweepZeroRefBlobsNow(policy *model.Policy) (int, int64, error) {
+	if policy == nil || policy.Type != "local" || policy.RootPath == "" {
+		return 0, 0, nil
+	}
+	lock := PolicyLock(policy.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	return sweepZeroRefBlobsLocked(policy)
 }

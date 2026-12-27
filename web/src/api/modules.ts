@@ -483,6 +483,44 @@ export interface AdminDashboard {
 /** 管理端近 7 天聚合趋势（GET /admin/activity；不含日志详情） */
 export interface AdminActivityDay { date: string; operations: number; activeUsers: number; newUsers: number }
 export interface AdminActivity { days: AdminActivityDay[]; truncated: boolean }
+/** 存储内核 / Blob 管理（仅统计本地策略的不可变去重对象） */
+export interface BlobPolicyStats {
+  policyId: number; name: string; letter: string; rootPath: string; quotaBytes: number
+  objectCount: number; objectBytes: number; physicalBytes: number; stagingBytes: number
+  activeCount: number; pendingCount: number; pendingBytes: number
+  zeroRefCount: number; zeroRefBytes: number; refCount: number
+  logicalRefBytes: number; dedupSavedBytes: number
+}
+export interface BlobOverview {
+  localPolicies: BlobPolicyStats[]
+  objectCount: number; objectBytes: number; physicalBytes: number; stagingBytes: number
+  activeCount: number; pendingCount: number; pendingBytes: number
+  zeroRefCount: number; zeroRefBytes: number; refCount: number
+  logicalRefBytes: number; dedupSavedBytes: number; dedupRate: number; scannedAt: string
+}
+export interface BlobObjectRow {
+  policyId: number; policyName: string; letter: string; hash: string; size: number
+  storedRefCount: number; refCount: number; nodeRefs: number; versionRefs: number; ownerCount: number
+  state: string; gcAfter?: string; createdAt: string; updatedAt: string
+}
+export interface BlobRefRow {
+  refType: string; refId: number; ownerId: number; owner: string; path: string
+  version?: number; size: number; trashed: boolean; exists: boolean; note?: string; createdAt: string
+}
+export interface BlobDetail extends BlobObjectRow {
+  actualRefCount: number; refCountMismatch: boolean
+  physicalExists: boolean; physicalSize: number; sizeMismatch: boolean
+  refs: BlobRefRow[]
+}
+export interface BlobVerifyIssue {
+  policyId: number; policyName: string; type: string; hash: string; size?: number; detail: string
+}
+export interface BlobVerifyReport {
+  total: number; byType: Record<string, number>; issues: BlobVerifyIssue[]
+  truncated: boolean; policies: number; scannedAt: string
+}
+export interface BlobGCResult { mode: string; policyId?: number; policies: number; objects: number; freedBytes: number }
+
 /** 系统信息（GET /admin/system；注意 CPU 逐核字段名是 perCore） */
 export interface AdminSystem {
   at: number; hostname: string; os: string; platform: string; kernel: string; uptime: number
@@ -578,6 +616,20 @@ export const adminApi = {
   updateStatus: () => get<UpdateStatus>('/admin/update/status'),
   updateHistory: () => get<UpdateLog[]>('/admin/update/history'),
   transcodeProbe: () => get<TranscodeProbe>('/admin/transcode/probe'),
+  // 存储内核 / Blob 管理
+  blobOverview: () => get<BlobOverview>('/admin/blobs/overview'),
+  blobList: (p: { policyId?: number; state?: string; keyword?: string; page?: number; size?: number }) => {
+    const q = new URLSearchParams()
+    if (p.policyId) q.set('policyId', String(p.policyId))
+    if (p.state) q.set('state', p.state)
+    if (p.keyword) q.set('keyword', p.keyword)
+    q.set('page', String(p.page || 1))
+    q.set('size', String(p.size || 20))
+    return get<PageOut<BlobObjectRow>>(`/admin/blobs?${q.toString()}`)
+  },
+  blobDetail: (policyId: number, hash: string) => get<BlobDetail>(`/admin/blobs/detail?policyId=${policyId}&hash=${encodeURIComponent(hash)}`),
+  blobVerify: (policyId?: number) => get<BlobVerifyReport>(`/admin/blobs/verify${policyId ? `?policyId=${policyId}` : ''}`),
+  blobGC: (mode: 'due' | 'zero', policyId?: number) => post<BlobGCResult>('/admin/blobs/gc', policyId ? { mode, policyId } : { mode }),
 }
 
 // 分块上传

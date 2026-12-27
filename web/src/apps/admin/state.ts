@@ -35,6 +35,7 @@ export const tabs = computed<{ id: string; name: string; icon: string; badge?: s
     { id: 'users', name: '用户管理', icon: 'user' },
     { id: 'groups', name: '用户组', icon: 'lock' },
     { id: 'policies', name: '存储策略', icon: 'drive' },
+    { id: 'blobs', name: 'Blob 管理', icon: 'drive' },
     { id: 'shares', name: '分享审计', icon: 'share' },
     { id: 'usershares', name: '共享审计', icon: 'share2' },
     { id: 'tasks', name: '任务监控', icon: 'list' },

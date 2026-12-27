@@ -1515,7 +1515,8 @@ func PurgeUserLocalData(policyID, ownerID uint) error {
 	if err := model.DB.First(&policy, policyID).Error; err != nil {
 		return err
 	}
-	return sweepZeroRefBlobsLocked(&policy)
+	_, _, err = sweepZeroRefBlobsLocked(&policy)
+	return err
 }
 
 func (d *MetaDriver) DirectURL(p string) (string, error) { return "", nil }

@@ -25,6 +25,7 @@
         <UsersTab v-else-if="tab === 'users'" />
         <GroupsTab v-else-if="tab === 'groups'" />
         <PoliciesTab v-else-if="tab === 'policies'" />
+        <BlobsTab v-else-if="tab === 'blobs'" />
         <SharesTab v-else-if="tab === 'shares'" />
         <UserSharesTab v-else-if="tab === 'usershares'" />
         <TasksTab v-else-if="tab === 'tasks'" />
@@ -53,6 +54,7 @@ import DashTab from './admin/DashTab.vue'
 import UsersTab from './admin/UsersTab.vue'
 import GroupsTab from './admin/GroupsTab.vue'
 import PoliciesTab from './admin/PoliciesTab.vue'
+import BlobsTab from './admin/BlobsTab.vue'
 import SharesTab from './admin/SharesTab.vue'
 import UserSharesTab from './admin/UserSharesTab.vue'
 import TasksTab from './admin/TasksTab.vue'

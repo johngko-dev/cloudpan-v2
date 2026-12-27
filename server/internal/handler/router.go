@@ -395,6 +395,14 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ag.PUT("/policies/:id/status", ad.PolicyToggle)
 		ag.DELETE("/policies/:id", ad.PolicyDelete)
 
+		// 存储内核 / Blob 管理（核心存储能力：官方版与公开版均提供；不触碰 edition 专属端点）
+		bh := &BlobAdminHandler{}
+		ag.GET("/blobs/overview", bh.Overview)
+		ag.GET("/blobs", bh.List)
+		ag.GET("/blobs/detail", bh.Detail)
+		ag.GET("/blobs/verify", bh.Verify)
+		ag.POST("/blobs/gc", bh.GC)
+
 		ag.GET("/settings", ad.SettingsGet)
 		ag.PUT("/settings", ad.SettingsSet)
 		ag.GET("/transcode/probe", ad.AdminTranscodeProbe)
