@@ -150,6 +150,35 @@ func TestMigrateTasksAccessPreservesGroupsAndSkipsVisitor(t *testing.T) {
 	}
 }
 
+func TestMigrateTasksAccessSkipsVisitorWithStaleMarker(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := DB
+	DB = db
+	t.Cleanup(func() { DB = old })
+	if err := db.AutoMigrate(&UserGroup{}, &GroupAppAccess{}, &UserAppException{}, &SiteSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	def := UserGroup{Name: "注册用户组", IsDefault: true}
+	db.Create(&def)
+	visitor := UserGroup{Name: "游客"}
+	visitor.ID = 9
+	db.Create(&visitor)
+	// 模拟生产库：同步标记指向已删除的旧访客组 ID，而真实游客组仍能按名称解析
+	db.Create(&SiteSetting{Key: visitorGroupSyncedKey, Value: "2"})
+	if got := visitorGroupID(); got != visitor.ID {
+		t.Fatalf("陈旧访客组标记下应回退到名称命中的访客组 %d，实际 %d", visitor.ID, got)
+	}
+	MigrateTasksAccess()
+	var n int64
+	db.Model(&GroupAppAccess{}).Where("group_id = ? AND app_id = ? AND allow = ?", visitor.ID, CoreAppID("tasks"), true).Count(&n)
+	if n != 0 {
+		t.Fatal("访客组不应在陈旧同步标记下获得任务中心权限")
+	}
+}
+
 func itoa(n int) string {
 	b := []byte{}
 	if n == 0 {

@@ -838,14 +838,21 @@ const visitorGroupSyncedKey = "visitor_group_synced"
 func visitorGroupID() uint {
 	var m SiteSetting
 	if err := DB.Where("`key` = ?", visitorGroupSyncedKey).First(&m).Error; err == nil && m.Value != "" {
-		var g UserGroup
-		if err := DB.First(&g, m.Value).Error; err == nil {
-			return g.ID
+		// 标记值必须是合法整数，并用显式 id 条件查询；GORM 的 First(&g, "2")
+		// 会把数字字符串当作主键 IN 列表，历史上曾导致陈旧标记误判（见访问迁移）。
+		if id, perr := strconv.ParseUint(strings.TrimSpace(m.Value), 10, 64); perr == nil && id != 0 {
+			var g UserGroup
+			if err := DB.Where("id = ?", uint(id)).First(&g).Error; err == nil {
+				return g.ID
+			}
 		}
 	}
-	var g UserGroup
-	if err := DB.Where("name = ?", "访客").First(&g).Error; err == nil {
-		return g.ID
+	// 存量部署存在「访客」与「游客」两种历史组名，逐一兜底匹配。
+	for _, name := range []string{"访客", "游客"} {
+		var g UserGroup
+		if err := DB.Where("name = ?", name).First(&g).Error; err == nil {
+			return g.ID
+		}
 	}
 	return 0
 }
