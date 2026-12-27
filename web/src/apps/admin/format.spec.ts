@@ -64,15 +64,14 @@ describe('名称映射', () => {
 })
 
 describe('权限摘要', () => {
-  it('无显式设置 → 全部默认', () => {
-    expect(permSummary({})).toBe('全部默认')
-    expect(permSummary({ appPerms: {} })).toBe('全部默认')
-    expect(permSummary({ appPerms: undefined })).toBe('全部默认')
+  it('未授权时显示未授权', () => {
+    expect(permSummary({})).toBe('未授权')
+    expect(permSummary({ core: [], plugins: [], policyIds: [] })).toBe('未授权')
   })
 
-  it('统计允许/禁止条数', () => {
-    expect(permSummary({ appPerms: { a: true, b: true, c: false } })).toBe('2 允许 / 1 禁止')
-    expect(permSummary({ appPerms: { a: false } })).toBe('0 允许 / 1 禁止')
+  it('统计核心功能/插件/存储授权数量', () => {
+    expect(permSummary({ core: ['preview', 'share'], plugins: ['cadviewer'], policyIds: [1, 13] })).toBe('2 核心 / 1 插件 / 2 存储')
+    expect(permSummary({ core: ['preview'], plugins: [], policyIds: [1] })).toBe('1 核心 / 0 插件 / 1 存储')
   })
 })
 

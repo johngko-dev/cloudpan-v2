@@ -78,13 +78,12 @@ export function notifTypeName(t: string): string {
 }
 
 /** 用户组卡片上的应用权限摘要（三态：键缺失=继承） */
-export function permSummary(g: { appPerms?: Record<string, boolean> }): string {
-  const p = g.appPerms || {}
-  const vals = Object.values(p)
-  const deny = vals.filter(v => v === false).length
-  const allow = vals.filter(v => v === true).length
-  if (!deny && !allow) return '全部默认'
-  return `${allow} 允许 / ${deny} 禁止`
+export function permSummary(g: { core?: string[]; plugins?: string[]; policyIds?: number[] }): string {
+  const core = g.core?.length || 0
+  const plugins = g.plugins?.length || 0
+  const policies = g.policyIds?.length || 0
+  if (!core && !plugins && !policies) return '未授权'
+  return `${core} 核心 / ${plugins} 插件 / ${policies} 存储`
 }
 
 /** 用户列表「配额」列文案（quotaMB：-1 随组 / 0 不限 / >0 专属） */

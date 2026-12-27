@@ -100,8 +100,15 @@ export function onSecretInput(key: string) {
 export const appDefs = ref<SysApp[]>([])
 // v2.6.7 统一权限矩阵：核心功能 + 应用中心插件 + 存储策略 + 用户组/用户有效权限
 export const accessMatrix = ref<AccessMatrix>({ core: [], plugins: [], policies: [], groups: [], users: [] })
-export async function loadAccessMatrix() {
-  try { accessMatrix.value = await adminApi.accessMatrix() } catch { /* 旧后端/网络异常时保留空矩阵，权限 UI 不会回落为默认全选 */ }
+export async function loadAccessMatrix(): Promise<boolean> {
+  try {
+    accessMatrix.value = await adminApi.accessMatrix()
+    return true
+  } catch (e) {
+    console.warn('加载权限矩阵失败', e)
+    /* 网络异常时不回落到默认全选，保持空矩阵 fail-closed */
+    return false
+  }
 }
 
 // ---- 系统资源监控（3s 轮询，仅仪表盘页激活时）----
@@ -317,6 +324,7 @@ export async function loadAll() {
       await loadActivity()
       users.value = await fetchPaged((p, s) => adminApi.users(p, s))
       groups.value = await adminApi.groups()
+      await loadAccessMatrix()
       appDefs.value = await appsApi.list()
       policies.value = await adminApi.policies()
       applySettingsView(await adminApi.settings())
@@ -407,7 +415,13 @@ export function openNewGroup() {
   groupShow.value = true
 }
 // 编辑用深拷贝：权限勾选直接改副本，保存前不影响列表与用户有效权限
-export function openEditGroup(g: UserGroup) {
+export async function openEditGroup(g: UserGroup) {
+  // 打开前刷新权限矩阵，确保用户组有效权限、全部插件与存储盘都是最新值；
+  // 加载失败时不展示误导性的全 0 对话框。
+  if (!(await loadAccessMatrix())) {
+    toast.error('权限数据加载失败，请刷新页面后重试')
+    return
+  }
   const mg = accessMatrix.value.groups.find(x => x.id === g.id)
   editGroup.value = JSON.parse(JSON.stringify({
     ...g,

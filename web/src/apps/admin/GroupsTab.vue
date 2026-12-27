@@ -14,7 +14,7 @@
       <div class="ac-kv"><span>配额</span><b>{{ g.quotaMB > 0 ? g.quotaMB + ' MB' : '不限' }}</b></div>
       <div class="ac-kv"><span>分享 / WebDAV / 压缩 / 离线</span><b>{{ yn(g.allowShare) }} {{ yn(g.allowWebdav) }} {{ yn(g.allowArchive) }} {{ yn(g.allowOffline) }}</b></div>
       <div class="ac-kv"><span>分享可下载</span><b>{{ yn(g.shareAllowDownload) }}</b></div>
-      <div class="ac-kv" title="显式设置的应用权限（默认=继承允许；详情点「编辑」查看三态网格）"><span>应用权限</span><b>{{ permSummary(g) }}</b></div>
+      <div class="ac-kv" title="显式授权：核心功能 / 应用中心插件 / 存储盘（点「编辑 → 权限授权」查看）"><span>权限授权</span><b>{{ permSummary(g) }}</b></div>
       <div class="ac-kv"><span>版本保留</span><b>{{ g.keepVersions === -1 ? '不限' : (g.keepVersions || 10) + ' 个' }}{{ g.versionRetentionDays ? ' / ' + g.versionRetentionDays + ' 天' : ' / 永久' }}</b></div>
       <div style="display: flex; gap: 8px; margin-top: 12px">
         <button class="btn" style="flex: 1" @click="openEditGroup(g)">编辑</button>

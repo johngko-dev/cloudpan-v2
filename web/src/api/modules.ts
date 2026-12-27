@@ -11,8 +11,8 @@ export interface UserGroup {
   readOnly: boolean // 只读用户组：成员仅可查看/下载
   downloadSpeedKB: number; recycleRetentionDays: number
   keepVersions: number; versionRetentionDays: number
-  allowedPolicyIds: string; isDefault: boolean; remark: string
-  appPerms: Record<string, boolean> // 组级应用权限（键缺失=允许）
+  isDefault: boolean; remark: string
+  core: string[]; plugins: string[]; policyIds: number[]
 }
 export interface FsJobSource { policyId: number; policyName: string; path: string }
 export interface FsJob {
