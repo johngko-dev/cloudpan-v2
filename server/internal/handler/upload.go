@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,9 +12,9 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"cloudpan/internal/dto"
 	"cloudpan/internal/fscore"
@@ -23,41 +25,60 @@ import (
 // UploadHandler 分块上传（断点续传 + 秒传）
 type UploadHandler struct{ Site *SiteHandler }
 
+// existingFileHash 返回已存在文件的内容 SHA-256（元数据盘 O(1)，云盘回退流式计算）。
+func existingFileHash(d fscore.Driver, vp string) string {
+	if md := fscore.MetaOf(d); md != nil {
+		if n, err := md.NodeAt(vp); err == nil && n != nil {
+			return n.BlobHash
+		}
+		return ""
+	}
+	rc, err := d.Open(vp)
+	if err != nil {
+		return ""
+	}
+	defer rc.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, rc); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // instantUpload 秒传落盘 + 配额提交（普通上传与共享盘分片上传共用）。
 // owner = 落盘属主：普通上传为上传者本人，共享盘上传为**共享创建者**（文件写进创建者的隔离目录、
 // 版本归属与配额都算创建者）。超限则回滚刚落盘的文件（旧版本归档保留，可从版本历史恢复）。
 // 一定会写响应，调用方直接 return 即可。
 func (h *UploadHandler) instantUpload(c *gin.Context, x ctx3, owner *model.User, p *model.Policy, d fscore.Driver, vp, parent, name, hash string, size int64) {
-	// 秒传：直接从哈希索引落盘
-	fh := h.Site.Fs.LookupHash(hash, size)
-	if fh == nil {
-		dto.Fail(c, 500, "秒传源丢失")
+	if vp == "" {
+		vpName, jerr := fscore.Join(parent, name)
+		if jerr != nil {
+			dto.Fail(c, 400, "路径非法")
+			return
+		}
+		vp = vpName
+	}
+	md := fscore.MetaOf(d)
+	if md == nil || p.Type != "local" {
+		dto.Fail(c, 400, "仅本地对象存储支持秒传")
 		return
 	}
-	phys, err := fscore.PhysicalOf(d, vp)
-	if err != nil {
-		dto.Fail(c, 400, "仅本地存储支持秒传")
-		return
-	}
-	// 覆盖同名文件时扣减旧文件大小，避免配额虚增
 	oldSize := existingSize(d, vp)
-	if err := h.Site.Fs.InstantPut(fh, phys, owner.ID, p.ID, vp); err != nil {
+	// 预检配额，避免先改元数据再回滚；真正原子扣减仍由 commitQuotaCore 兜底
+	if exceed, msg := quotaWouldExceed(x, owner, size-oldSize); exceed {
+		dto.Fail(c, 403, msg)
+		return
+	}
+	if err := md.InstantPut(vp, hash, size, owner.ID); err != nil {
 		dto.Fail(c, 500, "秒传失败："+err.Error())
 		return
 	}
-	// 游客秒传：硬链接会继承源文件 mtime（可能已远超 24h），
-	// 而游客文件按 mtime 做 24h TTL 清理——必须把时间戳重置为"现在"，
-	// 否则游客秒传的文件会被立即清掉
-	if model.IsGuestUser(owner) {
-		_ = os.Chtimes(phys, time.Now(), time.Now())
-	}
-	// 配额原子提交（按落盘属主记账）：超限则回滚刚落盘文件
 	if !commitQuotaUpload(c, x, owner, size-oldSize) {
-		fscore.HashPathGone(phys)
-		_ = os.Remove(phys)
+		// 并发窗口下超限回滚本次落盘节点/引用；物理 Blob 若仍被其他用户引用不受影响
+		_ = d.Delete(vp)
 		return
 	}
-	touchPolicyUsage(p.ID) // 秒传落盘，盘用量立即失效重算
+	touchPolicyUsage(p.ID)
 	action := "upload-instant"
 	if owner.ID != x.user.ID {
 		action = "shared-upload-instant"
@@ -194,8 +215,12 @@ func (h *UploadHandler) Init(c *gin.Context) {
 		if vp0, jerr := fscore.Join(parent, in.Name); jerr == nil {
 			if old, serr := d.Stat(vp0); serr == nil && !old.IsDir {
 				if strategy == "skip" && old.Size == in.Size {
-					dto.OK(c, gin.H{"instant": false, "skipped": true, "path": vp0})
-					return
+					// 必须校验内容哈希一致才允许跳过，不能仅凭大小相同就判定为同一文件。
+					want := strings.ToLower(strings.TrimSpace(in.Hash))
+					if want != "" && len(want) == 64 && existingFileHash(d, vp0) == want {
+						dto.OK(c, gin.H{"instant": false, "skipped": true, "path": vp0})
+						return
+					}
 				}
 				if strategy == "rename" {
 					// uniqueName 返回完整虚拟路径（名 (n).ext 格式，与复制行为一致），取文件名部分
@@ -442,7 +467,7 @@ func (h *UploadHandler) Complete(c *gin.Context) {
 	}
 	// 远端存储（云盘挂载）分块上传：读取暂存分片 → MultiReader → driver.CreateFile
 	// 本地盘视图（AdminLocalDriver）同样支持分块上传：按目标路径路由到具体物理根
-	isRemote := fscore.LocalRoot(d, sess.ParentPath+"/"+sess.Name) == nil
+	isRemote := fscore.MetaOf(d) == nil && fscore.LocalRoot(d, sess.ParentPath+"/"+sess.Name) == nil
 	if isRemote {
 		if !d.Capabilities().Upload {
 			dto.Fail(c, 400, "该存储类型暂不支持上传（或为只读模式）")
@@ -554,17 +579,17 @@ func (h *UploadHandler) runMerge(x ctx3, sess *model.UploadSession, p *model.Pol
 		h.mergeFailed(sess, "获取存储驱动失败: "+err.Error())
 		return
 	}
-	resolver := func(vp string) (string, error) { return fscore.PhysicalOf(d, vp) }
-	entry, err := h.Site.Fs.CompleteUpload(sess, resolver)
+	entry, err := h.Site.Fs.CompleteUpload(d, sess)
 	if err != nil {
 		h.mergeFailed(sess, err.Error())
 		return
 	}
 	targetVP, _ := fscore.Join(sess.ParentPath, sess.Name)
-	// 配额原子提交（异步上下文无 HTTP 响应，按落盘属主记账）：超限回滚刚落盘文件 + 站内通知
+	// 配额原子提交（异步上下文无 HTTP 响应，按落盘属主记账）：超限回滚刚落盘节点 + 站内通知
 	if ok, msg := commitQuotaCore(x, uploadQuotaOwner(x, sess, p, d, targetVP), entry.Size-oldSize); !ok {
-		if phys, perr := fscore.PhysicalOf(d, targetVP); perr == nil {
-			fscore.HashPathGone(phys)
+		if fscore.MetaOf(d) != nil {
+			_ = d.Delete(targetVP)
+		} else if phys, perr := fscore.PhysicalOf(d, targetVP); perr == nil {
 			_ = os.Remove(phys)
 		}
 		h.mergeFailed(sess, msg)
@@ -628,12 +653,20 @@ func (h *UploadHandler) runRemoteUpload(x ctx3, sess *model.UploadSession, p *mo
 		Where("id = ?", sess.ID).
 		Updates(map[string]interface{}{"status": "completed"})
 
-	// 配额提交（远端上传同样需要记账）
+	// 配额提交（远端上传同样需要记账，并记录云盘分量以便本地元数据对账时不覆盖）
 	if ok, msg := commitQuotaCore(x, uploadQuotaOwner(x, sess, p, d, targetVP), sess.Size-oldSize); !ok {
 		// 配额超限：尝试删除刚上传的文件
 		_ = d.Delete(targetVP)
 		h.mergeFailed(sess, msg)
 		return
+	}
+	if p != nil && p.Type != "local" {
+		owner := uploadQuotaOwner(x, sess, p, d, targetVP)
+		if owner == nil {
+			owner = x.user
+		}
+		model.DB.Model(&model.User{}).Where("id = ?", owner.ID).
+			UpdateColumn("cloud_used_bytes", gorm.Expr("CASE WHEN cloud_used_bytes + ? < 0 THEN 0 ELSE cloud_used_bytes + ? END", sess.Size-oldSize, sess.Size-oldSize))
 	}
 
 	// 审计

@@ -40,6 +40,8 @@ type User struct {
 	// 权限版本：用户组/个人权限/管理员单独授权变化时递增，用于前端刷新与旧插件会话即时失效。
 	PermVersion uint  `gorm:"default:0" json:"-"`
 	UsedBytes   int64 `gorm:"default:0" json:"usedBytes"`
+	// CloudUsedBytes 外挂云盘（百度/阿里/123/天翼）上传计入的配额分量；本地元数据对账不覆盖它
+	CloudUsedBytes int64 `gorm:"default:0" json:"-"`
 	// 令牌版本：改密/重置密码时自增，使该用户旧 JWT 立即失效（旧令牌内嵌旧版本号，中间件比对拒绝）
 	TokenVer uint `gorm:"default:0" json:"-"`
 	// A3 两步验证：TOTPSeed 存密封后的完整 otpauth:// URI（enc:v1: 前缀，密钥同站点敏感设置）；
@@ -114,48 +116,53 @@ func (p *Policy) Opts() PolicyOptions {
 	return m
 }
 
-// ---- 秒传哈希索引 ----
+// ---- 本地对象存储与元数据文件树 ----
+// 本地盘的数据真相由数据库元数据文件树（fs_nodes）+ 不可变 SHA-256 Blob（blob_objects / blob_refs）构成：
+// 同一策略内相同内容只存一份物理对象，所有用户节点 / 历史版本仅通过引用共享，删除最后一个引用后才延迟 GC。
 
-type FileHash struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`
-	Hash       string    `gorm:"size:64;uniqueIndex" json:"hash"` // sha256 hex
-	Size       int64     `json:"size"`
-	SourcePath string    `gorm:"size:512" json:"-"`         // 当前可用的首份内容物理路径（秒传硬链/复制源），失效时自动改指其他存活副本
-	RefCount   int64     `gorm:"default:1" json:"refCount"` // 存活物理副本数（含回收站/版本文件），0 时整条删除
-	CreatedAt  time.Time `json:"createdAt"`
+// FsNode 元数据文件树节点。PolicyID + OwnerID 定义一个用户的盘面命名空间；
+// ParentID=0 表示该命名空间根目录；TrashedAt 非空表示节点在回收站中（仍保留 Blob 引用与用户配额）。
+type FsNode struct {
+	ID        uint       `gorm:"primaryKey" json:"id"`
+	PolicyID  uint       `gorm:"index:idx_fsnode_lookup;index" json:"policyId"`
+	OwnerID   uint       `gorm:"index:idx_fsnode_lookup;index" json:"ownerId"`
+	ParentID  uint       `gorm:"index:idx_fsnode_lookup" json:"parentId"`
+	Name      string     `gorm:"size:255;index:idx_fsnode_lookup" json:"name"`
+	IsDir     bool       `gorm:"index" json:"isDir"`
+	Size      int64      `json:"size"`
+	BlobHash  string     `gorm:"size:64;index" json:"-"`
+	Ext       string     `gorm:"size:32" json:"ext"`
+	ModTime   time.Time  `json:"modTime"`
+	TrashedAt *time.Time `gorm:"index" json:"-"`
+	TrashedBy uint       `json:"-"`
+	TrashRoot bool       `gorm:"index" json:"-"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
 }
 
-// FileHashCopy 每个物理副本一行：同一内容的硬链接/拷贝各自登记，
-// 某用户的副本（含其在回收站里的形态）被删除时只移除自己那一行——
-// 只要还有任何一个副本存活，索引就保留、秒传继续可用；
-// 最后一个副本物理消失时索引才删除，文件数据也随之真正释放。
-type FileHashCopy struct {
+// BlobObject 不可变内容对象。主键为（策略, SHA-256）；物理文件位于 <策略根>/objects/<前2位>/<sha256>。
+// RefCount 为 blob_refs 中引用该对象的行数；降到 0 后进入 gc_pending，宽限期到期且二次核对无引用才删物理对象。
+type BlobObject struct {
+	PolicyID  uint       `gorm:"primaryKey;autoIncrement:false" json:"policyId"`
+	Hash      string     `gorm:"size:64;primaryKey" json:"hash"`
+	Size      int64      `json:"size"`
+	RefCount  int64      `gorm:"default:0" json:"refCount"`
+	State     string     `gorm:"size:16;default:active;index" json:"state"` // active | gc_pending
+	GCAfter   *time.Time `gorm:"index" json:"-"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
+}
+
+// BlobRef 对象引用台账：当前节点（node）与历史版本（version）各占一行。
+// 节点进入回收站仍保留引用；永久删除/清理版本时才释放引用。
+type BlobRef struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
-	Hash      string    `gorm:"size:64;index" json:"-"`
-	PhysPath  string    `gorm:"size:512;uniqueIndex" json:"-"`
+	PolicyID  uint      `gorm:"index;index:idx_blobref_hash,priority:1" json:"policyId"`
+	Hash      string    `gorm:"size:64;index;index:idx_blobref_hash,priority:2" json:"hash"`
+	RefType   string    `gorm:"size:16;uniqueIndex:idx_blobref_target" json:"refType"` // node | version
+	RefID     uint      `gorm:"uniqueIndex:idx_blobref_target" json:"refId"`
+	OwnerID   uint      `gorm:"index" json:"ownerId"`
 	CreatedAt time.Time `json:"createdAt"`
-}
-
-// BackfillHashCopies 升级回填：旧版索引只有 SourcePath 单源记录，按当前源补一条副本行；
-// 源已失效的索引（无任何存活副本可登记）直接清理，下次同内容上传会自愈重建
-func BackfillHashCopies() {
-	var rows []FileHash
-	DB.Find(&rows)
-	for _, r := range rows {
-		if r.SourcePath == "" {
-			DB.Delete(&FileHash{}, r.ID)
-			continue
-		}
-		if fi, err := os.Stat(r.SourcePath); err != nil || !fi.Mode().IsRegular() || fi.Size() != r.Size {
-			DB.Delete(&FileHash{}, r.ID)
-			continue
-		}
-		var n int64
-		DB.Model(&FileHashCopy{}).Where("phys_path = ?", r.SourcePath).Count(&n)
-		if n == 0 {
-			DB.Create(&FileHashCopy{Hash: r.Hash, PhysPath: r.SourcePath})
-		}
-	}
 }
 
 // ---- 分块上传会话（断点续传） ----
@@ -235,16 +242,18 @@ func (s *Share) Available() bool {
 // ---- 回收站 / 收藏 ----
 
 type RecycleItem struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	UserID    uint      `gorm:"index" json:"userId"`  // 删除者（回收站归属目录）；RecycleList/退款按 user_id 查
-	OwnerID   uint      `gorm:"index" json:"ownerId"` // 文件属主（本地盘：来自哪个用户目录）；0=历史记录，退款时回退 UserID
-	PolicyID  uint      `json:"policyId"`
-	OrigPath  string    `gorm:"size:512" json:"origPath"`
-	TrashPath string    `gorm:"size:512" json:"-"` // 回收区内的相对路径
-	Name      string    `gorm:"size:255" json:"name"`
-	IsDir     bool      `json:"isDir"`
-	Size      int64     `json:"size"`
-	DeletedAt time.Time `json:"deletedAt"`
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	UserID       uint      `gorm:"index" json:"userId"`  // 删除者（回收站归属）；RecycleList 按 user_id 查
+	OwnerID      uint      `gorm:"index" json:"ownerId"` // 文件属主；0=历史记录，退款时回退 UserID
+	PolicyID     uint      `json:"policyId"`
+	NodeID       uint      `gorm:"index" json:"-"`     // 本地盘被删除的元数据子树根节点（恢复/永久删除按它定位）
+	RemotePath   string    `gorm:"size:1024" json:"-"` // 外部云盘应用级回收目录中的真实路径（空=本地节点回收项）
+	OrigParentID uint      `json:"-"`                  // 删除前所在父目录节点 ID（0=用户根目录）
+	OrigPath     string    `gorm:"size:512" json:"origPath"`
+	Name         string    `gorm:"size:255" json:"name"`
+	IsDir        bool      `json:"isDir"`
+	Size         int64     `json:"size"`
+	DeletedAt    time.Time `json:"deletedAt"`
 }
 
 type UserStar struct {
@@ -362,16 +371,17 @@ type UserShare struct {
 
 // FileVersion 文件版本管理：保存文件的每个历史版本，支持恢复
 type FileVersion struct {
-	ID           uint      `gorm:"primaryKey" json:"id"`
-	UserID       uint      `gorm:"index" json:"userId"`
-	PolicyID     uint      `gorm:"index" json:"policyId"`      // 版本迁移/目录 Purge 按 policy_id 查
-	Path         string    `gorm:"size:512;index" json:"path"` // 当前路径，用于关联版本
-	Version      int       `json:"version"`                    // 版本号，从1开始
-	Size         int64     `json:"size"`
-	PhysicalPath string    `gorm:"size:512" json:"-"` // 版本文件的物理路径
-	Ext          string    `json:"ext"`
-	Operator     string    `gorm:"size:64" json:"operator"` // 操作者用户名
-	CreatedAt    time.Time `json:"createdAt"`
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	UserID    uint      `gorm:"index" json:"userId"`
+	PolicyID  uint      `gorm:"index" json:"policyId"`
+	NodeID    uint      `gorm:"index" json:"-"`       // 文件元数据节点 ID：重命名/移动后版本自动跟随
+	Path      string    `gorm:"size:512" json:"path"` // 创建版本时的路径（展示用）
+	Version   int       `json:"version"`              // 版本号，从1开始
+	Size      int64     `json:"size"`
+	BlobHash  string    `gorm:"size:64;index" json:"-"` // 历史版本内容在 BlobStore 中的 SHA-256
+	Ext       string    `json:"ext"`
+	Operator  string    `gorm:"size:64" json:"operator"` // 操作者用户名
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // ---- 任务队列 / 离线下载 ----
@@ -591,7 +601,7 @@ func InitDB(dataDir string) {
 			}
 		}
 	} else {
-		db, err = gorm.Open(sqlite.Open(filepath.Join(dataDir, "cloudpan.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"), &gorm.Config{Logger: logCfg})
+		db, err = gorm.Open(sqlite.Open(filepath.Join(dataDir, "cloudpan.db")+"?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(15000)"), &gorm.Config{Logger: logCfg})
 	}
 	if err != nil {
 		log.Fatalf("打开数据库失败(db=%s): %v", dbType, err)
@@ -600,19 +610,135 @@ func InitDB(dataDir string) {
 	log.Printf("[CloudPan] 数据库类型: %s", dbType)
 	// quota_mb 列首次新增时，SQLite 会把存量行填 0（=不限量），必须回填 -1（=随组）
 	quotaColNew := !DB.Migrator().HasColumn(&User{}, "quota_mb")
-	if err := DB.AutoMigrate(&User{}, &UserGroup{}, &Policy{}, &FileHash{}, &FileHashCopy{}, &UploadSession{}, &Share{}, &RecycleItem{}, &UserStar{}, &UserShare{}, &FileVersion{}, &Task{}, &UpdateLog{}, &Notification{}, &UserSetting{}, &SiteSetting{}, &AuditLog{}, &SystemApp{},
+	cloudUsedColNew := !DB.Migrator().HasColumn(&User{}, "cloud_used_bytes")
+	if err := DB.AutoMigrate(&User{}, &UserGroup{}, &Policy{}, &FsNode{}, &BlobObject{}, &BlobRef{}, &UploadSession{}, &Share{}, &RecycleItem{}, &UserStar{}, &UserShare{}, &FileVersion{}, &Task{}, &UpdateLog{}, &Notification{}, &UserSetting{}, &SiteSetting{}, &AuditLog{}, &SystemApp{},
 		&FileTag{}, &FileTagging{}, &RecentOpen{}, &ApiToken{}, &FileText{},
 		&Webhook{}, &WebhookDelivery{}, &PhotoExif{}, &PushSub{}, &RefreshToken{},
 		&AppRelease{}, &AppInstallation{}, &AppSession{}, &PluginConfig{}, &GroupPolicyAccess{}, &GroupAppAccess{}, &UserAppException{}); err != nil {
 		log.Fatalf("建表失败: %v", err)
 	}
-	// 存量秒传索引回填副本行（旧版本只有 SourcePath 单源记录）
-	BackfillHashCopies()
+	cleanupLegacySchema()
+	if cloudUsedColNew {
+		backfillCloudUsageOnMigration()
+	}
 	if quotaColNew {
 		DB.Model(&User{}).Where("quota_mb IS NULL OR quota_mb = 0").UpdateColumn("quota_mb", -1)
 	}
 	seed(dataDir)
 	MigrateAccess(dataDir)
+}
+
+// cleanupLegacySchema 删除旧本地存储（POSIX 目录树 + 硬链接秒传）遗留的无用表与列。
+// 首次升级到 Blob 内核时，旧版本/回收站记录在旧物理目录清空/导入前已不可用，一并清理；
+// 所有步骤均幂等，失败只记录日志不阻断启动（下次启动继续清理）。
+// backfillCloudUsageOnMigration 首次新增 cloud_used_bytes 时，从旧 used_bytes 中拆出外挂云盘占用，
+// 防止新内核本地对账（localLogical + cloud_used_bytes）把历史云盘占用覆盖为 0。
+// 仅执行一次（列首次创建时），以旧本地 POSIX 目录实际计费口径（跳过 .versions/.assembling 等）反推云盘分量。
+func backfillCloudUsageOnMigration() {
+	var pols []Policy
+	if err := DB.Where("type = ?", "local").Find(&pols).Error; err != nil || len(pols) == 0 {
+		return
+	}
+	var users []User
+	if err := DB.Find(&users).Error; err != nil {
+		return
+	}
+	var settings []UserSetting
+	DB.Where("`key` = ?", "local_dir").Find(&settings)
+	dirByUser := map[uint]string{}
+	for _, s := range settings {
+		dirByUser[s.UserID] = strings.TrimSpace(s.Value)
+	}
+	for i := range users {
+		u := &users[i]
+		if u.CloudUsedBytes != 0 || u.UsedBytes <= 0 {
+			continue
+		}
+		ud := dirByUser[u.ID]
+		if ud == "" {
+			if isSafeLegacyModelDir(u.Username) {
+				ud = u.Username
+			} else {
+				ud = "user_" + strconv.FormatUint(uint64(u.ID), 10)
+			}
+		}
+		if ud == "." || ud == ".." || strings.ContainsAny(ud, `/\`) {
+			continue
+		}
+		var localBytes int64
+		for j := range pols {
+			if strings.TrimSpace(pols[j].RootPath) == "" {
+				continue
+			}
+			localBytes += walkLegacyLocalUsage(filepath.Join(pols[j].RootPath, ud))
+		}
+		cloudUsed := u.UsedBytes - localBytes
+		if cloudUsed < 0 {
+			cloudUsed = 0
+		}
+		if cloudUsed > 0 {
+			_ = DB.Model(&User{}).Where("id = ?", u.ID).UpdateColumn("cloud_used_bytes", cloudUsed).Error
+		}
+	}
+}
+
+func isSafeLegacyModelDir(s string) bool {
+	if len(s) < 2 || len(s) > 32 {
+		return false
+	}
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func walkLegacyLocalUsage(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			n := d.Name()
+			if p != root && (n == ".versions" || n == ".assembling" || n == "objects" || n == ".cloudpan_trash") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() && !strings.HasPrefix(d.Name(), ".cloudpan-op-") {
+			if fi, e := d.Info(); e == nil {
+				total += fi.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
+
+func cleanupLegacySchema() {
+	if DB.Migrator().HasIndex(&BlobRef{}, "idx_blobref_owner") {
+		_ = DB.Migrator().DropIndex(&BlobRef{}, "idx_blobref_owner")
+	}
+	for _, tbl := range []string{"file_hashes", "file_hash_copies"} {
+		if DB.Migrator().HasTable(tbl) {
+			if err := DB.Exec("DROP TABLE IF EXISTS " + tbl).Error; err != nil {
+				log.Printf("[CloudPan] 清理旧表 %s 失败: %v", tbl, err)
+			}
+		}
+	}
+	// 旧版本行没有 NodeID/BlobHash，无法关联新元数据文件树
+	if DB.Migrator().HasColumn(&FileVersion{}, "physical_path") {
+		_ = DB.Migrator().DropColumn(&FileVersion{}, "physical_path")
+	}
+	_ = DB.Where("node_id = 0 OR blob_hash = ''").Delete(&FileVersion{}).Error
+	if DB.Migrator().HasColumn(&RecycleItem{}, "trash_path") {
+		_ = DB.Migrator().DropColumn(&RecycleItem{}, "trash_path")
+	}
+	// 只清理旧本地回收记录（无节点也无云盘回收路径）；保留外部云盘应用级回收项。
+	_ = DB.Where("node_id = 0 AND (remote_path = '' OR remote_path IS NULL)").Delete(&RecycleItem{}).Error
 }
 
 // GuestUsername 游客共享账号的系统用户名。该账号由系统托管（随机密码不可知、

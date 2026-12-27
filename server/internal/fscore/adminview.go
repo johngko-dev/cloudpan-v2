@@ -59,6 +59,9 @@ func ForShareResolution(d Driver) Driver {
 	if av, ok := d.(*AdminLocalDriver); ok {
 		return av.ShareView()
 	}
+	if mv, ok := d.(*MetaDriver); ok && mv.Admin {
+		return mv.ShareView()
+	}
 	return d
 }
 

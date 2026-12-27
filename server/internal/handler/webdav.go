@@ -2,11 +2,13 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 )
 
 // DavFS 把本地存储策略映射为 WebDAV 文件系统：/{盘符}/...
+// 所有操作统一经 fscore.Driver 走元数据文件树 + Blob 对象存储，不再直接触碰 POSIX 用户目录。
 type DavFS struct {
 	Svc *fscore.Service
 }
@@ -44,38 +47,41 @@ func (d *DavFS) resolve(name string) (*model.Policy, string, error) {
 // davUserKey 请求上下文中的 WebDAV 登录用户（DavAuth 写入）
 type davUserKey struct{}
 
-func (d *DavFS) physical(ctx context.Context, name string) (string, error) {
-	p, rest, err := d.resolve(name)
-	if err != nil {
-		return "", err
-	}
-	root := p.RootPath
+func davUserOf(ctx context.Context) *model.User {
 	if v := ctx.Value(davUserKey{}); v != nil {
 		if u, ok := v.(*model.User); ok {
-			if dir := fscore.UserDirOf(u); dir != "" { // 多用户数据隔离
-				root = filepath.Join(root, dir)
-			}
+			return u
 		}
 	}
-	ld, err := fscore.NewLocal(root)
+	return nil
+}
+
+func (d *DavFS) driver(ctx context.Context, name string) (*model.Policy, *model.User, string, fscore.Driver, error) {
+	p, rest, err := d.resolve(name)
 	if err != nil {
-		return "", err
+		return nil, nil, "", nil, err
 	}
-	return ld.Physical(rest)
+	u := davUserOf(ctx)
+	if u == nil || u.ID == 0 {
+		return nil, nil, "", nil, os.ErrPermission
+	}
+	drv, err := d.Svc.DriverFor(p, u)
+	if err != nil {
+		return nil, nil, "", nil, err
+	}
+	return p, u, rest, drv, nil
 }
 
 // davRejectIfEditLocked B13：WebDAV 写路径被他人编辑锁持有则拒绝
-// （与 Web 端写路径同一注册表；返回的 error 由 webdav 库转为 5xx，客户端可读到文本）
 func (d *DavFS) davRejectIfEditLocked(ctx context.Context, name string) error {
 	p, rest, err := d.resolve(name)
 	if err != nil || rest == "/" {
-		return nil // 解析不到路径交给后续 physical 报错
+		return nil
 	}
+	u := davUserOf(ctx)
 	var uid uint
-	if v := ctx.Value(davUserKey{}); v != nil {
-		if u, ok := v.(*model.User); ok && u != nil {
-			uid = u.ID
-		}
+	if u != nil {
+		uid = u.ID
 	}
 	if vp, ok := cleanLockPath(rest); ok {
 		if en := editLockHeldByOther(p.ID, vp, uid); en != nil {
@@ -86,64 +92,322 @@ func (d *DavFS) davRejectIfEditLocked(ctx context.Context, name string) error {
 }
 
 func (d *DavFS) Mkdir(ctx context.Context, name string, perm os.FileMode) error {
-	phys, err := d.physical(ctx, name)
+	p, _, rest, drv, err := d.driver(ctx, name)
 	if err != nil {
 		return err
 	}
-	return os.Mkdir(phys, perm)
+	if err := drv.Mkdir(rest); err != nil {
+		return err
+	}
+	touchPolicyUsage(p.ID)
+	return nil
+}
+
+// davFile 同时用于普通文件与目录的 webdav.File 实现。
+// 写入文件时先写同卷临时文件，Close 时才走 driver.CreateFile 原子提交，避免对共享 Blob 原地写入。
+type davFile struct {
+	drv        fscore.Driver
+	pol        *model.Policy
+	user       *model.User
+	vp         string
+	name       string
+	info       os.FileInfo
+	f          *os.File
+	tempPath   string
+	writable   bool
+	dirEntries []fs.FileInfo
+	dirOff     int
+	closed     bool
+}
+
+func entryInfo(name string, e fscore.Entry) os.FileInfo {
+	nm := name
+	if nm == "" {
+		nm = e.Name
+	}
+	if nm == "" {
+		nm = "/"
+	}
+	return &davFileInfo{name: nm, dir: e.IsDir, size: e.Size, mtime: time.UnixMilli(e.ModTime)}
+}
+
+func (f *davFile) Read(p []byte) (int, error) {
+	if f.f == nil {
+		return 0, errors.New("目录不支持读取")
+	}
+	return f.f.Read(p)
+}
+func (f *davFile) Write(p []byte) (int, error) {
+	if f.f == nil || !f.writable {
+		return 0, errors.New("文件不可写")
+	}
+	return f.f.Write(p)
+}
+func (f *davFile) Seek(offset int64, whence int) (int64, error) {
+	if f.f == nil {
+		return 0, errors.New("目录不支持定位")
+	}
+	return f.f.Seek(offset, whence)
+}
+func (f *davFile) Readdir(count int) ([]fs.FileInfo, error) {
+	if f.dirEntries == nil {
+		return nil, errors.New("不是目录")
+	}
+	if f.dirOff >= len(f.dirEntries) {
+		if count > 0 {
+			return nil, io.EOF
+		}
+		return []fs.FileInfo{}, nil
+	}
+	end := len(f.dirEntries)
+	if count > 0 && f.dirOff+count < end {
+		end = f.dirOff + count
+	}
+	out := f.dirEntries[f.dirOff:end]
+	f.dirOff = end
+	return out, nil
+}
+func (f *davFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+
+func (f *davFile) Close() error {
+	if f.closed {
+		return nil
+	}
+	f.closed = true
+	if f.f != nil {
+		_ = f.f.Close()
+	}
+	if !f.writable {
+		return nil
+	}
+	defer func() {
+		if f.tempPath != "" {
+			_ = os.Remove(f.tempPath)
+		}
+	}()
+	// 配额检查（按最新属主用量）：WebDAV 写入同样受配额约束
+	var u model.User
+	if f.user != nil && model.DB.First(&u, f.user.ID).Error == nil {
+		var g model.UserGroup
+		model.DB.First(&g, u.GroupID)
+		var newSize int64
+		if fi, err := os.Stat(f.tempPath); err == nil {
+			newSize = fi.Size()
+		}
+		oldSize := int64(0)
+		if e, err := f.drv.Stat(f.vp); err == nil && !e.IsDir {
+			oldSize = e.Size
+		}
+		if quotaExceeded(&u, &g, newSize-oldSize) {
+			limit, _ := effectiveQuotaBytes(&u, &g)
+			return fmt.Errorf("超出配额：已用 %dMB / 上限 %dMB", u.UsedBytes>>20, limit>>20)
+		}
+		tf, err := os.Open(f.tempPath)
+		if err != nil {
+			return err
+		}
+		cerr := f.drv.CreateFile(f.vp, tf)
+		_ = tf.Close()
+		if cerr != nil {
+			return cerr
+		}
+		delta := newSize - oldSize
+		if delta != 0 {
+			model.DB.Model(&model.User{}).Where("id = ?", u.ID).UpdateColumn("used_bytes", quotaExpr(delta))
+		}
+	}
+	if f.pol != nil {
+		touchPolicyUsage(f.pol.ID)
+	}
+	return nil
 }
 
 func (d *DavFS) OpenFile(ctx context.Context, name string, flag int, perm os.FileMode) (webdav.File, error) {
-	if flag&(os.O_WRONLY|os.O_RDWR|os.O_APPEND) != 0 {
+	writing := flag&(os.O_WRONLY|os.O_RDWR|os.O_APPEND|os.O_CREATE|os.O_TRUNC) != 0
+	if writing {
 		if err := d.davRejectIfEditLocked(ctx, name); err != nil {
 			return nil, err
 		}
 	}
-	phys, err := d.physical(ctx, name)
+	p, u, rest, drv, err := d.driver(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(phys), 0o755); err != nil {
+	e, serr := drv.Stat(rest)
+	exists := serr == nil
+	if exists && e.IsDir {
+		if writing {
+			return nil, errors.New("不能以文件方式打开目录")
+		}
+		children, lerr := drv.List(rest)
+		if lerr != nil {
+			return nil, lerr
+		}
+		entries := make([]fs.FileInfo, 0, len(children))
+		for _, ch := range children {
+			entries = append(entries, entryInfo(ch.Name, ch))
+		}
+		nm := path.Base(strings.TrimSuffix(name, "/"))
+		if nm == "." || nm == "/" {
+			nm = "/"
+		}
+		return &davFile{drv: drv, pol: p, user: u, vp: rest, name: nm,
+			info: &davFileInfo{name: nm, dir: true, mtime: time.Now()}, dirEntries: entries}, nil
+	}
+	if !exists && !writing {
+		return nil, os.ErrNotExist
+	}
+	nm := path.Base(rest)
+	if rest == "/" {
+		nm = path.Base(strings.TrimSuffix(name, "/"))
+	}
+	if !writing {
+		rc, oerr := drv.Open(rest)
+		if oerr != nil {
+			return nil, oerr
+		}
+		var info os.FileInfo
+		if exists {
+			info = entryInfo(nm, *e)
+		} else {
+			info = &davFileInfo{name: nm, mtime: time.Now()}
+		}
+		return &davFile{drv: drv, pol: p, user: u, vp: rest, name: nm, info: info, f: rc.(*os.File)}, nil
+	}
+	// 写打开：现有内容复制到临时文件，Close 时原子提交为 Blob
+	if err := os.MkdirAll(d.Svc.TmpDir, 0o755); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(phys, flag, perm)
+	tf, err := os.CreateTemp(d.Svc.TmpDir, "dav-*")
+	if err != nil {
+		return nil, err
+	}
+	tmpPath := tf.Name()
+	_ = tf.Close()
+	if exists && flag&os.O_TRUNC == 0 {
+		rc, oerr := drv.Open(rest)
+		if oerr != nil {
+			_ = os.Remove(tmpPath)
+			return nil, oerr
+		}
+		out, cerr := os.OpenFile(tmpPath, os.O_WRONLY|os.O_TRUNC, 0o600)
+		if cerr != nil {
+			_ = rc.Close()
+			_ = os.Remove(tmpPath)
+			return nil, cerr
+		}
+		_, _ = io.Copy(out, rc)
+		_ = out.Close()
+		_ = rc.Close()
+	}
+	ff, ferr := os.OpenFile(tmpPath, flag, 0o600)
+	if ferr != nil {
+		_ = os.Remove(tmpPath)
+		return nil, ferr
+	}
+	var info os.FileInfo
+	if exists {
+		info = entryInfo(nm, *e)
+	} else {
+		info = &davFileInfo{name: nm, mtime: time.Now()}
+	}
+	return &davFile{drv: drv, pol: p, user: u, vp: rest, name: nm, info: info, f: ff, tempPath: tmpPath, writable: true}, nil
 }
 
 func (d *DavFS) RemoveAll(ctx context.Context, name string) error {
 	if err := d.davRejectIfEditLocked(ctx, name); err != nil {
 		return err
 	}
-	phys, err := d.physical(ctx, name)
-	if err != nil {
-		return err
-	}
 	if strings.HasSuffix(name, "/") || name == "" {
 		return os.ErrInvalid
 	}
-	return os.RemoveAll(phys)
+	p, u, rest, drv, err := d.driver(ctx, name)
+	if err != nil {
+		return err
+	}
+	if rest == "/" {
+		return os.ErrPermission
+	}
+	if _, serr := drv.Stat(rest); serr != nil {
+		return serr
+	}
+	if md := fscore.MetaOf(drv); md != nil {
+		if _, terr := md.TrashEntry(rest, u.ID); terr != nil {
+			return terr
+		}
+	} else if derr := drv.Delete(rest); derr != nil {
+		return derr
+	}
+	touchPolicyUsage(p.ID)
+	return nil
 }
 
 func (d *DavFS) Rename(ctx context.Context, oldName, newName string) error {
 	if err := d.davRejectIfEditLocked(ctx, oldName); err != nil {
 		return err
 	}
-	oldPhys, err := d.physical(ctx, oldName)
+	op, _, orest, odrv, err := d.driver(ctx, oldName)
 	if err != nil {
 		return err
 	}
-	newPhys, err := d.physical(ctx, newName)
+	np, _, nrest, _, err := d.driver(ctx, newName)
 	if err != nil {
 		return err
 	}
-	return os.Rename(oldPhys, newPhys)
+	if op.ID != np.ID || orest == "/" || nrest == "/" {
+		return errors.New("WebDAV 仅支持同一存储盘内重命名/移动")
+	}
+	if err := d.davRejectIfEditLocked(ctx, newName); err != nil {
+		return err
+	}
+	oldBase, newBase := path.Base(orest), path.Base(nrest)
+	newDir := path.Dir(nrest)
+	if oldBase == newBase && path.Dir(orest) != newDir {
+		if err := odrv.Move(orest, newDir); err != nil {
+			return err
+		}
+	} else {
+		if err := odrv.Rename(orest, newBase); err != nil {
+			return err
+		}
+		if path.Dir(orest) != newDir {
+			moved := path.Join(path.Dir(orest), newBase)
+			if err := odrv.Move(moved, newDir); err != nil {
+				return err
+			}
+		}
+	}
+	syncPathReferences(op.ID, orest, nrest)
+	touchPolicyUsage(op.ID)
+	return nil
 }
 
 func (d *DavFS) Stat(ctx context.Context, name string) (os.FileInfo, error) {
-	phys, err := d.physical(ctx, name)
+	// 根 / 的盘符目录由 DavHandler 提前拦截；这里处理 /C 及以下
+	_, _, rest, drv, err := d.driver(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return os.Stat(phys)
+	e, serr := drv.Stat(rest)
+	if serr != nil {
+		return nil, serr
+	}
+	nm := path.Base(strings.TrimSuffix(name, "/"))
+	if rest == "/" || nm == "." || nm == "/" || nm == "" {
+		if rest == "/" {
+			// 盘符名如 C
+			parts := strings.Split(strings.TrimPrefix(name, "/"), "/")
+			if len(parts) > 0 && parts[0] != "" {
+				nm = parts[0]
+			} else {
+				nm = "/"
+			}
+		} else {
+			nm = "/"
+		}
+	}
+	fi := entryInfo(nm, *e)
+	return fi, nil
 }
 
 // davFileInfo 用于根目录与盘符目录
@@ -290,4 +554,3 @@ func RegisterDav(r *gin.Engine, svc *fscore.Service) {
 		c.String(http.StatusOK, "CloudPan WebDAV: /dav/{username}/{盘符}/...")
 	})
 }
-

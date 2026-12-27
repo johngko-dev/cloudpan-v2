@@ -52,20 +52,17 @@ func (h *AdminHandler) purgeUserAccountData(u *model.User) error {
 		return err
 	}
 
-	// 2. 回收站：本人回收目录 + 管理员代删后暂存在别人回收目录里的该用户文件
+	// 2. 回收站：本地元数据盘条目按节点永久清理（释放 Blob 引用）；旧物理回收目录残留一并清掉
 	var recycleItems []model.RecycleItem
 	if err := model.DB.Where("user_id = ? OR owner_id = ?", uid, uid).Find(&recycleItems).Error; err != nil {
 		return fmt.Errorf("读取回收站记录失败: %w", err)
 	}
-	for _, item := range recycleItems {
-		deleterDir := filepath.Join(h.Site.Fs.RecycleDir, fmt.Sprint(item.UserID))
-		phys, ok := safeSubPath(deleterDir, item.TrashPath)
-		if !ok {
-			return fmt.Errorf("回收站记录 #%d 路径非法", item.ID)
+	for i := range recycleItems {
+		if recycleItems[i].NodeID == 0 {
+			continue
 		}
-		fscore.HashPathGone(phys)
-		if rerr := os.RemoveAll(phys); rerr != nil {
-			return fmt.Errorf("清理回收站文件 %s 失败: %w", item.Name, rerr)
+		if perr := fscore.PurgeRecycleItem(&recycleItems[i]); perr != nil {
+			return fmt.Errorf("清理回收站文件 %s 失败: %w", recycleItems[i].Name, perr)
 		}
 	}
 	userRecycleDir := filepath.Join(h.Site.Fs.RecycleDir, fmt.Sprint(uid))
@@ -109,24 +106,13 @@ func (h *AdminHandler) purgeUserAccountData(u *model.User) error {
 		}
 	}
 
-	// 5. 文件版本数据行：本人创建的版本 + 物理文件位于被删用户目录内的版本（如管理员操作产生的版本）
+	// 5. 文件版本数据行：本地元数据盘版本已随节点在 PurgeUserLocalData 中清理，
+	// 这里兜底收集仍以该用户为属主/操作者的版本行，事务中一并删除。
 	versionIDs := map[uint]bool{}
 	var ownVersions []model.FileVersion
 	model.DB.Where("user_id = ?", uid).Find(&ownVersions)
 	for _, v := range ownVersions {
 		versionIDs[v.ID] = true
-	}
-	if len(res.LocalDirs) > 0 {
-		var all []model.FileVersion
-		model.DB.Find(&all)
-		for _, v := range all {
-			for _, dir := range res.LocalDirs {
-				if v.PhysicalPath == dir || strings.HasPrefix(v.PhysicalPath, dir+string(filepath.Separator)) {
-					versionIDs[v.ID] = true
-					break
-				}
-			}
-		}
 	}
 
 	// 6. 数据库关联记录 + 用户行同一事务删除，避免删一半留下孤儿数据

@@ -2,7 +2,6 @@ package handler
 
 import (
 	"fmt"
-	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -535,11 +534,12 @@ func (h *UserShareHandler) Upload(c *gin.Context) {
 	if owner != nil {
 		x := ctxOf(c)
 		if !commitQuotaUpload(c, x, owner, add) {
-			if phys, perr := fscore.PhysicalOf(d, vp); perr == nil {
-				fscore.HashPathGone(phys)
-				_ = os.Remove(phys)
-			}
+			_ = d.Delete(vp) // 统一走驱动删除：元数据盘释放节点/引用，云盘删除远端对象
 			return
+		}
+		var pol model.Policy
+		if model.DB.Select("id", "type").First(&pol, sh.PolicyID).Error == nil && pol.Type != "local" {
+			adjustCloudUsedOnly(owner.ID, add)
 		}
 	}
 	dto.OK(c, gin.H{"path": vp})
@@ -736,18 +736,7 @@ func (h *UserShareHandler) Delete(c *gin.Context) {
 			}
 			released += sz
 		}
-		// 共享删除是永久删除：须一并清理版本记录与物理版本文件（与 /fs/delete 同一语义）。
-		// 否则版本文件成为不可达垃圾，且其副本记录会让秒传索引永远无法释放
-		// （索引保留指向用户已看不到、也删不掉的 .versions 文件）。
-		if vp, err := fscore.Clean(full); err == nil {
-			if e, serr := d.Stat(full); serr == nil {
-				if e.IsDir {
-					fscore.PurgeDirVersions(sh.PolicyID, vp)
-				} else {
-					fscore.DeleteVersions(sh.PolicyID, vp)
-				}
-			}
-		}
+		// 共享删除为永久删除：元数据驱动会同步删除节点子树、历史版本与 Blob 引用
 		_ = d.Delete(full)
 		emitFileEvent(middleware.CurrentUser(c), "file.delete", sh.PolicyID, full, webhookBase(full), map[string]interface{}{"sharedBy": sh.OwnerID})
 	}

@@ -12,6 +12,7 @@ package handler
 //     并发上限 2（保护 CPU）；客户端断开即杀进程；硬编启动失败自动回退软编重试一次。
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -179,23 +180,39 @@ func (h *SiteHandler) Transcode(c *gin.Context) {
 		dto.FailHTTP(c, 400, "该文件不是可转码的视频")
 		return
 	}
-	// v1 仅本地盘：云端策略文件需先取回，开销与复杂度另计
-	lp, ok := d.(interface {
-		Physical(vp string) (string, error)
-	})
-	if !ok {
-		dto.FailHTTP(c, 400, "转码暂仅支持本地盘")
-		return
-	}
-	src, err := lp.Physical(vp)
-	if err != nil {
+	// 统一通过存储驱动读取源文件到本地临时文件（本地对象存储与云盘均可）；
+	// 禁止直接访问 POSIX 用户目录，避免绕过元数据与权限层。
+	if e, serr := d.Stat(vp); serr != nil || e.IsDir {
 		dto.FailHTTP(c, 404, "文件不存在")
 		return
 	}
-	if fi, err := os.Stat(src); err != nil || fi.IsDir() {
+	rc, oerr := d.Open(vp)
+	if oerr != nil {
 		dto.FailHTTP(c, 404, "文件不存在")
 		return
 	}
+	if err := os.MkdirAll(h.Fs.TmpDir, 0o755); err != nil {
+		_ = rc.Close()
+		dto.FailHTTP(c, 500, "临时目录不可用")
+		return
+	}
+	tf, terr := os.CreateTemp(h.Fs.TmpDir, "transcode-*")
+	if terr != nil {
+		_ = rc.Close()
+		dto.FailHTTP(c, 500, "创建临时文件失败")
+		return
+	}
+	src := tf.Name()
+	if _, cerr := io.Copy(tf, rc); cerr != nil {
+		_ = tf.Close()
+		_ = rc.Close()
+		_ = os.Remove(src)
+		dto.FailHTTP(c, 500, "读取源文件失败")
+		return
+	}
+	_ = tf.Close()
+	_ = rc.Close()
+	defer os.Remove(src)
 
 	encName, encPrefix := encoderFor(st, mode)
 

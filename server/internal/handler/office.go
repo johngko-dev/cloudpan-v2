@@ -842,7 +842,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 			return
 		}
 		if t.Kind == "shared" {
-			sh, p, d, full, rerr := h.resolveShared(t)
+			_, p, d, full, rerr := h.resolveShared(t)
 			if rerr != nil {
 				// 保存产物未落盘但响应已回 error:0——必须留日志，否则「编辑器显示已保存、文件却没变」无从排查
 				log.Printf("[office] 回调解析 shared 失败 share=%d: %v", t.ShareID, rerr)
@@ -850,14 +850,14 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：共享文件解析失败"
 				record()
 			} else {
-				n, serr := h.saveCallbackBody(c, cb.URL, full, d, func(phys string) {
-					fscore.SaveVersion(p.ID, sh.OwnerID, full, phys)
-				}, fmt.Sprintf("share:%d %s", t.ShareID, full))
+				_ = p
+				// 新内核 CreateFile 在事务中自动归档旧版本；回调不再预先操作物理版本文件
+				n, serr := h.saveCallbackBody(c, cb.URL, full, d, func(string) {}, fmt.Sprintf("share:%d %s", t.ShareID, full))
 				applySave(verb, n, serr)
 				record()
 			}
 		} else if t.Kind == "pub" {
-			sh, p, d, full, rerr := h.resolvePub(t)
+			_, p, d, full, rerr := h.resolvePub(t)
 			if rerr != nil {
 				// 不打 token 本身（日志脱敏红线），只记事件类型
 				log.Printf("[office] 回调解析 pub 失败: %v", rerr)
@@ -865,9 +865,8 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：公开分享解析失败"
 				record()
 			} else {
-				n, serr := h.saveCallbackBody(c, cb.URL, full, d, func(phys string) {
-					fscore.SaveVersion(p.ID, sh.UserID, full, phys)
-				}, fmt.Sprintf("pubshare:%s %s", t.ShareToken, full))
+				_ = p
+				n, serr := h.saveCallbackBody(c, cb.URL, full, d, func(string) {}, fmt.Sprintf("pubshare:%s %s", t.ShareToken, full))
 				applySave(verb, n, serr)
 				record()
 			}
@@ -891,9 +890,8 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：无法访问存储"
 				record()
 			} else {
-				n, serr := h.saveCallbackBody(c, cb.URL, t.Path, d, func(phys string) {
-					fscore.SaveVersion(t.PolicyID, t.UID, t.Path, phys)
-				}, fmt.Sprintf("policy:%d %s", t.PolicyID, t.Path))
+				n, serr := h.saveCallbackBody(c, cb.URL, t.Path, d, func(string) {},
+					fmt.Sprintf("policy:%d %s", t.PolicyID, t.Path))
 				applySave(verb, n, serr)
 				record()
 			}

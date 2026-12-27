@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -32,16 +31,9 @@ func fsService(cfg *config.Config) *fscore.Service {
 	driver.SetBaiduSpoolDir(cfg.Sub("upload_tmp"))
 	// 注册全部存储驱动（工厂统一为 策略+用户 签名；云盘忽略用户）
 	fscore.RegisterDriver("local", func(p *model.Policy, u *model.User) (fscore.Driver, error) {
-		// 管理员本地盘视图：本人文件仍在根，其他用户以「用户文件夹」形式暴露，
-		// 管理员可进入任意用户目录查看/管理其在该盘存放的文件
-		if u != nil && u.Role == "admin" {
-			return fscore.NewAdminLocalView(p.RootPath, fscore.UserDirOf(u))
-		}
-		root := p.RootPath
-		if dir := fscore.UserDirOf(u); dir != "" { // 多用户数据隔离：每用户独立子目录
-			root = filepath.Join(root, dir)
-		}
-		return fscore.NewLocal(root)
+		// 本地盘统一使用元数据文件树 + 不可变 SHA-256 Blob 内核：
+		// 普通用户只看到自己的命名空间，管理员在根目录额外看到其他用户文件夹。
+		return fscore.NewMetaLocalView(p, u)
 	})
 	fscore.RegisterDriver("pan123", func(p *model.Policy, _ *model.User) (fscore.Driver, error) { return driver.NewPan123(p) })
 	fscore.RegisterDriver("aliyun", func(p *model.Policy, _ *model.User) (fscore.Driver, error) { return driver.NewAliyun(p) })
@@ -106,6 +98,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "rename-admin" {
 		runRenameAdmin()
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "import-legacy" {
+		os.Exit(runImportLegacy(os.Args[2:]))
 		return
 	}
 	cfg := config.Load()

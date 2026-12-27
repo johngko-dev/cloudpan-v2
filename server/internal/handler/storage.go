@@ -1,11 +1,8 @@
 package handler
 
 import (
-	"log"
-	"os"
-	"path/filepath"
+	"path"
 	"sort"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -75,74 +72,68 @@ func (h *SiteHandler) StorageAnalysis(c *gin.Context) {
 	})
 }
 
-// localDuplicateGroups 只处理本地盘：云端驱动没有本地物理路径，无"同内容多副本"概念。
-// 是否硬链接用 os.SameFile 实测（秒传同卷走硬链接，此时不额外占空间）。
+// localDuplicateGroups 只处理本地元数据盘：按逻辑节点聚合同内容副本。
+// 新内核中同内容共享同一个不可变 Blob，物理只存一份，因此 HardLinked 恒为 true
+// （前端提示“整理用，不省物理空间”）。只统计当前用户自己的命名空间，不泄露他人路径。
 func localDuplicateGroups(p *model.Policy, u *model.User) []dupGroup {
 	out := []dupGroup{}
 	if p == nil || p.Type != "local" || p.RootPath == "" || u == nil {
 		return out
 	}
-	// 一律以"当前用户自己的可见根"为基准：本地盘每个用户的根就是 <策略根>/<用户目录>，
-	// 而回传的虚拟路径必须相对该根（管理员也不例外——管理员的虚拟 /x 对应 <根>/<管理员目录>/x，
-	// 若按整盘根换算会回成 /admin/x，前端"定位"会跳到不存在的目录）。
-	// 副作用（有意）：管理员这里只统计自己的文件，不含其他用户目录。
-	dir := fscore.UserDirOf(u)
-	if dir == "" {
+	var nodes []model.FsNode
+	if err := model.DB.Where("policy_id = ? AND owner_id = ? AND trashed_at IS NULL", p.ID, u.ID).Find(&nodes).Error; err != nil {
 		return out
 	}
-	prefix := filepath.Clean(filepath.Join(p.RootPath, dir))
-
-	var rows []struct {
-		Hash     string
-		PhysPath string
-		Size     int64
+	byID := make(map[uint]*model.FsNode, len(nodes))
+	children := map[uint][]uint{}
+	for i := range nodes {
+		n := &nodes[i]
+		byID[n.ID] = n
+		children[n.ParentID] = append(children[n.ParentID], n.ID)
 	}
-	// LIKE 前缀过滤 + 关联索引取体积；台账规模远小于文件数，代价可控。
-	// 注意：gorm 的 Scan() 返回 *gorm.DB，**不是 error** —— 必须判 .Error，
-	// 否则该表达式恒为真，会每次都提前返回"无重复"（本功能开发中实际踩到）。
-	q := model.DB.Raw(
-		"SELECT c.hash AS hash, c.phys_path AS phys_path, h.size AS size "+
-			"FROM file_hash_copies c JOIN file_hashes h ON h.hash = c.hash "+
-			"WHERE c.phys_path LIKE ?", prefix+string(filepath.Separator)+"%",
-	).Scan(&rows)
-	if q.Error != nil {
-		// 降级为"无重复"，但留日志：台账异常不该拖垮整个分析接口
-		log.Printf("[storage-analysis] 多副本台账查询失败（已降级为无重复）: %v", q.Error)
-		return out
+	// 递归拼出虚拟路径，按 parent 链构造（最多 256 层防御异常环）。
+	var nodePath func(id uint) string
+	nodePath = func(id uint) string {
+		parts := []string{}
+		seen := map[uint]bool{}
+		for cur := id; cur != 0 && len(parts) < 256; {
+			if seen[cur] {
+				return ""
+			}
+			seen[cur] = true
+			n := byID[cur]
+			if n == nil {
+				return ""
+			}
+			parts = append(parts, n.Name)
+			cur = n.ParentID
+		}
+		for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+			parts[i], parts[j] = parts[j], parts[i]
+		}
+		return "/" + path.Join(parts...)
 	}
-
 	groups := map[string][]string{}
 	sizes := map[string]int64{}
-	for _, r := range rows {
-		if len(groups[r.Hash]) >= dupMaxPaths {
+	for i := range nodes {
+		n := &nodes[i]
+		if n.IsDir || n.BlobHash == "" {
 			continue
 		}
-		groups[r.Hash] = append(groups[r.Hash], r.PhysPath)
-		sizes[r.Hash] = r.Size
+		if len(groups[n.BlobHash]) >= dupMaxPaths {
+			continue
+		}
+		if vp := nodePath(n.ID); vp != "" {
+			groups[n.BlobHash] = append(groups[n.BlobHash], vp)
+			sizes[n.BlobHash] = n.Size
+		}
 	}
-
 	for h, paths := range groups {
 		if len(paths) < 2 {
-			continue // 仅有 1 个物理副本 = 不重复
-		}
-		vpaths := make([]string, 0, len(paths))
-		for _, pp := range paths {
-			if v := physToVirtual(pp, prefix); v != "" {
-				vpaths = append(vpaths, v)
-			}
-		}
-		if len(vpaths) < 2 {
 			continue
 		}
-		out = append(out, dupGroup{
-			Hash:       h,
-			Size:       sizes[h],
-			Count:      len(vpaths),
-			HardLinked: hardLinked(paths[0], paths[1]),
-			Paths:      vpaths,
-		})
+		out = append(out, dupGroup{Hash: h, Size: sizes[h], Count: len(paths), HardLinked: true, Paths: paths})
 	}
-	// 占用降序：先看"最占地方"的重复，其次是组内数量
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Size != out[j].Size {
 			return out[i].Size > out[j].Size
@@ -153,25 +144,4 @@ func localDuplicateGroups(p *model.Policy, u *model.User) []dupGroup {
 		out = out[:dupMaxGroups]
 	}
 	return out
-}
-
-// physToVirtual 物理路径 → 用户可见的虚拟路径；不在此前缀内返回空串（防御越权）
-func physToVirtual(phys, prefix string) string {
-	rel, err := filepath.Rel(prefix, phys)
-	// "." 表示"物理路径就是前缀本身"（不是文件）；".." 开头表示在前缀之外（越权/异常）——
-	// 两者都必须回空串，绝不能把服务器绝对路径或越界路径透给前端
-	if err != nil || rel == "." || rel == "" || strings.HasPrefix(rel, "..") {
-		return ""
-	}
-	return "/" + filepath.ToSlash(rel)
-}
-
-// hardLinked 两个物理路径是否指向同一 inode（硬链接 → 不额外占空间）
-func hardLinked(a, b string) bool {
-	fa, err1 := os.Stat(a)
-	fb, err2 := os.Stat(b)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	return os.SameFile(fa, fb)
 }

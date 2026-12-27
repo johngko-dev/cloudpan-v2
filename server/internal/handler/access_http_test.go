@@ -23,7 +23,7 @@ func TestAccessMatrixAndImmediateEnforcement(t *testing.T) {
 	model.InitDB(dir)
 	model.LoadAppCache()
 	cfg := &config.Config{Port: "0", DataDir: dir, Secret: []byte("access-test-secret")}
-	fscore.RegisterDriver("local", func(p *model.Policy, _ *model.User) (fscore.Driver, error) { return fscore.NewLocal(p.RootPath) })
+	fscore.RegisterDriver("local", func(p *model.Policy, u *model.User) (fscore.Driver, error) { return fscore.NewMetaLocalView(p, u) })
 	site := &SiteHandler{Fs: fscore.NewService(dir+"/tmp", dir+"/recycle", dir+"/thumbs", dir+"/zip")}
 	r := gin.New()
 	Setup(r, cfg, site)

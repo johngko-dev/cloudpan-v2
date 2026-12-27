@@ -53,7 +53,16 @@ func (s *Service) PurgeUserFiles(u *model.User) (*UserPurgeResult, error) {
 	for i := range policies {
 		p := &policies[i]
 		switch p.Type {
-		case "local", "builtin":
+		case "local":
+			// 元数据 + Blob 内核：删除该用户全部节点/版本/回收站记录与 Blob 引用；
+			// 物理对象若仍被其他用户/版本引用则保留，最后一个引用消失后由延迟 GC 释放。
+			if err := PurgeUserLocalData(p.ID, u.ID); err != nil {
+				res.HadFailure = true
+				return res, fmt.Errorf("清理本地策略「%s」用户数据失败: %w", p.Name, err)
+			}
+			res.LocalDirs = append(res.LocalDirs, fmt.Sprintf("%s:user-%d", p.Name, u.ID))
+			res.PolicyIDs = append(res.PolicyIDs, p.ID)
+		case "builtin":
 			root := strings.TrimSpace(p.RootPath)
 			if root == "" {
 				continue

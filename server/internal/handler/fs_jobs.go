@@ -307,22 +307,14 @@ func copyTracked(sd, dd fscore.Driver, src, dstVP string, j *fsJob) error {
 	return nil
 }
 
-// permanentDeleteSource 剪切完成后永久删除源（不进回收站，物理空间立即释放）。
+// permanentDeleteSource 剪切完成后永久删除源（不进回收站，物理引用立即释放）。
 func permanentDeleteSource(sd fscore.Driver, sp *model.Policy, src string) error {
 	clean, err := fscore.Clean(src)
 	if err != nil {
 		return err
 	}
-	e, serr := sd.Stat(clean)
 	if err := sd.Delete(clean); err != nil {
 		return fmt.Errorf("源删除失败 %s: %s", clean, err.Error())
-	}
-	if sp != nil && sp.Type == "local" && serr == nil {
-		if e.IsDir {
-			fscore.PurgeDirVersions(sp.ID, clean)
-		} else {
-			fscore.DeleteVersions(sp.ID, clean)
-		}
 	}
 	return nil
 }
@@ -333,6 +325,7 @@ type jobItem struct {
 	src    string
 	size   int64
 	files  int64
+	e      fscore.Entry
 	backup string
 }
 
@@ -406,12 +399,17 @@ func (h *SiteHandler) CreateFsJob(c *gin.Context) {
 			}
 			drivers[it.PolicyID], pols[it.PolicyID] = sd, sp
 		}
+		se, serr := sd.Stat(src)
+		if serr != nil {
+			dto.Fail(c, 404, fmt.Sprintf("源 %s 不存在", src))
+			return
+		}
 		sz, fc, serr := jobStats(sd, src)
 		if serr != nil {
 			dto.Fail(c, 404, fmt.Sprintf("源 %s 不存在", src))
 			return
 		}
-		items = append(items, jobItem{sd: sd, sp: sp, src: src, size: sz, files: fc})
+		items = append(items, jobItem{sd: sd, sp: sp, src: src, size: sz, files: fc, e: *se})
 		totalBytes += sz
 		totalFiles += fc
 	}
@@ -516,30 +514,37 @@ func (h *SiteHandler) runFsJob(j *fsJob, items []jobItem, dd fscore.Driver, dp *
 		}
 		replaced := false
 		backupVP := ""
+		var overwrittenOldSize int64
 		if overwrite {
 			origVP, _ := fscore.Join(j.DstDir, path.Base(it.src))
 			if te, terr := dd.Stat(origVP); terr == nil && !te.IsDir {
-				// 归档旧版本（本地盘）
-				if root := fscore.LocalRoot(dd, origVP); root != nil {
-					if phys, perr := root.Physical(origVP); perr == nil {
-						fscore.SaveVersion(dp.ID, userID, origVP, phys)
+				overwrittenOldSize = te.Size
+				if md := fscore.MetaOf(dd); md != nil && !it.e.IsDir {
+					// 新内核：零拷贝落位 + 事务内自动归档旧版本
+					if perr := md.PromoteNode(tmpVP, origVP, userID); perr != nil {
+						rollbackTarget(dd, tmpVP)
+						fail(fmt.Errorf("落位失败 %s: %s", origVP, perr.Error()))
+						return
 					}
+					finalVP = origVP
+					replaced = true
+				} else {
+					bakName := fmt.Sprintf(".cloudpan-op-bak-%s-%d", j.ID, idx)
+					backupVP, _ = fscore.Join(j.DstDir, bakName)
+					if rerr := dd.Rename(origVP, bakName); rerr != nil {
+						rollbackTarget(dd, tmpVP)
+						fail(fmt.Errorf("备份同名文件失败 %s: %s", origVP, rerr.Error()))
+						return
+					}
+					if rerr := dd.Rename(tmpVP, path.Base(origVP)); rerr != nil {
+						_ = dd.Rename(backupVP, path.Base(origVP)) // 尽力恢复旧文件
+						rollbackTarget(dd, tmpVP)
+						fail(fmt.Errorf("落位失败 %s: %s", origVP, rerr.Error()))
+						return
+					}
+					finalVP = origVP
+					replaced = true
 				}
-				bakName := fmt.Sprintf(".cloudpan-op-bak-%s-%d", j.ID, idx)
-				backupVP, _ = fscore.Join(j.DstDir, bakName)
-				if rerr := dd.Rename(origVP, bakName); rerr != nil {
-					rollbackTarget(dd, tmpVP)
-					fail(fmt.Errorf("备份同名文件失败 %s: %s", origVP, rerr.Error()))
-					return
-				}
-				if rerr := dd.Rename(tmpVP, path.Base(origVP)); rerr != nil {
-					_ = dd.Rename(backupVP, path.Base(origVP)) // 尽力恢复旧文件
-					rollbackTarget(dd, tmpVP)
-					fail(fmt.Errorf("落位失败 %s: %s", origVP, rerr.Error()))
-					return
-				}
-				finalVP = origVP
-				replaced = true
 			}
 		}
 		if !replaced {
@@ -550,7 +555,20 @@ func (h *SiteHandler) runFsJob(j *fsJob, items []jobItem, dd fscore.Driver, dp *
 			}
 		}
 		if j.Op == "copy" {
-			addQuota(userID, it.size)
+			addQuotaForPolicy(dp.ID, userID, it.size-overwrittenOldSize)
+		} else if j.Op == "move" {
+			if overwrittenOldSize > 0 {
+				// 覆盖掉目标旧文件：总配额退旧文件大小；云盘分量另按源/目标策略等量转移。
+				addQuota(userID, -overwrittenOldSize)
+			}
+			var cloudDelta int64
+			if dp.Type != "local" {
+				cloudDelta += it.size - overwrittenOldSize
+			}
+			if it.sp != nil && it.sp.Type != "local" {
+				cloudDelta -= it.size
+			}
+			adjustCloudUsedOnly(userID, cloudDelta)
 		}
 		// 3) 剪切：永久删除源（进删除阶段；删除某个源过程中不打断）
 		if j.Op == "move" {

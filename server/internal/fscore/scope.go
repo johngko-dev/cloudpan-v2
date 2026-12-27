@@ -9,11 +9,15 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"cloudpan/internal/model"
 )
 
 const defaultIsolationRoot = "/CloudPanUsers"
+
+// CloudTrashDirName 应用级云盘回收目录名（位于每个用户隔离目录内，对普通用户隐藏且禁止直接访问）。
+const CloudTrashDirName = ".cloudpan_trash"
 
 // CloudUserScopeDriver 把普通用户限制在其云盘个人目录中的驱动级沙箱。
 // 虚拟 "/" = 云盘真实 "<isolationRoot>/<uid>_<username>/"；所有 Driver 方法统一走 physical 映射，
@@ -119,6 +123,10 @@ func (d *CloudUserScopeDriver) physical(vp string) (string, error) {
 	if c == "/" {
 		return d.scopeDir, nil
 	}
+	// 禁止普通用户通过路径拼接直接访问/操作隐藏回收目录，只能走应用级回收站接口。
+	if strings.HasPrefix(c, "/"+CloudTrashDirName) {
+		return "", errors.New("禁止访问回收站保留目录")
+	}
 	return path.Join(d.scopeDir, strings.TrimPrefix(c, "/")), nil
 }
 
@@ -181,6 +189,9 @@ func (d *CloudUserScopeDriver) List(dir string) ([]Entry, error) {
 	}
 	out := make([]Entry, 0, len(items))
 	for _, it := range items {
+		if it.Name == CloudTrashDirName {
+			continue
+		}
 		out = append(out, d.userViewEntry(it))
 	}
 	return out, nil
@@ -334,6 +345,134 @@ func (d *CloudUserScopeDriver) DirectURL(p string) (string, error) {
 		return "", errors.New("目录不支持直链")
 	}
 	return d.base.DirectURL(pp)
+}
+
+// ---- 应用级隐藏回收目录（仅回收站内部调用，绕过 public 路径访问保护） ----
+
+var cloudTrashSeq atomic.Uint64
+
+func cloudTrashRelPath(trashPath string) (string, error) {
+	c, err := strictScopePath(trashPath)
+	if err != nil {
+		return "", err
+	}
+	prefix := "/" + CloudTrashDirName + "/"
+	if !strings.HasPrefix(c, prefix) {
+		return "", errors.New("非法回收站路径")
+	}
+	token := strings.TrimPrefix(c, prefix)
+	if token == "" || strings.Contains(token, "/") || token == "." || token == ".." {
+		return "", errors.New("非法回收站路径")
+	}
+	return token, nil
+}
+
+// CloudTrashMove 把用户文件/目录移到其个人目录内的隐藏回收目录，返回相对用户视图的回收路径。
+func (d *CloudUserScopeDriver) CloudTrashMove(src string) (string, error) {
+	srcP, err := d.physical(src)
+	if err != nil {
+		return "", err
+	}
+	if err := d.ensure(); err != nil {
+		return "", err
+	}
+	if srcP == d.scopeDir {
+		return "", errors.New("不能删除个人目录根")
+	}
+	trashDirP := path.Join(d.scopeDir, CloudTrashDirName)
+	if st, serr := d.base.Stat(trashDirP); serr != nil || st == nil || !st.IsDir {
+		if merr := d.base.Mkdir(trashDirP); merr != nil {
+			if st2, serr2 := d.base.Stat(trashDirP); serr2 != nil || st2 == nil || !st2.IsDir {
+				return "", fmt.Errorf("创建云盘回收目录失败: %w", merr)
+			}
+		}
+	}
+	origName := path.Base(srcP)
+	token := fmt.Sprintf("%d_%d", time.Now().UnixNano(), cloudTrashSeq.Add(1))
+	parentP := path.Dir(srcP)
+	if err := d.base.Rename(srcP, token); err != nil {
+		return "", err
+	}
+	renamedP := path.Join(parentP, token)
+	if err := d.base.Move(renamedP, trashDirP); err != nil {
+		_ = d.base.Rename(renamedP, origName)
+		return "", err
+	}
+	return "/" + CloudTrashDirName + "/" + token, nil
+}
+
+// CloudTrashRestore 从隐藏回收目录恢复到原父目录（父目录丢失时回退根目录，重名自动改名）。
+func (d *CloudUserScopeDriver) CloudTrashRestore(trashPath, origDir, name string) (string, error) {
+	token, err := cloudTrashRelPath(trashPath)
+	if err != nil {
+		return "", err
+	}
+	if err := d.ensure(); err != nil {
+		return "", err
+	}
+	trashDirP := path.Join(d.scopeDir, CloudTrashDirName)
+	srcP := path.Join(trashDirP, token)
+	if st, serr := d.base.Stat(srcP); serr != nil || st == nil {
+		return "", errors.New("回收站文件不存在")
+	}
+	parentRel, _ := strictScopePath(origDir)
+	if parentRel == "" {
+		parentRel = "/"
+	}
+	parentP, perr := d.physical(parentRel)
+	if perr != nil || parentRel == "/"+CloudTrashDirName {
+		parentRel, parentP = "/", d.scopeDir
+	}
+	if st, serr := d.base.Stat(parentP); serr != nil || st == nil || !st.IsDir {
+		parentRel, parentP = "/", d.scopeDir
+	}
+	if !validLeafName(name) {
+		name = "恢复文件"
+	}
+	targetName := uniqueCloudRestoreName(d.base, parentP, name)
+	if err := d.base.Rename(srcP, targetName); err != nil {
+		return "", err
+	}
+	movedP := path.Join(trashDirP, targetName)
+	if err := d.base.Move(movedP, parentP); err != nil {
+		_ = d.base.Rename(movedP, token)
+		return "", err
+	}
+	if parentRel == "/" {
+		return "/" + targetName, nil
+	}
+	return parentRel + "/" + targetName, nil
+}
+
+// CloudTrashDelete 永久删除隐藏回收目录中的条目。
+func (d *CloudUserScopeDriver) CloudTrashDelete(trashPath string) error {
+	token, err := cloudTrashRelPath(trashPath)
+	if err != nil {
+		return err
+	}
+	if err := d.ensure(); err != nil {
+		return err
+	}
+	srcP := path.Join(d.scopeDir, CloudTrashDirName, token)
+	if err := d.base.Delete(srcP); err != nil {
+		return err
+	}
+	return nil
+}
+
+func uniqueCloudRestoreName(base Driver, parentP, name string) string {
+	baseName, ext := name, ""
+	if i := strings.LastIndex(name, "."); i > 0 && i < len(name)-1 {
+		baseName, ext = name[:i], name[i:]
+	}
+	cand := name
+	for i := 1; i <= 9999; i++ {
+		if st, err := base.Stat(path.Join(parentP, cand)); err != nil || st == nil {
+			return cand
+		}
+		cand = fmt.Sprintf("%s (%d)%s", baseName, i, ext)
+	}
+	return name
 }
 
 func (d *CloudUserScopeDriver) Capabilities() Cap { return d.base.Capabilities() }

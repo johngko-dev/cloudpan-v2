@@ -1,8 +1,6 @@
 package fscore
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -153,10 +151,7 @@ func (d *LocalDriver) Rename(p, newName string) error {
 	if _, err := os.Stat(target); err == nil {
 		return fmt.Errorf("目标名称已存在")
 	}
-	if err := os.Rename(phys, target); err == nil {
-		unlinkHashMoved(phys, target)
-	}
-	return err
+	return os.Rename(phys, target)
 }
 
 func (d *LocalDriver) Move(src, dstDir string) error {
@@ -174,15 +169,7 @@ func (d *LocalDriver) Move(src, dstDir string) error {
 	if _, err := os.Stat(tphys); err == nil {
 		return fmt.Errorf("目标已存在同名文件")
 	}
-	if err := os.Rename(sphys, tphys); err == nil {
-		unlinkHashMoved(sphys, tphys)
-	}
-	return err
-}
-
-// unlinkHashMoved 物理移动后同步哈希索引副本记录（按新位置判断文件/目录；目录整体随动）
-func unlinkHashMoved(oldPhys, newPhys string) {
-	HashPathRenamed(oldPhys, newPhys)
+	return os.Rename(sphys, tphys)
 }
 
 func (d *LocalDriver) Copy(src, dstDir string) error {
@@ -201,11 +188,7 @@ func (d *LocalDriver) Copy(src, dstDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := copyTree(sphys, tphys); err != nil {
-		return err
-	}
-	HashPathCopied(sphys, tphys)
-	return nil
+	return copyTree(sphys, tphys)
 }
 
 // uniqueVirtual 在虚拟目录 dir 下生成不冲突的名称，冲突时按 "name (n).ext" 递增
@@ -277,8 +260,6 @@ func (d *LocalDriver) Delete(p string) error {
 	if p == "/" {
 		return fmt.Errorf("不能删除根目录")
 	}
-	// 物理删除前移除哈希索引副本记录（目录遍历其下文件；最后一个副本消失时索引随之删除）
-	HashPathGone(phys)
 	return os.RemoveAll(phys)
 }
 
@@ -301,25 +282,13 @@ func (d *LocalDriver) CreateFile(p string, r io.Reader) error {
 	if err := os.MkdirAll(filepath.Dir(phys), 0o755); err != nil {
 		return err
 	}
-	// 覆盖写入：先摘掉旧内容的副本记录（目标不存在时为无操作）。必须在写入前摘，
-	// 否则旧行会残留在同一 phys_path 上，台账变成"旧哈希指向新内容"——等长内容时
-	// 秒传会把错误字节发给别人（解压覆盖同名文件即可触发）。
-	HashPathGone(phys)
-	// rename-in 原子替换：先写同目录临时文件再改名覆盖目标（借鉴 Cloudreve「写入即产生新 blob」）。
-	// 避免 os.Create 就地截断：① 并发读者（下载/预览）不会读到写一半的文件；② 崩溃时目标保留旧内容；
-	// ③ 目标若是版本文件的硬链接，替换目录项不影响版本原件。
-	// Windows 下 Rename 不能覆盖已存在文件，先 Remove 再 Rename（存在极短空窗，可接受）。
+	// 旧版物理驱动（仅兼容测试/只读内置库）：rename-in 原子替换，无共享硬链接。
 	tmp := phys + ".cp-part"
 	f, err := os.Create(tmp)
 	if err != nil {
 		return err
 	}
-	// 边写边算哈希：本地盘每个物理副本都要入账。台账只在这里与分块合并/秒传落盘三处写入，
-	// 调用点无需各自重复登记（解压/压缩/离线下载/Office 回写曾因漏登记而与物理副本不一致：
-	// 副本还在盘上，索引却以为"最后一个副本已消失"而提前释放，同内容再也无法秒传）。
-	hasher := sha256.New()
-	cr := &countingReader{r: io.TeeReader(r, hasher)}
-	_, werr := io.Copy(f, cr)
+	_, werr := io.Copy(f, r)
 	cerr := f.Close()
 	if werr != nil || cerr != nil {
 		_ = os.Remove(tmp)
@@ -336,21 +305,7 @@ func (d *LocalDriver) CreateFile(p string, r io.Reader) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	logLedgerErr("登记落盘索引", "", RegisterHash(hex.EncodeToString(hasher.Sum(nil)), cr.n, phys))
 	return nil
-}
-
-// countingReader 统计实际写入字节数（登记台账需要与落盘内容严格一致的 size：
-// 登记的 size 只要与实际不符，下一次对账就会把这行当悬空副本清掉）
-type countingReader struct {
-	r io.Reader
-	n int64
-}
-
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
-	return n, err
 }
 
 func (d *LocalDriver) DirectURL(p string) (string, error) { return "", nil }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -68,6 +67,7 @@ func (p *TaskPool) sweepLoop() {
 		hours++
 		p.sweepUploads()
 		p.sweepGuestWorkspace()
+		p.sweepBlobGC()
 		sweepNotifications()
 		if hours%6 == 0 {
 			fscore.PruneAll()
@@ -76,101 +76,17 @@ func (p *TaskPool) sweepLoop() {
 	}
 }
 
-// reconcileQuotas 启动时按盘上实测校正各用户 used_bytes（历史记账泄漏自愈）。
-// 记账是增量式的（上传+、清空回收站/超期清扫-），任何一处写失败或路径漏改都会留下
-// 永久偏差且没有别的对账通道——典型症状：用户目录实际为空，配额却占着数百 MB。
-// 实测口径 = 各活跃本地策略下用户目录文件总大小（.versions 版本历史与 .assembling
-// 合并临时文件不计——两者从未参与配额记账，口径保持一致）+ 回收站内未清空文件的
-// 实测大小（删除不退款、清空才退款，故回收站内仍计配额）。
-// 存在活跃云盘策略时整体跳过：云盘侧用量无法本地遍历，全量重算会抹掉云盘部分。
+// reconcileQuotas 从本地元数据账本重建策略逻辑用量与用户本地配额（叠加云盘分量），
+// 不再依赖 POSIX 目录遍历，也不会因存在云盘策略而整体跳过。
 func (p *TaskPool) reconcileQuotas() {
-	var pols []model.Policy
-	model.DB.Where("status = ?", "active").Find(&pols)
-	var localPols []model.Policy
-	for i := range pols {
-		switch pols[i].Type {
-		case "local":
-			localPols = append(localPols, pols[i])
-		case "pan123", "aliyun", "baidu", "tianyi":
-			log.Printf("[quota] 存在活跃云盘策略，跳过启动配额对账")
-			return
-		}
-	}
-	if len(localPols) == 0 {
-		return
-	}
-	// 回收站未清空项按属主归集（历史记录 OwnerID=0 回退删除者）
-	trashBytes := map[uint]int64{}
-	var items []model.RecycleItem
-	model.DB.Find(&items)
-	for i := range items {
-		it := &items[i]
-		owner := it.UserID
-		if it.OwnerID > 0 {
-			owner = it.OwnerID
-		}
-		phys := filepath.Join(p.Svc.RecycleDir, fmt.Sprint(it.UserID), it.TrashPath)
-		if fi, err := os.Stat(phys); err == nil {
-			if fi.IsDir() {
-				trashBytes[owner] += it.Size // 目录项按删除前统计的递归总大小
-			} else {
-				trashBytes[owner] += fi.Size()
-			}
-		} else {
-			model.DB.Delete(it) // 物理已失（如人工清理）的悬空项：不计并清除
-		}
-	}
-	var users []model.User
-	model.DB.Find(&users)
-	for i := range users {
-		u := &users[i]
-		if u.Disabled {
-			continue
-		}
-		ud := fscore.UserDirOf(u)
-		var measured int64
-		for j := range localPols {
-			measured += walkUsageBytes(filepath.Join(localPols[j].RootPath, ud))
-		}
-		measured += trashBytes[u.ID]
-		if measured != u.UsedBytes {
-			model.DB.Model(&model.User{}).Where("id = ?", u.ID).
-				UpdateColumn("used_bytes", measured)
-			log.Printf("[quota] 启动对账校正 user=%s(%d): %d -> %d", u.Username, u.ID, u.UsedBytes, measured)
-		}
+	if err := fscore.ReconcileLocalPoliciesAndUsers(); err != nil {
+		log.Printf("[quota] 元数据配额对账失败: %v", err)
 	}
 }
 
-// walkUsageBytes 目录下文件总大小（递归）。.versions 版本目录整体跳过（版本文件
-// 从不计配额）；.assembling 合并临时文件跳过（配额在合并完成时才记账）；
-// 不可读子目录跳过而不中断整体。
-func walkUsageBytes(root string) int64 {
-	if _, err := os.Stat(root); err != nil {
-		return 0
-	}
-	var total int64
-	_ = filepath.WalkDir(root, func(pth string, de fs.DirEntry, err error) error {
-		if err != nil {
-			if de != nil && de.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if de.IsDir() {
-			if de.Name() == ".versions" {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if de.Type()&fs.ModeSymlink != 0 || strings.HasSuffix(de.Name(), ".assembling") {
-			return nil
-		}
-		if fi, err := de.Info(); err == nil {
-			total += fi.Size()
-		}
-		return nil
-	})
-	return total
+// sweepBlobGC 延迟回收本地对象存储中无引用的 Blob。
+func (p *TaskPool) sweepBlobGC() {
+	fscore.SweepLocalPolicyGCAll()
 }
 
 // sweepGuestWorkspace 游客临时工作区 24 小时 TTL 清理（游客定位见 middleware.GuestReadOnly）：
@@ -179,7 +95,9 @@ func walkUsageBytes(root string) int64 {
 //	空目录自底向上删除，秒传副本账本与配额同步对账
 //
 // ② 游客回收站项：全部永久物理删除（临时空间无回收站保留）
-// ③ 游客 FileVersion 账本行、超 24h 的离线/BT 任务行：清除
+// sweepGuestWorkspace 游客 24h 临时工作区清理：
+// ① 过期的活动元数据节点按属主/策略永久删除（释放 Blob 引用）；
+// ② 游客回收站全部永久清理；③ 清理版本/离线任务行；④ 更新游客用量。
 func (p *TaskPool) sweepGuestWorkspace() {
 	var gu model.User
 	if err := model.DB.Where("username = ?", model.GuestUsername).First(&gu).Error; err != nil {
@@ -191,82 +109,31 @@ func (p *TaskPool) sweepGuestWorkspace() {
 	var pols []model.Policy
 	model.DB.Where("type = ? AND status = ?", "local", "active").Find(&pols)
 	for i := range pols {
-		d, err := p.Svc.DriverFor(&pols[i], &gu)
-		if err != nil {
-			continue
-		}
-		root, err := fscore.PhysicalOf(d, "/")
-		if err != nil || root == "" {
-			continue
-		}
-		freed += sweepGuestDir(root, true, cutoff)
+		f, _ := fscore.SweepGuestPolicyData(pols[i].ID, gu.ID, cutoff)
+		freed += f
 	}
-
-	// 回收站：临时空间内的一切永久物理删除
 	var items []model.RecycleItem
 	model.DB.Where("user_id = ?", gu.ID).Find(&items)
-	for _, item := range items {
-		trashPhys := filepath.Join(p.Svc.RecycleDir, fmt.Sprint(gu.ID), item.TrashPath)
-		fscore.HashPathGone(trashPhys)
-		if item.Size > 0 {
-			// 目录项 Size 为删除前统计的递归总大小；文件项按实际大小更准
-			if fi, err := os.Stat(trashPhys); err == nil && !fi.IsDir() {
-				freed += fi.Size()
-			} else {
-				freed += item.Size
-			}
+	for i := range items {
+		it := items[i]
+		if err := fscore.PurgeRecycleItem(&it); err == nil {
+			freed += it.Size
 		}
-		_ = os.RemoveAll(trashPhys)
-		model.DB.Delete(&item)
 	}
-
-	// 版本账本行（版本文件已随盘目录物理删除）
-	model.DB.Where("user_id = ?", gu.ID).Delete(&model.FileVersion{})
-	// 超 24h 的游客离线/BT 任务行（下载内容已随盘清除）
+	// 清理残留的游客历史版本（节点删除已释放大部分，这里仅做兜底行清理）
+	var vers []model.FileVersion
+	model.DB.Where("user_id = ?", gu.ID).Find(&vers)
+	for _, v := range vers {
+		_ = fscore.PurgeVersionRow(v.ID)
+	}
 	model.DB.Where("user_id = ? AND type IN ? AND created_at < ?", gu.ID, []string{"offline", "bt"}, cutoff).Delete(&model.Task{})
-
 	if freed > 0 {
 		model.DB.Model(&model.User{}).Where("id = ?", gu.ID).
 			UpdateColumn("used_bytes", quotaExpr(-freed))
 	}
 }
 
-// sweepGuestDir 递归清理物理目录：mtime 早于 cutoff 的文件物理删除，.versions 目录整体删除，
-// 空目录自底向上删除（isRoot 目录本身保留）；返回释放字节数
-func sweepGuestDir(dir string, isRoot bool, cutoff time.Time) int64 {
-	var freed int64
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
-	for _, e := range entries {
-		p := filepath.Join(dir, e.Name())
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		if e.IsDir() {
-			// .versions 与常规目录同样按文件 mtime 判定（版本文件继承归档时旧文件的
-			// mtime：主文件未过期则其版本一并保留，主文件过期则随同清除）
-			freed += sweepGuestDir(p, false, cutoff)
-			if rest, rerr := os.ReadDir(p); rerr == nil && len(rest) == 0 {
-				_ = os.Remove(p)
-			}
-			continue
-		}
-		if info.ModTime().Before(cutoff) {
-			sz := info.Size()
-			fscore.HashPathGone(p)
-			if err := os.Remove(p); err == nil && sz > 0 {
-				freed += sz
-			}
-		}
-	}
-	_ = isRoot
-	return freed
-}
-
-// sweepRecycle 按用户组的回收站保留天数永久删除超期项，并回补配额
+// sweepRecycle 按用户组的回收站保留天数永久删除超期项，并回补属主配额。
 func (p *TaskPool) sweepRecycle() {
 	var groups []model.UserGroup
 	model.DB.Where("recycle_retention_days > 0").Find(&groups)
@@ -288,18 +155,28 @@ func (p *TaskPool) sweepRecycle() {
 		}
 		var items []model.RecycleItem
 		model.DB.Where("user_id = ? AND deleted_at < ?", u.ID, cutoff).Find(&items)
-		for _, item := range items {
-			trashPhys := filepath.Join(p.Svc.RecycleDir, fmt.Sprint(u.ID), item.TrashPath)
-			// 超期自动清空 = 永久物理删除：移除副本记录并对账
-			fscore.HashPathGone(trashPhys)
-			_ = os.RemoveAll(trashPhys)
-			// 目录项的 Size 为删除前统计的递归总大小，与文件同样需要退款；
-			// 退款对象是文件属主（管理员代删他户文件时回到属主头上，而非删除者）
-			if item.Size > 0 {
-				model.DB.Model(&model.User{}).Where("id = ?", recycleRefundID(&item)).
-					UpdateColumn("used_bytes", quotaExpr(-item.Size))
+		for i := range items {
+			item := items[i]
+			if item.RemotePath != "" {
+				if p.Svc == nil {
+					continue
+				}
+				var pol model.Policy
+				if err := model.DB.First(&pol, item.PolicyID).Error; err != nil {
+					continue
+				}
+				drv, derr := p.Svc.DriverFor(&pol, &u)
+				if derr != nil {
+					continue
+				}
+				if cerr := cloudTrashDelete(drv, item.RemotePath); cerr != nil {
+					continue // 远端未删成功则保留记录，下次巡检重试
+				}
 			}
-			model.DB.Delete(&item)
+			if err := fscore.PurgeRecycleItem(&item); err != nil {
+				continue
+			}
+			refundRecycleQuota(&item, item.Size)
 		}
 	}
 }
@@ -583,9 +460,8 @@ func (p *TaskPool) runOffline(t *model.Task) error {
 	if err := d.CreateFile(target, tf); err != nil {
 		return err
 	}
-	// 配额记账：离线下载落盘内容计入用户用量
-	model.DB.Model(&model.User{}).Where("id = ?", t.UserID).
-		UpdateColumn("used_bytes", quotaExpr(written))
+	// 配额记账：离线下载落盘内容计入用户用量（云盘目标同时记云盘分量）
+	addQuotaForPolicy(policy.ID, t.UserID, written)
 	return nil
 }
 
@@ -694,7 +570,7 @@ func (p *TaskPool) runCompress(t *model.Task) error {
 	if err := d.CreateFile(vp, f); err != nil {
 		return fmt.Errorf("写入失败: %w", err)
 	}
-	addQuota(t.UserID, archSize)
+	addQuotaForPolicy(props.PolicyID, t.UserID, archSize)
 	touchPolicyUsage(props.PolicyID) // 压缩结果落盘
 	return nil
 }
@@ -790,7 +666,7 @@ func (p *TaskPool) runDecompress(t *model.Task) error {
 	if err2 != nil {
 		return err2
 	}
-	addQuota(t.UserID, written)
+	addQuotaForPolicy(props.PolicyID, t.UserID, written)
 	touchPolicyUsage(props.PolicyID) // 解压文件落盘
 	return nil
 }

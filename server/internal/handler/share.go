@@ -40,9 +40,9 @@ type shareCreateIn struct {
 	RemainDownloads int    `json:"remainDownloads"`
 	AllowDownload   *bool  `json:"allowDownload"`
 	PreviewEnabled  *bool  `json:"previewEnabled"`
-	AllowEdit       *bool  `json:"allowEdit"` // 分享访客可否在线编辑（缺省 = 允许）
-	Encrypted       *bool  `json:"encrypted"` // 端到端加密分享（客户端加密，服务端只存密文）
-	EncSalt         string `json:"encSalt"`   // 客户端生成的 base64(16B) 随机盐
+	AllowEdit       *bool  `json:"allowEdit"`   // 分享访客可否在线编辑（缺省 = 允许）
+	Encrypted       *bool  `json:"encrypted"`   // 端到端加密分享（客户端加密，服务端只存密文）
+	EncSalt         string `json:"encSalt"`     // 客户端生成的 base64(16B) 随机盐
 	CollectOnly     *bool  `json:"collectOnly"` // 文件收集模式：只能上传，不能查看/下载（须为目录）
 }
 
@@ -165,7 +165,7 @@ func (h *ShareHandler) Mine(c *gin.Context) {
 			"id": s.ID, "userId": s.UserID, "policyId": s.PolicyID, "path": s.Path,
 			"name": s.Name, "isDir": s.IsDir, "token": s.Token,
 			"hasPassword": s.PasswordHash != "",
-			"expiresAt": s.ExpiresAt, "remainDownloads": s.RemainDownloads,
+			"expiresAt":   s.ExpiresAt, "remainDownloads": s.RemainDownloads,
 			"previewEnabled": s.PreviewEnabled, "allowDownload": s.AllowDownload,
 			"allowEdit": s.AllowEdit, "encrypted": s.Encrypted,
 			"views": s.Views, "downloads": s.Downloads, "createdAt": s.CreatedAt,
@@ -199,9 +199,9 @@ func (h *ShareHandler) shareDataDir(token string) string {
 
 // shareDataMeta 密文清单条目
 type shareDataMeta struct {
-	Size    int64 `json:"size"`
-	Mtime   int64 `json:"mtime"` // 原文件 unix ms（展示用）
-	Name    string `json:"name"` // 原文件名（下载 disposition 用）
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"` // 原文件 unix ms（展示用）
+	Name  string `json:"name"`  // 原文件名（下载 disposition 用）
 }
 
 func (h *ShareHandler) manifestPath(token string) string {
@@ -473,7 +473,7 @@ func (h *ShareHandler) SaveToDrive(c *gin.Context) {
 		dto.Fail(c, 500, "保存失败："+err.Error())
 		return
 	}
-	addQuota(x.user.ID, total)
+	addQuotaForPolicy(dp.ID, x.user.ID, total)
 	middleware.Audit(c, "share-save", fmt.Sprintf("转存 %s 到 %s:%s", srcVP, dp.Name, dstDir))
 	dto.OK(c, gin.H{"saved": true, "bytes": total})
 }

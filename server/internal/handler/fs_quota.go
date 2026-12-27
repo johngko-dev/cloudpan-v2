@@ -327,10 +327,64 @@ func addQuota(userID uint, delta int64) {
 		UpdateColumn("used_bytes", quotaExpr(delta))
 }
 
+// adjustCloudQuota 同步调整用户总用量与云盘分量（云盘删除/覆盖/回收站退配额必须同时更新两者，
+// 否则启动对账按“本地逻辑 + cloud_used_bytes”重算时会把已退的云盘占用又加回来）。
+func adjustCloudQuota(userID uint, delta int64) {
+	if delta == 0 {
+		return
+	}
+	model.DB.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]interface{}{
+		"used_bytes":       quotaExpr(delta),
+		"cloud_used_bytes": gorm.Expr("CASE WHEN cloud_used_bytes + ? < 0 THEN 0 ELSE cloud_used_bytes + ? END", delta, delta),
+	})
+}
+
+// adjustCloudUsedOnly 只调整云盘分量（跨盘移动时总配额净变化由调用方另行记账）。
+func adjustCloudUsedOnly(userID uint, delta int64) {
+	if delta == 0 {
+		return
+	}
+	model.DB.Model(&model.User{}).Where("id = ?", userID).
+		UpdateColumn("cloud_used_bytes", gorm.Expr("CASE WHEN cloud_used_bytes + ? < 0 THEN 0 ELSE cloud_used_bytes + ? END", delta, delta))
+}
+
+// addQuotaForPolicy 按策略类型记账：本地盘记 used_bytes（启动对账按元数据重建），云盘同时记 cloud_used_bytes。
+func addQuotaForPolicy(policyID, userID uint, delta int64) {
+	if delta == 0 {
+		return
+	}
+	var p model.Policy
+	if model.DB.Select("id", "type").First(&p, policyID).Error == nil && p.Type != "local" {
+		adjustCloudQuota(userID, delta)
+		return
+	}
+	addQuota(userID, delta)
+}
+
+// refundRecycleQuota 回收站永久删除后按策略类型退回配额。
+func refundRecycleQuota(item *model.RecycleItem, size int64) {
+	if item == nil || size <= 0 {
+		return
+	}
+	uid := recycleRefundID(item)
+	var p model.Policy
+	if model.DB.Select("id", "type").First(&p, item.PolicyID).Error == nil && p.Type != "local" {
+		adjustCloudQuota(uid, -size)
+		return
+	}
+	model.DB.Model(&model.User{}).Where("id = ?", uid).UpdateColumn("used_bytes", quotaExpr(-size))
+}
+
 // quotaAccountOwner 上传落盘文件的配额属主：本地盘按物理路径一级目录定位
 // （管理员经管理视图写入他人目录时计入属主配额）；无法定位/非本地盘返回 nil=按操作者计。
 func quotaAccountOwner(x ctx3, p *model.Policy, d fscore.Driver, vp string) *model.User {
 	if p == nil || p.Type != "local" || d == nil {
+		return nil
+	}
+	if md := fscore.MetaOf(d); md != nil {
+		if uid, err := md.OwnerAt(vp); err == nil && uid > 0 {
+			return userOfID(uid)
+		}
 		return nil
 	}
 	phys, err := fscore.PhysicalOf(d, vp)

@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,8 +27,8 @@ func TestAdminDeleteUserPurgesAllFilesAndRelatedData(t *testing.T) {
 	model.InitDB(dir)
 	model.LoadAppCache()
 	cfg := &config.Config{Port: "0", DataDir: dir, Secret: []byte("user-delete-test-secret")}
-	fscore.RegisterDriver("local", func(p *model.Policy, _ *model.User) (fscore.Driver, error) {
-		return fscore.NewLocal(p.RootPath)
+	fscore.RegisterDriver("local", func(p *model.Policy, u *model.User) (fscore.Driver, error) {
+		return fscore.NewMetaLocalView(p, u)
 	})
 	site := &SiteHandler{Cfg: cfg, Fs: fscore.NewService(filepath.Join(dir, "tmp"), filepath.Join(dir, "recycle"), filepath.Join(dir, "thumbs"), filepath.Join(dir, "zip"))}
 	r := gin.New()
@@ -68,51 +69,37 @@ func TestAdminDeleteUserPurgesAllFilesAndRelatedData(t *testing.T) {
 	model.DB.Where("username = ?", "admin").First(&admin)
 	var local model.Policy
 	model.DB.Where("type = ?", "local").First(&local)
-	bobDir := filepath.Join(local.RootPath, fscore.UserDirOf(&bob))
-	adminDir := filepath.Join(local.RootPath, fscore.UserDirOf(&admin))
-	if err := os.MkdirAll(adminDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	adminKeep := filepath.Join(adminDir, "keep-admin.txt")
-	if err := os.WriteFile(adminKeep, []byte("admin-keep"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// 用真实本地驱动写文件，顺带登记秒传哈希副本台账
-	ld, err := fscore.NewLocal(bobDir)
+	adminDrv, err := fscore.NewMetaLocalView(&local, &admin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ld.Mkdir("/docs"); err != nil {
+	bobDrv, err := fscore.NewMetaLocalView(&local, &bob)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ld.CreateFile("/docs/secret.txt", strings.NewReader("bob-secret-content")); err != nil {
+	// 管理员保留文件（与 bob 共享同一份不可变 Blob 内容时也不能被删用户误伤）
+	if err := adminDrv.CreateFile("/keep-admin.txt", strings.NewReader("admin-keep")); err != nil {
 		t.Fatal(err)
 	}
-	if err := ld.CreateFile("/root.bin", strings.NewReader("bob-root-bin")); err != nil {
+	if err := adminDrv.CreateFile("/shared.bin", strings.NewReader("bob-secret-content")); err != nil {
 		t.Fatal(err)
 	}
-	var hashCopiesBefore int64
-	model.DB.Model(&model.FileHashCopy{}).Where("phys_path LIKE ?", filepath.Join(bobDir, "%")).Count(&hashCopiesBefore)
-	if hashCopiesBefore == 0 {
-		t.Fatal("expected hash ledger entries for bob files")
+	if err := bobDrv.CreateFile("/docs/secret.txt", strings.NewReader("bob-secret-content")); err != nil {
+		t.Fatal(err)
 	}
-
-	// 回收站：bob 自己删的 + 管理员代删暂存在 admin 回收目录中的 bob 文件
-	writeTrash := func(deleter uint, name, content string) string {
-		d := filepath.Join(site.Fs.RecycleDir, fmt.Sprint(deleter))
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		rel := "20260101000000_" + name
-		if err := os.WriteFile(filepath.Join(d, rel), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return rel
+	if err := bobDrv.CreateFile("/root.bin", strings.NewReader("bob-root-bin")); err != nil {
+		t.Fatal(err)
 	}
-	trash1 := writeTrash(uid, "own.txt", "t1")
-	trash2 := writeTrash(admin.ID, "borrowed.txt", "t2")
-	model.DB.Create(&model.RecycleItem{UserID: uid, OwnerID: uid, PolicyID: local.ID, OrigPath: "/", TrashPath: trash1, Name: "own.txt", Size: 2})
-	model.DB.Create(&model.RecycleItem{UserID: admin.ID, OwnerID: uid, PolicyID: local.ID, OrigPath: "/", TrashPath: trash2, Name: "borrowed.txt", Size: 2})
+	secretNode, err := bobDrv.NodeAt("/docs/secret.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trashItem, err := bobDrv.TrashEntry("/root.bin", uid)
+	if err != nil || trashItem == nil {
+		t.Fatalf("trash bob file: %v", err)
+	}
+	// 管理员代删暂存到 admin 回收列表的 bob 条目（新内核用 NodeID/RemotePath 定位，历史空节点记录仅验证行清理）
+	model.DB.Create(&model.RecycleItem{UserID: admin.ID, OwnerID: uid, PolicyID: local.ID, OrigPath: "/", Name: "borrowed.txt", Size: 2, DeletedAt: trashItem.DeletedAt})
 
 	// 上传临时分片
 	sessID := "sess-bob-delete"
@@ -148,7 +135,7 @@ func TestAdminDeleteUserPurgesAllFilesAndRelatedData(t *testing.T) {
 		&model.FileText{UserID: uid, PolicyID: local.ID, Path: "/docs/secret.txt", Name: "secret.txt", Ext: "txt", Size: 3},
 		&model.UserShare{OwnerID: uid, TargetType: "all", PolicyID: local.ID, Path: "/docs", Name: "docs", Perm: "ro"},
 		&model.UserShare{OwnerID: admin.ID, TargetType: "user", TargetID: uid, PolicyID: local.ID, Path: "/", Name: "/", Perm: "ro"},
-		&model.FileVersion{UserID: uid, PolicyID: local.ID, Path: "/docs/secret.txt", Version: 1, Size: 3, PhysicalPath: filepath.Join(bobDir, ".versions", "v1_secret.txt")},
+		&model.FileVersion{UserID: uid, PolicyID: local.ID, NodeID: secretNode.ID, Path: "/docs/secret.txt", Version: 1, Size: 3, BlobHash: secretNode.BlobHash},
 		&model.Task{UserID: uid, Type: "compress", Status: "finished"},
 		&model.Notification{UserID: uid, Type: "system", Title: "t"},
 		&model.UserSetting{UserID: uid, Key: "local_dir", Value: "bob"},
@@ -175,11 +162,9 @@ func TestAdminDeleteUserPurgesAllFilesAndRelatedData(t *testing.T) {
 		t.Fatalf("delete user failed: http=%d resp=%v", code, resp)
 	}
 
-	// 物理文件全部清除，管理员文件保留
+	// 该用户的所有非共享物理数据清除，管理员文件与共享对象保留
 	for _, gone := range []string{
-		bobDir,
 		filepath.Join(site.Fs.RecycleDir, fmt.Sprint(uid)),
-		filepath.Join(site.Fs.RecycleDir, fmt.Sprint(admin.ID), trash2),
 		filepath.Join(site.Fs.TmpDir, sessID),
 		filepath.Join(dir, "sharedata", shareToken),
 	} {
@@ -187,13 +172,25 @@ func TestAdminDeleteUserPurgesAllFilesAndRelatedData(t *testing.T) {
 			t.Errorf("expected removed: %s, err=%v", gone, err)
 		}
 	}
-	if data, err := os.ReadFile(adminKeep); err != nil || string(data) != "admin-keep" {
-		t.Fatalf("admin file was damaged: %q err=%v", data, err)
+	for _, keep := range []string{"/keep-admin.txt", "/shared.bin"} {
+		rc, oerr := adminDrv.Open(keep)
+		if oerr != nil {
+			t.Fatalf("admin file %s was damaged: %v", keep, oerr)
+		}
+		_, _ = io.ReadAll(rc)
+		_ = rc.Close()
 	}
-	var leftHash int64
-	model.DB.Model(&model.FileHashCopy{}).Where("phys_path LIKE ?", filepath.Join(bobDir, "%")).Count(&leftHash)
-	if leftHash != 0 {
-		t.Fatalf("hash ledger entries left: %d", leftHash)
+	var bobNodes, bobRefs, bobVersions int64
+	model.DB.Model(&model.FsNode{}).Where("policy_id = ? AND owner_id = ?", local.ID, uid).Count(&bobNodes)
+	model.DB.Model(&model.BlobRef{}).Where("policy_id = ? AND owner_id = ?", local.ID, uid).Count(&bobRefs)
+	model.DB.Model(&model.FileVersion{}).Where("user_id = ?", uid).Count(&bobVersions)
+	if bobNodes != 0 || bobRefs != 0 || bobVersions != 0 {
+		t.Fatalf("bob local metadata left: nodes=%d refs=%d versions=%d", bobNodes, bobRefs, bobVersions)
+	}
+	var adminNodes int64
+	model.DB.Model(&model.FsNode{}).Where("policy_id = ? AND owner_id = ?", local.ID, admin.ID).Count(&adminNodes)
+	if adminNodes == 0 {
+		t.Fatal("admin local metadata was removed")
 	}
 
 	// 用户与全部关联数据行清除

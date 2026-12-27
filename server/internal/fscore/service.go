@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,8 +20,6 @@ import (
 	"time"
 
 	"golang.org/x/text/encoding"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"cloudpan/internal/authz"
 	"cloudpan/internal/model"
@@ -83,334 +80,24 @@ func (s *Service) Resolve(user *model.User, group *model.UserGroup, policyID uin
 	return &p, d, nil
 }
 
-// ---- 秒传哈希索引 ----
+// ---- 本地对象存储秒传（仅同用户已持有内容可秒传） ----
+// 安全约束：不按全站 hash 查找跨用户源，必须当前属主自己已有同内容节点，
+// 且物理对象存在且大小一致；其他用户上传同一文件仍走正常上传，由服务端落盘去重。
 
-// LookupHash 查询秒传索引（导出供 handler 使用）
-func (s *Service) LookupHash(hash string, size int64) *model.FileHash {
-	return s.lookupHash(hash, size)
-}
-
-func (s *Service) lookupHash(hash string, size int64) *model.FileHash {
-	if hash == "" || size <= 0 {
-		return nil
+func LocalHashOwned(p *model.Policy, ownerID uint, hash string, size int64) bool {
+	if p == nil || p.Type != "local" || ownerID == 0 || hash == "" {
+		return false
 	}
-	var fh model.FileHash
-	if err := model.DB.Where("hash = ? AND size = ?", hash, size).First(&fh).Error; err != nil {
-		return nil
+	if !BlobExists(p.RootPath, hash, size) {
+		return false
 	}
-	fi, err := os.Stat(fh.SourcePath)
-	if err != nil {
-		return nil
+	var cnt int64
+	if err := model.DB.Model(&model.FsNode{}).
+		Where("policy_id = ? AND owner_id = ? AND is_dir = ? AND blob_hash = ? AND size = ?", p.ID, ownerID, false, hash, size).
+		Count(&cnt).Error; err != nil {
+		return false
 	}
-	// 目录/特殊文件不能作为秒传源（否则会被当成"内容已存在"直接硬链接成文件）
-	if !fi.Mode().IsRegular() {
-		return nil
-	}
-	// 源文件被损坏（大小不符）时视为索引失效，走正常上传流程自愈
-	if fi.Size() != fh.Size {
-		return nil
-	}
-	return &fh
-}
-
-// InstantPut 秒传落盘：优先硬链接（同卷），失败则服务器本地复制
-func (s *Service) InstantPut(fh *model.FileHash, physTarget string, userID uint, policyID uint, vp string) error {
-	if err := os.MkdirAll(filepath.Dir(physTarget), 0o755); err != nil {
-		return err
-	}
-	// 秒传目标即为已有文件（同路径重复上传，或源文件本身就是目标）时，内容已就位，无需落盘
-	if srcFi, err1 := os.Stat(fh.SourcePath); err1 == nil {
-		if tgtFi, err2 := os.Stat(physTarget); err2 == nil && os.SameFile(srcFi, tgtFi) {
-			return nil
-		}
-	}
-	// 版本管理：如果目标文件已存在，保存旧版本
-	SaveVersion(policyID, userID, vp, physTarget)
-	// 目标是已存在的目录时不能硬链接/复制成文件（Windows 报 267 类错误）
-	if err := ensureFileTarget(physTarget); err != nil {
-		return err
-	}
-	if os.Link(fh.SourcePath, physTarget) == nil {
-		logLedgerErr("登记秒传副本", fh.Hash, RegisterCopy(fh.Hash, physTarget))
-		return nil
-	}
-	in, err := os.Open(fh.SourcePath)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(physTarget)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	_, err = io.Copy(out, in)
-	if err == nil {
-		logLedgerErr("登记秒传副本", fh.Hash, RegisterCopy(fh.Hash, physTarget))
-	}
-	return err
-}
-
-// ---- 秒传索引副本账本 ----
-//
-// FileHash：同一内容一条（哈希/大小/当前可用源/存活副本数）。
-// FileHashCopy：每个物理副本一条（硬链接/拷贝，含回收站与版本文件中的副本）。
-// 语义对齐百度网盘：某用户删除自己的副本（含清空回收站）只移除自己的记录，
-// 只要还有任意副本存活，索引就保留、秒传继续可用；
-// 最后一个副本物理消失时索引才删除，文件数据也在此时真正释放（硬链接数归零）。
-
-// RegisterHash 登记内容索引与本次落盘的物理副本（新内容定稿时：分块上传完成 / 文本写入）。
-// 索引与副本行的写入包在同一个事务里：任一步失败整体回滚，避免出现
-// "有索引无副本行"或"有副本行无索引"的漂移（AGENTS.md §3 秒传台账不变量）。
-// 包级函数：本地驱动的落盘路径（LocalDriver.CreateFile）也要调用，不能挂在 Service 上。
-func RegisterHash(hash string, size int64, phys string) error {
-	if hash == "" || size <= 0 || phys == "" {
-		return nil
-	}
-	err := model.DB.Transaction(func(tx *gorm.DB) error {
-		var fh model.FileHash
-		if e := tx.Where("hash = ?", hash).First(&fh).Error; e != nil {
-			if ce := tx.Create(&model.FileHash{Hash: hash, Size: size, SourcePath: phys, RefCount: 1}).Error; ce != nil {
-				return ce
-			}
-		} else if fi, se := os.Stat(fh.SourcePath); se != nil || fi.Size() != size {
-			// 已有源损坏/消失时用本次落盘的新源替换
-			if ue := tx.Model(&fh).Updates(map[string]interface{}{"source_path": phys, "size": size}).Error; ue != nil {
-				return ue
-			}
-		}
-		return upsertHashCopyTx(tx, hash, phys)
-	})
-	if err != nil {
-		return err
-	}
-	return reconcileHash(hash)
-}
-
-// RegisterCopy 登记一个新物理副本（秒传落盘 / 版本恢复等，内容已有索引）。
-// 单条 upsert 幂等：并发同内容登记同名路径时靠唯一索引吞掉冲突，不再"先查后写"。
-func RegisterCopy(hash, phys string) error {
-	if hash == "" || phys == "" {
-		return nil
-	}
-	if err := upsertHashCopy(hash, phys); err != nil {
-		return err
-	}
-	return reconcileHash(hash)
-}
-
-func upsertHashCopy(hash, phys string) error { return upsertHashCopyTx(model.DB, hash, phys) }
-
-func upsertHashCopyTx(tx *gorm.DB, hash, phys string) error {
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&model.FileHashCopy{Hash: hash, PhysPath: phys}).Error
-}
-
-// reconcileHash 按存活副本对账：0 副本 → 删整条索引；
-// 否则更新 RefCount，源失效时改指任一存活副本；顺带清理物理已不存在的悬空副本行
-func reconcileHash(hash string) error {
-	var fh model.FileHash
-	if err := model.DB.Where("hash = ?", hash).First(&fh).Error; err != nil {
-		// 防御：无索引的孤儿副本行
-		return model.DB.Where("hash = ?", hash).Delete(&model.FileHashCopy{}).Error
-	}
-	var copies []model.FileHashCopy
-	if err := model.DB.Where("hash = ?", hash).Find(&copies).Error; err != nil {
-		return err
-	}
-	var dangling []uint
-	for _, c := range copies {
-		if fi, err := os.Stat(c.PhysPath); err != nil || !fi.Mode().IsRegular() || fi.Size() != fh.Size {
-			dangling = append(dangling, c.ID)
-		}
-	}
-	if len(dangling) > 0 {
-		if err := model.DB.Where("id IN ?", dangling).Delete(&model.FileHashCopy{}).Error; err != nil {
-			return err
-		}
-	}
-	// RefCount 用子查询在 DB 侧原子重算：并发登记/删除同一内容时，
-	// 「先查存活副本再写回」会互相覆盖成过期值（例如 50 路并发登记后只剩 30）
-	if err := model.DB.Model(&model.FileHash{}).Where("id = ?", fh.ID).
-		UpdateColumn("ref_count",
-			gorm.Expr("(SELECT COUNT(*) FROM file_hash_copies WHERE file_hash_copies.hash = ?)", hash)).Error; err != nil {
-		return err
-	}
-	var aliveCnt int64
-	if err := model.DB.Model(&model.FileHashCopy{}).Where("hash = ?", hash).Count(&aliveCnt).Error; err != nil {
-		return err
-	}
-	if aliveCnt == 0 {
-		return model.DB.Delete(&model.FileHash{}, fh.ID).Error
-	}
-	if fi, err := os.Stat(fh.SourcePath); err != nil || !fi.Mode().IsRegular() || fi.Size() != fh.Size {
-		var next model.FileHashCopy
-		if e := model.DB.Where("hash = ?", hash).Order("id").First(&next).Error; e == nil && next.PhysPath != "" {
-			return model.DB.Model(&model.FileHash{}).Where("id = ?", fh.ID).
-				UpdateColumn("source_path", next.PhysPath).Error
-		}
-	}
-	return nil
-}
-
-// logLedgerErr 台账写失败统一出口：不阻断主流程（物理文件已落盘），
-// 但必须留痕——静默吞错会让 RefCount 与物理副本长期漂移。
-func logLedgerErr(op, hash string, err error) {
-	if err == nil {
-		return
-	}
-	log.Printf("[秒传台账] %s 失败 hash=%s: %v", op, hash, err)
-}
-
-// HashOfPhys 按物理路径反查秒传账本，返回 sha256 hex。
-// 属性面板等场景优先走这里（免重读大文件流式算哈希）；wantSize 传入时
-// 额外要求索引记录的大小一致（物理文件在账本登记后被绕过系统修改则视为失效）。
-func HashOfPhys(phys string, wantSize int64) (string, bool) {
-	var c model.FileHashCopy
-	if err := model.DB.Where("phys_path = ?", phys).First(&c).Error; err != nil {
-		return "", false
-	}
-	var fh model.FileHash
-	if err := model.DB.Where("hash = ?", c.Hash).First(&fh).Error; err != nil {
-		return "", false
-	}
-	if wantSize > 0 && fh.Size != wantSize {
-		return "", false
-	}
-	return fh.Hash, true
-}
-
-// HashPathGone 物理文件（或目录）被永久删除后调用：移除副本记录并对账（目录遍历其下文件；须在删除前或删除后调用均可）
-func HashPathGone(phys string) {
-	if phys == "" {
-		return
-	}
-	if info, err := os.Stat(phys); err == nil && info.IsDir() {
-		_ = filepath.WalkDir(phys, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d == nil || d.IsDir() {
-				return nil
-			}
-			removeHashCopy(p)
-			return nil
-		})
-		return
-	}
-	removeHashCopy(phys)
-}
-
-func removeHashCopy(phys string) {
-	var c model.FileHashCopy
-	if err := model.DB.Where("phys_path = ?", phys).First(&c).Error; err != nil {
-		return
-	}
-	if err := model.DB.Delete(&c).Error; err != nil {
-		logLedgerErr("删除副本记录", c.Hash, err)
-		return
-	}
-	// 被移除的恰是当前源时立即改指：物理删除可能尚未发生（先记账后 RemoveAll），
-	// 此刻 stat 仍会成功，不能依赖 reconcile 的"源失效"探测
-	var n int64
-	if err := model.DB.Model(&model.FileHashCopy{}).Where("hash = ?", c.Hash).Count(&n).Error; err != nil {
-		logLedgerErr("统计副本", c.Hash, err)
-	}
-	if n > 0 {
-		var next model.FileHashCopy
-		if err := model.DB.Where("hash = ?", c.Hash).Order("id").First(&next).Error; err == nil {
-			if err := model.DB.Model(&model.FileHash{}).Where("hash = ? AND source_path = ?", c.Hash, phys).
-				UpdateColumn("source_path", next.PhysPath).Error; err != nil {
-				logLedgerErr("改指源", c.Hash, err)
-			}
-		}
-	}
-	logLedgerErr("对账", c.Hash, reconcileHash(c.Hash))
-}
-
-// HashPathRenamed 物理文件（或目录）改名/移动后调用（含移入回收站、版本保存）：
-// 副本记录随新路径走（目录遍历新位置反推旧路径；须在移动成功后调用）
-func HashPathRenamed(oldPhys, newPhys string) {
-	if oldPhys == "" || newPhys == "" {
-		return
-	}
-	if info, err := os.Stat(newPhys); err == nil && info.IsDir() {
-		// 目录：先把全部副本行迁到新路径，最后再逐个 hash 对账。
-		// 不能"边迁边对账"——reconcileHash 按 stat 判定悬空副本，而目录改名后旧路径已整体
-		// 不存在，此时尚未迁移的行会被误判为悬空而删掉（同内容多副本的目录搬一次就丢行）。
-		hashes := map[string]bool{}
-		_ = filepath.WalkDir(newPhys, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d == nil || d.IsDir() {
-				return nil
-			}
-			if h := renameHashCopyNoReconcile(oldPhys+strings.TrimPrefix(p, newPhys), p); h != "" {
-				hashes[h] = true
-			}
-			return nil
-		})
-		for h := range hashes {
-			logLedgerErr("对账", h, reconcileHash(h))
-		}
-		return
-	}
-	renameHashCopy(oldPhys, newPhys)
-}
-
-func renameHashCopy(oldPhys, newPhys string) {
-	if h := renameHashCopyNoReconcile(oldPhys, newPhys); h != "" {
-		logLedgerErr("对账", h, reconcileHash(h))
-	}
-}
-
-// renameHashCopyNoReconcile 迁移单条副本记录（含改指源），返回其 hash；无该副本行时返回空串。
-// 不做对账：目录批量迁移必须全部迁完再对账（见 HashPathRenamed）
-func renameHashCopyNoReconcile(oldPhys, newPhys string) string {
-	var c model.FileHashCopy
-	if err := model.DB.Where("phys_path = ?", oldPhys).First(&c).Error; err != nil {
-		return ""
-	}
-	var n int64
-	if err := model.DB.Model(&model.FileHashCopy{}).Where("phys_path = ?", newPhys).Count(&n).Error; err != nil {
-		logLedgerErr("统计目标副本", c.Hash, err)
-	}
-	if n > 0 {
-		if err := model.DB.Delete(&c).Error; err != nil { // 目的地已有同内容记录（防御）
-			logLedgerErr("删除重复副本", c.Hash, err)
-		}
-	} else if err := model.DB.Model(&c).Update("phys_path", newPhys).Error; err != nil {
-		logLedgerErr("更新副本路径", c.Hash, err)
-	}
-	if err := model.DB.Model(&model.FileHash{}).Where("hash = ? AND source_path = ?", c.Hash, oldPhys).
-		UpdateColumn("source_path", newPhys).Error; err != nil {
-		logLedgerErr("改指源", c.Hash, err)
-	}
-	return c.Hash
-}
-
-// HashPathCopied 复制产生新物理副本后调用（目录复制遍历新树，按旧路径查哈希）
-func HashPathCopied(srcPhys, dstPhys string) {
-	if srcPhys == "" || dstPhys == "" {
-		return
-	}
-	if info, err := os.Stat(dstPhys); err == nil && info.IsDir() {
-		_ = filepath.WalkDir(dstPhys, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d == nil || d.IsDir() {
-				return nil
-			}
-			addHashCopyFrom(srcPhys+strings.TrimPrefix(p, dstPhys), p)
-			return nil
-		})
-		return
-	}
-	addHashCopyFrom(srcPhys, dstPhys)
-}
-
-func addHashCopyFrom(oldPhys, newPhys string) {
-	var c model.FileHashCopy
-	if err := model.DB.Where("phys_path = ?", oldPhys).First(&c).Error; err != nil {
-		return // 源内容未登记过索引，不补登记
-	}
-	if err := upsertHashCopy(c.Hash, newPhys); err != nil {
-		logLedgerErr("登记副本", c.Hash, err)
-	}
-	logLedgerErr("对账", c.Hash, reconcileHash(c.Hash))
+	return cnt > 0
 }
 
 // ---- 分块上传（断点续传） ----
@@ -427,9 +114,16 @@ func (s *Service) InitUpload(uid, ownerID uint, policyID uint, parent, name stri
 	if total < 1 {
 		total = 1
 	}
-	// 秒传判定
-	if fh := s.lookupHash(hash, size); fh != nil {
-		return nil, nil, true, nil
+	// 秒传判定：仅本地元数据盘且同一属主已持有同内容时允许；不跨用户泄露/复用 hash
+	if hash != "" && size >= 0 {
+		effectiveOwner := ownerID
+		if effectiveOwner == 0 {
+			effectiveOwner = uid
+		}
+		var pol model.Policy
+		if model.DB.First(&pol, policyID).Error == nil && LocalHashOwned(&pol, effectiveOwner, hash, size) {
+			return nil, nil, true, nil
+		}
 	}
 	// 续传：同用户同策略同目录同名同大小的活跃会话。
 	// 必须带上 owner_id：同一个 (用户, 策略, 路径, 文件名) 既可能是「传到自己盘」，
@@ -520,7 +214,10 @@ func (s *Service) chunkLock(sid string) *sync.Mutex {
 // releaseChunkLock 会话进入终态后释放锁条目，避免 sync.Map 随会话数无限增长
 func (s *Service) releaseChunkLock(sid string) { s.chunkLocks.Delete(sid) }
 
-func (s *Service) CompleteUpload(sess *model.UploadSession, physResolver func(string) (string, error)) (*Entry, error) {
+// CompleteUpload 合并分片为临时文件并校验 size/SHA-256，然后统一提交到目标驱动。
+// 本地元数据盘走 CommitFile：临时文件直接成为不可变 Blob，元数据事务更新节点/版本/引用，
+// 不再对用户物理目录做任何原地覆盖；其他驱动退回流式 CreateFile。
+func (s *Service) CompleteUpload(d Driver, sess *model.UploadSession) (*Entry, error) {
 	received := sess.ReceivedList()
 	if len(received) != sess.TotalChunks {
 		return nil, fmt.Errorf("分片不完整: %d/%d", len(received), sess.TotalChunks)
@@ -529,74 +226,78 @@ func (s *Service) CompleteUpload(sess *model.UploadSession, physResolver func(st
 	if err != nil {
 		return nil, err
 	}
-	physTarget, err := physResolver(targetVP)
-	if err != nil {
+	tmpDir := s.TmpDir
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(physTarget), 0o755); err != nil {
-		return nil, err
-	}
-	// 组装 + 同时计算实际哈希
-	tmpOut := physTarget + ".assembling"
+	tmpOut := filepath.Join(tmpDir, sess.ID+".assembling")
 	out, err := os.Create(tmpOut)
 	if err != nil {
 		return nil, err
 	}
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpOut)
+		}
+	}()
 	hasher := sha256.New()
 	writer := io.MultiWriter(out, hasher)
 	var written int64
 	for _, idx := range received {
 		f, err := os.Open(s.chunkPath(sess.ID, idx))
 		if err != nil {
-			out.Close()
-			_ = os.Remove(tmpOut)
+			_ = out.Close()
 			return nil, err
 		}
 		n, err := io.Copy(writer, f)
-		f.Close()
+		_ = f.Close()
 		if err != nil {
-			out.Close()
-			_ = os.Remove(tmpOut)
+			_ = out.Close()
 			return nil, err
 		}
 		written += n
 	}
 	if err := out.Close(); err != nil {
-		_ = os.Remove(tmpOut)
 		return nil, err
 	}
 	if written != sess.Size {
-		_ = os.Remove(tmpOut)
 		return nil, fmt.Errorf("大小校验失败: 期望 %d 实际 %d", sess.Size, written)
 	}
 	actualHash := hex.EncodeToString(hasher.Sum(nil))
 	if sess.Hash != "" && sess.Hash != actualHash {
-		_ = os.Remove(tmpOut)
 		return nil, errors.New("SHA-256 校验失败，文件已损坏")
 	}
-	// 版本管理：如果目标文件已存在，保存旧版本
-	SaveVersion(sess.PolicyID, sess.UserID, targetVP, physTarget)
-	// 目标是已存在的目录时不能直接用文件覆盖（Windows 下报 267"找不到目录"）
-	if err := ensureFileTarget(physTarget); err != nil {
-		_ = os.Remove(tmpOut)
-		return nil, err
+	var entry *Entry
+	if md := MetaOf(d); md != nil {
+		if err := md.CommitFile(targetVP, tmpOut, actualHash, written, sess.UserID); err != nil {
+			return nil, err
+		}
+		cleanupTmp = false // CommitFile 已消费临时文件
+		if e, serr := md.Stat(targetVP); serr == nil {
+			entry = e
+		}
+	} else {
+		f, err := os.Open(tmpOut)
+		if err != nil {
+			return nil, err
+		}
+		cerr := d.CreateFile(targetVP, f)
+		_ = f.Close()
+		if cerr != nil {
+			return nil, cerr
+		}
+		if e, serr := d.Stat(targetVP); serr == nil {
+			entry = e
+		}
 	}
-	HashPathGone(physTarget) // 覆盖同名：旧文件物理消失，移除其副本记录（不存在时为无操作）
-	_ = os.Remove(physTarget)
-	if err := os.Rename(tmpOut, physTarget); err != nil {
-		_ = os.Remove(tmpOut)
-		return nil, err
+	if entry == nil {
+		entry = &Entry{Name: sess.Name, IsDir: false, Size: written, ModTime: time.Now().UnixMilli(), Ext: extOf(sess.Name)}
 	}
-	logLedgerErr("登记上传索引", actualHash, RegisterHash(actualHash, written, physTarget))
 	model.DB.Model(sess).UpdateColumn("status", "completed")
 	_ = os.RemoveAll(filepath.Join(s.TmpDir, sess.ID))
-	s.releaseChunkLock(sess.ID) // 会话已终态，回收分片记账锁条目
-	fi, _ := os.Stat(physTarget)
-	e := &Entry{Name: sess.Name, IsDir: false, Size: written, Ext: extOf(sess.Name)}
-	if fi != nil {
-		e.ModTime = fi.ModTime().UnixMilli()
-	}
-	return e, nil
+	s.releaseChunkLock(sess.ID)
+	return entry, nil
 }
 
 func (s *Service) AbortUpload(sid string, uid uint) error {
@@ -615,29 +316,12 @@ func (s *Service) AbortUpload(sid string, uid uint) error {
 	return nil
 }
 
-// removeAssembling 删除会话目标路径下残留的合并临时文件
+// removeAssembling 删除会话在临时目录残留的合并临时文件。
 func (s *Service) removeAssembling(sess *model.UploadSession, uid uint) {
-	var u model.User
-	if err := model.DB.First(&u, uid).Error; err != nil {
+	if sess == nil || sess.ID == "" {
 		return
 	}
-	var p model.Policy
-	if err := model.DB.First(&p, sess.PolicyID).Error; err != nil {
-		return
-	}
-	d, err := s.DriverFor(&p, &u)
-	if err != nil {
-		return
-	}
-	vp, err := Join(sess.ParentPath, sess.Name)
-	if err != nil {
-		return
-	}
-	phys, err := PhysicalOf(d, vp)
-	if err != nil {
-		return
-	}
-	_ = os.Remove(phys + ".assembling")
+	_ = os.Remove(filepath.Join(s.TmpDir, sess.ID+".assembling"))
 }
 
 // ---- zip 打包（递归目录，写到临时文件） ----

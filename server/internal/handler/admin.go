@@ -37,11 +37,17 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 	// 可能与实际磁盘占用不一致（例如管理员的 C 盘实际 107GB，used_bytes 仍为 1.4GB）。
 	var pols []model.Policy
 	model.DB.Order("letter").Find(&pols)
-	var usedSum int64
+	var localLogical, physicalSum, cloudUsed int64
 	for i := range pols {
 		used, _ := policyUsageSnapshot(h.Site, &pols[i], false)
-		usedSum += used
+		if pols[i].Type == "local" {
+			localLogical += used
+			physicalSum += fscore.PhysicalUsageWithStaging(&pols[i])
+		} else {
+			cloudUsed += used
+		}
 	}
+	usedSum := localLogical + cloudUsed
 	// 最近 7 天新增用户
 	var weekUsers int64
 	model.DB.Model(&model.User{}).Where("created_at >= ?", time.Now().AddDate(0, 0, -7)).Count(&weekUsers)
@@ -51,7 +57,8 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 	}
 	dto.OK(c, gin.H{
 		"users": users, "shares": shares, "policies": policies, "recycle": recycle,
-		"usedBytes": usedSum, "weekUsers": weekUsers, "serverTime": nowUnix(),
+		"usedBytes": usedSum, "logicalBytes": localLogical, "physicalBytes": physicalSum,
+		"cloudBytes": cloudUsed, "weekUsers": weekUsers, "serverTime": nowUnix(),
 		"edition": edition, "version": Version,
 	})
 }
@@ -427,12 +434,16 @@ func (h *AdminHandler) PolicyList(c *gin.Context) {
 	for i := range items {
 		p := &items[i]
 		used, total := policyUsageSnapshot(h.Site, p, forceRefresh)
+		var physical int64
+		if p.Type == "local" {
+			physical = fscore.PhysicalUsageWithStaging(p)
+		}
 
 		pubOpts, secretSet := splitPolicyOptions(map[string]string(p.Opts()))
 		out = append(out, gin.H{
 			"id": p.ID, "name": p.Name, "letter": p.Letter, "type": p.Type,
 			"rootPath": p.RootPath, "options": pubOpts, "secretOptions": secretSet, "status": p.Status,
-			"statusMsg": p.StatusMsg, "usageBytes": used,
+			"statusMsg": p.StatusMsg, "usageBytes": used, "physicalBytes": physical,
 			"quotaBytes": p.QuotaBytes, "totalBytes": total, "createdAt": p.CreatedAt,
 		})
 	}
@@ -507,7 +518,7 @@ func (h *AdminHandler) PolicyCreate(c *gin.Context) {
 				return
 			}
 		}
-		if _, err := fscore.NewLocal(in.RootPath); err != nil {
+		if err := fscore.InitBlobStore(in.RootPath); err != nil {
 			dto.Fail(c, 400, "根目录不可用："+err.Error())
 			return
 		}

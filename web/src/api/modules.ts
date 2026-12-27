@@ -25,7 +25,7 @@ export interface FsJob {
 }
 export interface Policy {
   id: number; name: string; letter: string; type: string; rootPath: string
-  status: string; usageBytes: number
+  status: string; usageBytes: number; physicalBytes?: number
   // 展示口径按角色分离（后端计算）：
   // 管理员 = 整盘已用 / 分区大小（挂载时设定或真实分区大小）；非管理员 = 本人已用 / 本人配额
   totalBytes?: number // 0/缺省 = 不限量或未知（进度条中性显示）
@@ -38,7 +38,7 @@ export interface AdminPolicyRow {
   options: Record<string, string>
   secretOptions?: string[]
   status: string; statusMsg: string
-  usageBytes: number; quotaBytes: number; totalBytes: number
+  usageBytes: number; physicalBytes?: number; quotaBytes: number; totalBytes: number
   createdAt: string
 }
 export interface FileItem {
@@ -477,7 +477,8 @@ export interface PageOut<T> { total: number; items: T[] }
 /** 总览（GET /admin/dashboard） */
 export interface AdminDashboard {
   users: number; shares: number; policies: number; recycle: number
-  usedBytes: number; serverTime: number; weekUsers?: number; edition?: string; version?: string
+  usedBytes: number; logicalBytes?: number; physicalBytes?: number; cloudBytes?: number
+  serverTime: number; weekUsers?: number; edition?: string; version?: string
 }
 /** 管理端近 7 天聚合趋势（GET /admin/activity；不含日志详情） */
 export interface AdminActivityDay { date: string; operations: number; activeUsers: number; newUsers: number }

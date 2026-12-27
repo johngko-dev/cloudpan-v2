@@ -15,8 +15,11 @@
       <div class="ac-stat-lbl">分享总数</div>
     </div>
     <div class="ac-card ac-stat">
-      <div class="ac-stat-num">{{ fmtGB(dash.usedBytes) }}</div>
-      <div class="ac-stat-lbl">全站用量</div>
+      <div class="ac-stat-num">{{ fmtBytes(dash.usedBytes) }}</div>
+      <div class="ac-stat-lbl">全站逻辑用量</div>
+      <div style="font-size: 11px; color: var(--text-3); margin-top: 4px">
+        本地去重物理 {{ fmtBytes(dash.physicalBytes ?? 0) }}<template v-if="(dash.cloudBytes ?? 0) > 0"> · 云盘 {{ fmtBytes(dash.cloudBytes) }}</template>
+      </div>
     </div>
     <div class="ac-card ac-stat">
       <div class="ac-stat-num">{{ dash.weekUsers ?? '-' }}</div>
@@ -114,7 +117,9 @@
     <div v-for="p in policies" :key="p.id" style="margin: 12px 0">
       <div style="display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 6px">
         <span style="font-weight: 600">{{ p.name }} ({{ p.letter }})</span>
-        <span style="color: var(--text-3)">{{ fmt(p.usageBytes) }} 已用 · {{ typeName(p.type) }}</span>
+        <span style="color: var(--text-3)">
+          {{ fmtBytes(p.usageBytes ?? 0) }} 逻辑已用<template v-if="p.type === 'local'"> · 物理 {{ fmtBytes(p.physicalBytes ?? 0) }}</template> · {{ typeName(p.type) }}
+        </span>
       </div>
       <div class="ac-progress"><div class="ac-progress-fill" :style="{ width: policyPct(p) + '%' }"></div></div>
     </div>
@@ -126,7 +131,7 @@
 import { computed } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import { dash, sys, sysMsg, policies, activity, activityMsg, loadActivity } from './state'
-import { fmt, fmtGB, fmtUptime, fmtRate, typeName } from './format'
+import { fmt, fmtGB, fmtBytes, fmtUptime, fmtRate, typeName } from './format'
 import { activityDateLabel, buildActivityChart } from './activity'
 
 const chart = computed(() => buildActivityChart(activity.value.days))

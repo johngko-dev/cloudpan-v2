@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,10 +13,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 仪表盘“全站用量”必须以存储策略真实占用为准，而不是 users.used_bytes。
-// 回归场景：管理员 C 盘已有 100+GB 历史文件，但用户表记账还停留在 1.4GB；
-// 修复后即使 users.used_bytes 明显偏小，仪表盘也应返回策略目录的实际字节数。
-func TestAdminDashboardUsesActualPolicyUsage(t *testing.T) {
+// 仪表盘必须按元数据账本展示：全站逻辑用量与配额口径一致，本地物理占用按去重后 Blob 统计。
+func TestAdminDashboardSplitsLogicalAndPhysicalUsage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
 	t.Setenv("CP_DB", "sqlite")
@@ -28,8 +24,8 @@ func TestAdminDashboardUsesActualPolicyUsage(t *testing.T) {
 	model.InitDB(dir)
 	model.LoadAppCache()
 	cfg := &config.Config{Port: "0", DataDir: dir, Secret: []byte("dash-test-secret")}
-	fscore.RegisterDriver("local", func(p *model.Policy, _ *model.User) (fscore.Driver, error) {
-		return fscore.NewLocal(p.RootPath)
+	fscore.RegisterDriver("local", func(p *model.Policy, u *model.User) (fscore.Driver, error) {
+		return fscore.NewMetaLocalView(p, u)
 	})
 	site := &SiteHandler{Fs: fscore.NewService(dir+"/tmp", dir+"/recycle", dir+"/thumbs", dir+"/zip")}
 	r := gin.New()
@@ -69,18 +65,28 @@ func TestAdminDashboardUsesActualPolicyUsage(t *testing.T) {
 	if err := model.DB.Where("letter = ?", "C").First(&p).Error; err != nil {
 		t.Fatalf("seed local policy missing: %v", err)
 	}
-	adminDir := filepath.Join(p.RootPath, "admin")
-	const wantUsed int64 = 3*1024*1024 + 512*1024
-	if err := os.MkdirAll(adminDir, 0o755); err != nil {
+	var admin model.User
+	model.DB.Where("username = ?", "admin").First(&admin)
+	d, err := fscore.NewMetaLocalView(&p, &admin)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(adminDir, "big.bin"), make([]byte, 3*1024*1024), 0o644); err != nil {
+	const bigSize = 3*1024*1024 + 512*1024
+	const smallSize = 512 * 1024
+	if err := d.CreateFile("/big.bin", strings.NewReader(strings.Repeat("A", bigSize))); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(adminDir, "small.bin"), make([]byte, 512*1024), 0o644); err != nil {
+	if err := d.CreateFile("/small.bin", strings.NewReader(strings.Repeat("B", smallSize))); err != nil {
 		t.Fatal(err)
 	}
-	// 模拟线上偏旧的增量记账与过期策略缓存。
+	// 同内容再复制一份：逻辑用量增加一份，物理 Blob 仍只有一份。
+	if err := d.Copy("/big.bin", "/"); err != nil {
+		t.Fatal(err)
+	}
+	const wantLogical = int64(2*bigSize + smallSize)
+	const wantPhysical = int64(bigSize + smallSize)
+
+	// 模拟线上偏旧的增量记账与过期策略缓存，仪表盘应基于元数据实时口径而非旧缓存。
 	model.DB.Model(&model.User{}).Where("username = ?", "admin").UpdateColumn("used_bytes", int64(1500))
 	model.DB.Model(&model.Policy{}).Where("id = ?", p.ID).Updates(map[string]any{
 		"usage_bytes": int64(1500), "usage_at": nil,
@@ -91,15 +97,20 @@ func TestAdminDashboardUsesActualPolicyUsage(t *testing.T) {
 		t.Fatalf("dashboard failed: http=%d body=%v", code, resp)
 	}
 	data, _ := resp["data"].(map[string]any)
-	got, _ := data["usedBytes"].(float64)
-	if int64(got) != wantUsed {
-		t.Fatalf("dashboard usedBytes = %d, want %d（应取策略真实占用，而非 users.used_bytes=1500）", int64(got), wantUsed)
+	gotUsed, _ := data["usedBytes"].(float64)
+	gotLogical, _ := data["logicalBytes"].(float64)
+	gotPhysical, _ := data["physicalBytes"].(float64)
+	if int64(gotUsed) != wantLogical || int64(gotLogical) != wantLogical {
+		t.Fatalf("dashboard logical usedBytes=%d logicalBytes=%d, want %d", int64(gotUsed), int64(gotLogical), wantLogical)
+	}
+	if int64(gotPhysical) != wantPhysical {
+		t.Fatalf("dashboard physicalBytes=%d, want %d（同内容只计一次物理占用）", int64(gotPhysical), wantPhysical)
 	}
 	var refreshed model.Policy
 	if err := model.DB.First(&refreshed, p.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if refreshed.UsageBytes != wantUsed || refreshed.UsageAt == nil {
+	if refreshed.UsageBytes != wantLogical || refreshed.UsageAt == nil {
 		t.Fatalf("策略用量缓存未刷新: usage=%d at=%v", refreshed.UsageBytes, refreshed.UsageAt)
 	}
 }

@@ -60,6 +60,10 @@ func (h *SiteHandler) List(c *gin.Context) {
 	}
 	items := make([]gin.H, 0, len(entries))
 	for _, e := range entries {
+		// 应用级云盘隐藏回收目录不展示给用户（管理员全盘视图下也隐藏，避免绕过回收站误操作）
+		if p.Type != "local" && e.Name == fscore.CloudTrashDirName {
+			continue
+		}
 		full, _ := fscore.Join(vp, e.Name)
 		items = append(items, gin.H{
 			"name": e.Name, "isDir": e.IsDir, "size": e.Size, "modTime": e.ModTime, "ext": e.Ext,
@@ -149,14 +153,9 @@ func (h *SiteHandler) Rename(c *gin.Context) {
 		dto.Fail(c, 400, "重命名失败："+err.Error())
 		return
 	}
-	// 版本历史跟随文件迁移（同目录重命名：新旧路径路由到同一物理根）
-	if ld := fscore.LocalRoot(d, in.Path); ld != nil {
-		if oldVP, err := fscore.Clean(in.Path); err == nil {
-			if newVP, err := fscore.Join(parentOf(oldVP), in.NewName); err == nil {
-				if e, err := d.Stat(newVP); err == nil {
-					fscore.MigrateVersions(ld, p.ID, oldVP, newVP, e.IsDir)
-				}
-			}
+	if oldVP, cerr := fscore.Clean(in.Path); cerr == nil {
+		if newVP, jerr := fscore.Join(parentOf(oldVP), in.NewName); jerr == nil {
+			syncPathReferences(p.ID, oldVP, newVP)
 		}
 	}
 	middleware.Audit(c, "rename", p.Name+":"+in.Path+" -> "+in.NewName)
@@ -195,22 +194,18 @@ func (h *SiteHandler) Move(c *gin.Context) {
 		}
 	}
 	x := ctxOf(c)
+	md := fscore.MetaOf(d)
 	for _, src := range in.Paths {
 		srcClean, _ := fscore.Clean(src)
-		// 版本相关操作需按路径路由到具体物理根；管理员视图下源/目标可能跨根，
-		// 跨根移动不迁移版本（版本文件无法跨根物理移动，保持历史行为）
-		srcRoot := fscore.LocalRoot(d, srcClean)
-		dstRoot := fscore.LocalRoot(d, dst)
 		// 原地移动 = 无操作
 		if parentOf(src) == dst {
 			continue
 		}
-		// 不能把目录移动到自身或自身的子目录内（Windows 同样拒绝）
+		// 不能把目录移动到自身或自身的子目录内
 		if dst == srcClean || strings.HasPrefix(dst+"/", srcClean+"/") {
 			dto.Fail(c, 400, fmt.Sprintf("不能将 %s 移动到其自身内部", baseOf(srcClean)))
 			return
 		}
-		// 粘贴替换（overwrite）：目标已有同名文件时先归档旧版本再删除，随后正常移动覆盖
 		if in.Overwrite {
 			if tgtVP, jerr := fscore.Join(dst, baseOf(srcClean)); jerr == nil {
 				if te, terr := d.Stat(tgtVP); terr == nil {
@@ -218,11 +213,32 @@ func (h *SiteHandler) Move(c *gin.Context) {
 						dto.Fail(c, 400, fmt.Sprintf("移动 %s 失败: 目标已存在同名目录", baseOf(srcClean)))
 						return
 					}
-					if dstRoot != nil {
-						if tp, perr := dstRoot.Physical(tgtVP); perr == nil {
-							fscore.SaveVersion(p.ID, x.user.ID, tgtVP, tp)
+					if md != nil && !te.IsDir {
+						se, serr := d.Stat(srcClean)
+						if serr != nil || se.IsDir {
+							dto.Fail(c, 400, fmt.Sprintf("移动 %s 失败: 目标已存在同名目录", baseOf(srcClean)))
+							return
 						}
+						if merr := md.MoveOverwrite(srcClean, dst, x.user.ID); merr != nil {
+							dto.Fail(c, 400, fmt.Sprintf("移动 %s 失败: %s", src, merr.Error()))
+							return
+						}
+						if nvp, jerr := fscore.Join(dst, baseOf(srcClean)); jerr == nil {
+							syncPathReferences(p.ID, srcClean, nvp)
+						}
+						// 覆盖掉目标旧文件：逻辑用量净减少旧文件大小
+						if te.Size > 0 {
+							addQuota(x.user.ID, -te.Size)
+						}
+						touchPolicyUsage(p.ID)
+						emitFileEvent(middleware.CurrentUser(c), "file.move", p.ID, src, webhookBase(src), map[string]interface{}{"dst": dst})
+						continue
 					}
+					if md != nil {
+						dto.Fail(c, 400, fmt.Sprintf("移动 %s 失败: 目标已存在同名目录", baseOf(srcClean)))
+						return
+					}
+					// 旧物理驱动兼容路径
 					if derr := d.Delete(tgtVP); derr != nil {
 						dto.Fail(c, 400, fmt.Sprintf("移动 %s 失败: 无法移除同名旧文件", baseOf(srcClean)))
 						return
@@ -230,19 +246,12 @@ func (h *SiteHandler) Move(c *gin.Context) {
 				}
 			}
 		}
-		var isDir bool
-		if e, err := d.Stat(src); err == nil {
-			isDir = e.IsDir
-		}
-		if err := d.Move(src, dst); err != nil {
+		if err := d.Move(srcClean, dst); err != nil {
 			dto.Fail(c, 400, fmt.Sprintf("移动 %s 失败: %s", src, err.Error()))
 			return
 		}
-		// 版本历史跟随文件迁移（同物理根时；跨根移动版本无法物理跟随，保持历史行为跳过）
-		if srcRoot != nil && srcRoot == dstRoot {
-			if newVP, err := fscore.Join(dst, baseOf(srcClean)); err == nil {
-				fscore.MigrateVersions(srcRoot, p.ID, srcClean, newVP, isDir)
-			}
+		if nvp, jerr := fscore.Join(dst, baseOf(srcClean)); jerr == nil {
+			syncPathReferences(p.ID, srcClean, nvp)
 		}
 	}
 	middleware.Audit(c, "move", fmt.Sprintf("%s: %v -> %s", p.Name, in.Paths, dst))
@@ -290,7 +299,7 @@ func (h *SiteHandler) Copy(c *gin.Context) {
 			return
 		}
 	}
-	addQuota(x.user.ID, add)
+	addQuotaForPolicy(p.ID, x.user.ID, add)
 	touchPolicyUsage(p.ID) // 复制产生新副本，用量增加
 	middleware.Audit(c, "copy", fmt.Sprintf("%s: %v -> %s", p.Name, in.Paths, dst))
 	for _, srcp := range in.Paths {
@@ -381,38 +390,6 @@ func crossCopyEntryOut(sd, dd fscore.Driver, src, dstDir string) (string, error)
 	return dst, nil
 }
 
-// removeSource 删除源：本地策略送入回收站（与其它删除一致），否则物理删除
-func (h *SiteHandler) removeSource(d fscore.Driver, p *model.Policy, src string, x ctx3) error {
-	if phys, err := fscore.PhysicalOf(d, src); err == nil {
-		recycleUserDir := filepath.Join(h.Fs.RecycleDir, fmt.Sprint(x.user.ID))
-		_ = os.MkdirAll(recycleUserDir, 0o755)
-		e, err := d.Stat(src)
-		if err != nil {
-			return err
-		}
-		// 目录需记递归总大小（与 Delete 一致），否则清空回收站时配额退款不足；
-		// 必须在移入回收站之前统计
-		size := e.Size
-		if e.IsDir {
-			if sz, serr := entryBytes(d, src); serr == nil {
-				size = sz
-			}
-		}
-		ts := time.Now().Format("20060102150405")
-		trashRel := ts + "_" + e.Name
-		trashFull := filepath.Join(recycleUserDir, trashRel)
-		if err := os.Rename(phys, trashFull); err != nil {
-			return err
-		}
-		// 移入回收站是物理改名：文件仍在（回收站内），副本记录随新路径走并继续计为存活副本
-		fscore.HashPathRenamed(phys, trashFull)
-		model.DB.Create(&model.RecycleItem{UserID: x.user.ID, OwnerID: recycleOwnerID(p, phys), PolicyID: p.ID, OrigPath: parentOf(src),
-			TrashPath: trashRel, Name: e.Name, IsDir: e.IsDir, Size: size, DeletedAt: time.Now()})
-		return nil
-	}
-	return d.Delete(src)
-}
-
 // recycleOwnerID 本地盘按物理路径一级目录定位文件属主（非本地/无法定位 = 0，退款时回退删除者）
 func recycleOwnerID(p *model.Policy, phys string) uint {
 	if p.Type != "local" {
@@ -499,7 +476,7 @@ func (h *SiteHandler) CrossCopy(c *gin.Context) {
 			return
 		}
 	}
-	addQuota(x.user.ID, add)
+	addQuotaForPolicy(dp.ID, x.user.ID, add)
 	touchPolicyUsage(dp.ID) // 目标盘产生新副本（源保留，仅目标盘用量变化）
 	middleware.Audit(c, "cross-copy", fmt.Sprintf("%s <- %v", dp.Name, in.Items))
 	for _, it := range items {
@@ -598,7 +575,18 @@ func (h *SiteHandler) CrossMove(c *gin.Context) {
 			return
 		}
 	}
-	// 用户配额净变化为 0（源移出、目标写入）；本地源真正删盘，空间立即释放。
+	// 用户总配额净变化为 0（源移出、目标写入）；云盘分量按“目标云盘 +size - 源云盘 -size”同步，
+	// 本地分量由元数据节点与启动对账保持一致。
+	var cloudDelta int64
+	for _, s := range srcs {
+		if dp.Type != "local" {
+			cloudDelta += s.size
+		}
+		if s.sp.Type != "local" {
+			cloudDelta -= s.size
+		}
+	}
+	adjustCloudUsedOnly(x.user.ID, cloudDelta)
 	moveIDs := []uint{dp.ID}
 	for _, s := range srcs {
 		moveIDs = append(moveIDs, s.sp.ID)
@@ -635,13 +623,45 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 		}
 	}
 
-	// 远程存储驱动：直接调用 Delete 方法（不经过回收站）
+	// 外部云盘：优先移入应用级隐藏回收目录（保留配额直到恢复/清空），驱动不支持移动时再直接删除并退配额。
 	if p.Type != "local" {
+		var refund int64
 		for _, src := range in.Paths {
-			if err := d.Delete(src); err != nil {
+			srcClean, cerr := fscore.Clean(src)
+			if cerr != nil {
+				dto.Fail(c, 400, cerr.Error())
+				return
+			}
+			sz, serr := entryBytes(d, srcClean)
+			if serr != nil {
+				dto.Fail(c, 404, fmt.Sprintf("源 %s 不存在", src))
+				return
+			}
+			st, sterr := d.Stat(srcClean)
+			if sterr != nil || st == nil {
+				dto.Fail(c, 404, fmt.Sprintf("源 %s 不存在", src))
+				return
+			}
+			if tp, terr := cloudTrashMove(d, p, srcClean); terr == nil {
+				item := model.RecycleItem{UserID: x.user.ID, OwnerID: x.user.ID, PolicyID: p.ID,
+					OrigPath: parentOf(srcClean), Name: baseOf(srcClean), IsDir: st.IsDir, Size: sz,
+					RemotePath: tp, DeletedAt: time.Now()}
+				if cerr := model.DB.Create(&item).Error; cerr != nil {
+					_, _ = cloudTrashRestore(d, p, tp, item.OrigPath, item.Name) // 记录失败回滚，避免文件消失
+					dto.Fail(c, 500, "写入回收站记录失败")
+					return
+				}
+				continue
+			}
+			// 驱动不支持移入回收目录（如只支持直删的云盘）：退化为永久删除并立即退配额。
+			if err := d.Delete(srcClean); err != nil {
 				dto.Fail(c, 400, fmt.Sprintf("删除 %s 失败: %s", src, err.Error()))
 				return
 			}
+			refund += sz
+		}
+		if refund > 0 {
+			adjustCloudQuota(x.user.ID, -refund)
 		}
 		touchPolicyUsage(p.ID)
 		middleware.Audit(c, "delete", fmt.Sprintf("%s: %v", p.Name, in.Paths))
@@ -652,11 +672,9 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	// 本地存储：移到回收站
-	recycleUserDir := filepath.Join(h.Fs.RecycleDir, fmt.Sprint(x.user.ID))
-	_ = os.MkdirAll(recycleUserDir, 0o755)
+	// 本地存储：移入回收站（元数据软标记，保留 Blob 引用与用户配额）
 	for _, src := range in.Paths {
-		if msg, halt := trashMoveToRecycle(d, p, x.user.ID, recycleUserDir, src); halt {
+		if msg, halt := trashMoveToRecycle(d, p, x.user.ID, "", src); halt {
 			dto.Fail(c, 400, msg)
 			return
 		}
@@ -669,46 +687,26 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 	dto.OK(c, nil)
 }
 
-// trashMoveToRecycle 把单个条目录入回收站：改名 → 秒传台账改名对账 → 版本清理 → 回收站落账。
-// 返回 (消息, 是否需立即中断请求)；不存在的路径静默跳过（Delete/DupPurge 共用语义）。
+// trashMoveToRecycle 把单个条目录入回收站。
+// 新内核：节点软标记为已删除并生成 RecycleItem（Blob 引用与配额保留，清空/超期才释放）；
+// 旧物理驱动仅作只读/兼容兜底，直接永久删除，不再维护旧回收目录。
 func trashMoveToRecycle(d fscore.Driver, p *model.Policy, userID uint, recycleUserDir, src string) (string, bool) {
 	if src == "/" {
 		return "不能删除根目录", true
 	}
-	e, err := d.Stat(src)
-	if err != nil {
+	if md := fscore.MetaOf(d); md != nil {
+		_, err := md.TrashEntry(src, userID)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", false
+			}
+			return fmt.Sprintf("删除 %s 失败: %s", src, err.Error()), true
+		}
 		return "", false
 	}
-	// 目录的 e.Size 只是目录项自身大小（通常为 0），必须记递归总大小，
-	// 否则清空回收站退款时配额会泄漏。必须在移入回收站之前统计。
-	size := e.Size
-	if e.IsDir {
-		if sz, serr := entryBytes(d, src); serr == nil {
-			size = sz
-		}
-	}
-	ts := time.Now().Format("20060102150405")
-	trashRel := ts + "_" + e.Name
-	physSrc, err := fscore.PhysicalOf(d, src)
-	if err != nil {
-		return "仅本地存储支持删除", true
-	}
-	trashFull := filepath.Join(recycleUserDir, trashRel)
-	if err := os.Rename(physSrc, trashFull); err != nil {
+	if err := d.Delete(src); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Sprintf("删除 %s 失败: %s", src, err.Error()), true
 	}
-	// 移入回收站是物理改名：文件仍在（回收站内），副本记录随新路径走并继续计为存活副本
-	fscore.HashPathRenamed(physSrc, trashFull)
-	// 版本历史随文件一并清理（回收站不保留历史版本）
-	if srcClean, err := fscore.Clean(src); err == nil {
-		if e.IsDir {
-			fscore.PurgeDirVersions(p.ID, srcClean)
-		} else {
-			fscore.DeleteVersions(p.ID, srcClean)
-		}
-	}
-	model.DB.Create(&model.RecycleItem{UserID: userID, OwnerID: recycleOwnerID(p, physSrc), PolicyID: p.ID, OrigPath: parentOf(src),
-		TrashPath: trashRel, Name: e.Name, IsDir: e.IsDir, Size: size, DeletedAt: time.Now()})
 	return "", false
 }
 
@@ -728,11 +726,9 @@ func (h *SiteHandler) DupPurge(c *gin.Context) {
 	if !ok {
 		return
 	}
-	x := ctxOf(c)
-	recycleUserDir := filepath.Join(h.Fs.RecycleDir, fmt.Sprint(x.user.ID))
-	_ = os.MkdirAll(recycleUserDir, 0o755)
+	_ = ctxOf(c)
 	for _, src := range in.Paths {
-		if msg, halt := trashMoveToRecycle(d, p, x.user.ID, recycleUserDir, src); halt {
+		if msg, halt := trashMoveToRecycle(d, p, ctxOf(c).user.ID, "", src); halt {
 			dto.Fail(c, 400, msg)
 			return
 		}
@@ -808,21 +804,13 @@ func (h *SiteHandler) WriteText(c *gin.Context) {
 	if !checkQuota(c, x, add) {
 		return
 	}
-	// 版本管理：目标文件已存在时，覆盖前归档旧版本（与上传/Office 覆盖路径一致）
-	if p.Type == "local" {
-		// 覆盖前归档旧版本；新内容的台账登记由 LocalDriver.CreateFile 负责
-		if phys, err := fscore.PhysicalOf(d, vp); err == nil {
-			fscore.SaveVersion(in.PolicyID, x.user.ID, vp, phys)
-		}
-	}
 	if err := d.CreateFile(vp, strings.NewReader(in.Content)); err != nil {
 		dto.Fail(c, 400, "保存失败："+err.Error())
 		return
 	}
 	emitFileEvent(middleware.CurrentUser(c), "file.write", p.ID, vp, webhookBase(vp), map[string]interface{}{"size": len(in.Content)})
 	if add != 0 {
-		model.DB.Model(&model.User{}).Where("id = ?", x.user.ID).
-			UpdateColumn("used_bytes", quotaExpr(add))
+		addQuotaForPolicy(p.ID, x.user.ID, add)
 	}
 	touchPolicyUsage(p.ID) // 文本保存改变文件大小
 	middleware.Audit(c, "write", p.Name+":"+vp)
@@ -950,9 +938,9 @@ func (h *SiteHandler) Properties(c *gin.Context) {
 	// 未命中/大小不符/云盘才流式计算（≤4GB；超大文件不计算避免阻塞）
 	if !e.IsDir {
 		out["sha256"] = ""
-		if phys, perr := fscore.PhysicalOf(d, vp); perr == nil {
-			if s, ok := fscore.HashOfPhys(phys, e.Size); ok {
-				out["sha256"] = s
+		if md := fscore.MetaOf(d); md != nil {
+			if hs, ok := md.HashForPath(vp); ok {
+				out["sha256"] = hs
 			}
 		}
 		if out["sha256"] == "" {
@@ -1234,37 +1222,31 @@ func (h *SiteHandler) RecycleRestore(c *gin.Context) {
 		if err := model.DB.First(&p, item.PolicyID).Error; err != nil {
 			continue
 		}
-		if !policyUsable(x.user, x.group, &p) {
-			continue // 策略不可用（如已撤销授权/游客访问云盘）则不恢复
-		}
-		if p.ReadOnly {
-			continue // 只读策略不应有回收站条目（防御性兜底）
-		}
-		d, err := h.Fs.DriverFor(&p, x.user) // 恢复到该用户自己的隔离目录
-		if err != nil {
+		if !policyUsable(x.user, x.group, &p) || p.ReadOnly {
 			continue
 		}
-		trashPhys := filepath.Join(h.Fs.RecycleDir, fmt.Sprint(x.user.ID), item.TrashPath)
-		if _, err := os.Stat(trashPhys); err != nil {
+		if item.RemotePath != "" {
+			if h.Fs == nil {
+				continue
+			}
+			_, drv, rerr := h.Fs.Resolve(x.user, x.group, item.PolicyID)
+			if rerr != nil {
+				continue
+			}
+			if _, rerr := cloudTrashRestore(drv, &p, item.RemotePath, item.OrigPath, item.Name); rerr != nil {
+				continue
+			}
+			model.DB.Delete(&model.RecycleItem{}, item.ID)
+			restoredIDs = append(restoredIDs, p.ID)
+			continue
+		}
+		if item.NodeID == 0 {
 			model.DB.Delete(&item)
 			continue
 		}
-		// 目标目录可能已不存在：逐级重建
-		parentPhys, err := fscore.PhysicalOf(d, item.OrigPath)
-		if err != nil {
+		if err := fscore.RestoreRecycleItem(&item); err != nil {
 			continue
 		}
-		_ = os.MkdirAll(parentPhys, 0o755)
-		target := filepath.Join(parentPhys, item.Name)
-		if _, err := os.Stat(target); err == nil {
-			target = filepath.Join(parentPhys, fmt.Sprintf("%s(恢复_%s)", item.Name, time.Now().Format("150405")))
-		}
-		if err := os.Rename(trashPhys, target); err != nil {
-			continue
-		}
-		// 从回收站恢复是物理改名：副本记录随新路径走
-		fscore.HashPathRenamed(trashPhys, target)
-		model.DB.Delete(&item)
 		restoredIDs = append(restoredIDs, p.ID)
 	}
 	touchPolicyUsage(restoredIDs...) // 恢复使文件回到盘根，用量增加
@@ -1294,18 +1276,33 @@ func (h *SiteHandler) RecyclePurge(c *gin.Context) {
 	}
 	var items []model.RecycleItem
 	q.Find(&items)
-	for _, item := range items {
-		trashPhys := filepath.Join(h.Fs.RecycleDir, fmt.Sprint(x.user.ID), item.TrashPath)
-		// 清空回收站 = 永久物理删除：移除副本记录并对账（最后一个副本消失时索引与数据随之释放）
-		fscore.HashPathGone(trashPhys)
-		_ = os.RemoveAll(trashPhys)
-		// 目录项的 Size 为删除前统计的递归总大小，与文件同样需要退款；
-		// 退款对象是文件属主（管理员代删他户文件时回到属主头上，而非删除者）
-		if item.Size > 0 {
-			model.DB.Model(&model.User{}).Where("id = ?", recycleRefundID(&item)).
-				UpdateColumn("used_bytes", quotaExpr(-item.Size))
+	for i := range items {
+		item := items[i]
+		if item.RemotePath != "" {
+			var p model.Policy
+			if err := model.DB.First(&p, item.PolicyID).Error; err != nil {
+				dto.Fail(c, 500, "清空回收站失败：存储策略不存在")
+				return
+			}
+			if h.Fs == nil {
+				dto.Fail(c, 500, "文件服务未初始化")
+				return
+			}
+			_, drv, rerr := h.Fs.Resolve(x.user, x.group, item.PolicyID)
+			if rerr != nil {
+				dto.Fail(c, 500, "清空回收站失败："+rerr.Error())
+				return
+			}
+			if derr := cloudTrashDelete(drv, item.RemotePath); derr != nil {
+				dto.Fail(c, 500, "清空回收站失败："+derr.Error())
+				return
+			}
 		}
-		model.DB.Delete(&item)
+		if err := fscore.PurgeRecycleItem(&item); err != nil {
+			dto.Fail(c, 500, "清空回收站失败："+err.Error())
+			return
+		}
+		refundRecycleQuota(&item, item.Size)
 	}
 	dto.OK(c, nil)
 }
@@ -1369,9 +1366,36 @@ func (h *SiteHandler) FileVersions(c *gin.Context) {
 		dto.Fail(c, 400, "参数错误")
 		return
 	}
+	vp, err := fscore.Clean(in.Path)
+	if err != nil {
+		dto.Fail(c, 400, err.Error())
+		return
+	}
+	var pol model.Policy
+	if err := model.DB.First(&pol, in.PolicyID).Error; err != nil || !policyUsable(x.user, x.group, &pol) {
+		dto.OK(c, []model.FileVersion{})
+		return
+	}
+	d, derr := h.Fs.DriverFor(&pol, x.user)
+	if derr != nil {
+		dto.OK(c, []model.FileVersion{})
+		return
+	}
+	md := fscore.MetaOf(d)
+	if md == nil {
+		dto.OK(c, []model.FileVersion{})
+		return
+	}
+	node, nerr := md.NodeAt(vp)
+	if nerr != nil || node == nil || node.IsDir {
+		dto.OK(c, []model.FileVersion{})
+		return
+	}
 	var versions []model.FileVersion
-	model.DB.Where("user_id=? AND policy_id=? AND path=?", x.user.ID, in.PolicyID, in.Path).
-		Order("version DESC").Find(&versions)
+	model.DB.Where("node_id = ? AND policy_id = ?", node.ID, in.PolicyID).Order("version DESC").Find(&versions)
+	for i := range versions {
+		versions[i].Path = vp
+	}
 	dto.OK(c, versions)
 }
 
@@ -1389,16 +1413,15 @@ func (h *SiteHandler) FileVersionRestore(c *gin.Context) {
 		dto.Fail(c, 400, "参数错误")
 		return
 	}
-	var ver model.FileVersion
-	if err := model.DB.Where("version=? AND path=? AND policy_id=? AND user_id=?", in.Version, in.Path, in.PolicyID, x.user.ID).First(&ver).Error; err != nil {
-		dto.Fail(c, 404, "版本不存在")
+	vp, err := fscore.Clean(in.Path)
+	if err != nil {
+		dto.Fail(c, 400, err.Error())
 		return
 	}
 	// B13 协作硬锁：版本还原会覆盖当前文件，编辑中拒绝
-	if vp, ok2 := cleanLockPath(in.Path); ok2 && rejectIfEditLocked(c, in.PolicyID, vp) {
+	if rejectIfEditLocked(c, in.PolicyID, vp) {
 		return
 	}
-	// 找到当前路径对应的策略
 	var pol model.Policy
 	if err := model.DB.First(&pol, in.PolicyID).Error; err != nil {
 		dto.Fail(c, 400, "策略不存在")
@@ -1417,61 +1440,28 @@ func (h *SiteHandler) FileVersionRestore(c *gin.Context) {
 		dto.Fail(c, 500, "驱动错误")
 		return
 	}
-	ld := fscore.LocalRoot(d, in.Path)
-	if ld == nil {
-		dto.Fail(c, 400, "仅本地存储支持版本恢复")
+	md := fscore.MetaOf(d)
+	if md == nil {
+		dto.Fail(c, 400, "仅本地对象存储支持版本恢复")
 		return
 	}
-	physTarget, err := ld.Physical(in.Path)
-	if err != nil {
-		dto.Fail(c, 400, "路径错误")
+	node, err := md.NodeAt(vp)
+	if err != nil || node == nil || node.IsDir {
+		dto.Fail(c, 404, "文件不存在")
 		return
 	}
-	// 备份当前文件为新版本
-	fscore.SaveVersion(in.PolicyID, x.user.ID, in.Path, physTarget)
-	// 恢复指定版本
-	if ver.PhysicalPath == "" {
-		dto.Fail(c, 500, "版本物理路径缺失")
+	var ver model.FileVersion
+	if err := model.DB.Where("node_id = ? AND policy_id = ? AND version = ?", node.ID, pol.ID, in.Version).First(&ver).Error; err != nil {
+		dto.Fail(c, 404, "版本不存在")
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(physTarget), 0o755); err != nil {
-		dto.Fail(c, 500, "目录创建失败")
+	if err := md.RestoreVersionAt(vp, ver.BlobHash, ver.Size, x.user.ID); err != nil {
+		dto.Fail(c, 400, "恢复失败："+err.Error())
 		return
 	}
-	// 优先硬链接（借鉴 Cloudreve「副本 = 引用共享」）：与版本原件共享 inode，零磁盘重复。
-	// 安全前提：系统内任何覆盖都会先 SaveVersion 把当前文件改名归档（目录项替换），
-	// 且 CreateFile 已改为 rename-in 原子替换——不存在就地截断写，链接不会被就地改坏。
-	if err := os.Link(ver.PhysicalPath, physTarget); err != nil {
-		if t1, e1 := os.Stat(ver.PhysicalPath); e1 == nil {
-			if t2, e2 := os.Stat(physTarget); e2 == nil && os.SameFile(t1, t2) {
-				// 极端情形（归档改名失败）目标已与版本原件同 inode：内容已在位，补登记即可
-				fscore.HashPathCopied(ver.PhysicalPath, physTarget)
-				dto.OK(c, gin.H{"version": ver.Version, "path": in.Path})
-				return
-			}
-		}
-		// 链接失败（跨设备等）回退字节拷贝
-		src, err := os.Open(ver.PhysicalPath)
-		if err != nil {
-			dto.Fail(c, 500, "源文件已丢失")
-			return
-		}
-		defer src.Close()
-		dst, err := os.Create(physTarget)
-		if err != nil {
-			dto.Fail(c, 500, "目标创建失败")
-			return
-		}
-		defer dst.Close()
-		if _, err := io.Copy(dst, src); err != nil {
-			dto.Fail(c, 500, "恢复失败："+err.Error())
-			return
-		}
-	}
-	// 版本恢复产生新物理副本：登记之（版本原件仍是另一份存活副本）
-	fscore.HashPathCopied(ver.PhysicalPath, physTarget)
-	emitFileEvent(middleware.CurrentUser(c), "file.restore", in.PolicyID, in.Path, webhookBase(in.Path), map[string]interface{}{"version": ver.Version})
-	dto.OK(c, gin.H{"version": ver.Version, "path": in.Path})
+	touchPolicyUsage(pol.ID)
+	emitFileEvent(middleware.CurrentUser(c), "file.restore", in.PolicyID, vp, webhookBase(vp), map[string]interface{}{"version": ver.Version})
+	dto.OK(c, gin.H{"version": ver.Version, "path": vp})
 }
 
 // FileVersionDownload 下载指定历史版本
@@ -1486,22 +1476,43 @@ func (h *SiteHandler) FileVersionDownload(c *gin.Context) {
 		dto.Fail(c, 400, "参数错误")
 		return
 	}
-	var ver model.FileVersion
-	if err := model.DB.Where("version=? AND path=? AND policy_id=? AND user_id=?", in.Version, in.Path, in.PolicyID, x.user.ID).First(&ver).Error; err != nil {
+	vp, err := fscore.Clean(in.Path)
+	if err != nil {
+		dto.Fail(c, 400, err.Error())
+		return
+	}
+	var pol model.Policy
+	if err := model.DB.First(&pol, in.PolicyID).Error; err != nil || !policyUsable(x.user, x.group, &pol) {
 		dto.Fail(c, 404, "版本不存在")
 		return
 	}
-	if ver.PhysicalPath == "" {
-		dto.Fail(c, 500, "版本物理路径缺失")
+	d, derr := h.Fs.DriverFor(&pol, x.user)
+	if derr != nil {
+		dto.Fail(c, 404, "版本不存在")
 		return
 	}
-	f, err := os.Open(ver.PhysicalPath)
+	md := fscore.MetaOf(d)
+	if md == nil {
+		dto.Fail(c, 400, "版本下载仅支持本地对象存储")
+		return
+	}
+	node, nerr := md.NodeAt(vp)
+	if nerr != nil || node == nil || node.IsDir {
+		dto.Fail(c, 404, "版本不存在")
+		return
+	}
+	var ver model.FileVersion
+	if err := model.DB.Where("node_id = ? AND policy_id = ? AND version = ?", node.ID, pol.ID, in.Version).First(&ver).Error; err != nil {
+		dto.Fail(c, 404, "版本不存在")
+		return
+	}
+	f, err := fscore.OpenBlob(pol.RootPath, ver.BlobHash)
 	if err != nil {
 		dto.Fail(c, 404, "版本文件已丢失")
 		return
 	}
 	defer f.Close()
-	name := baseOf(in.Path)
+	name := baseOf(vp)
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename*=UTF-8''%s`, urlEscape(name)))
 	rc := wrapThrottle(f, x.group.DownloadSpeedKB)
 	http.ServeContent(c.Writer, c.Request, name, ver.CreatedAt, rc)
