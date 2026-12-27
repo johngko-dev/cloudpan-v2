@@ -51,7 +51,7 @@ var Manifest = []Def{
 	// 未知 key 默认放行，导致它们永远无法在应用中心关闭（静默失效的门控）。
 	// DefaultEnabled:true 保持现行为不变，此后管理端可单独停用。
 	// 构建期 check-app-registry.mjs 三方对账（APPS↔LOADERS、AppGate↔manifest、feature↔manifest）防再漂移。
-	{Key: "totp", Name: "两步验证", Icon: "admin", Desc: "TOTP 动态口令二次登录验证", Version: "1.0", DefaultEnabled: true},
+	{Key: "totp", Name: "两步验证", Icon: "admin", Desc: "TOTP 动态口令 / 邮箱验证码二次登录验证", Version: "1.0", DefaultEnabled: true},
 	{Key: "push", Name: "浏览器推送", Icon: "bell", Desc: "系统级推送通知订阅（Web Push，站内通知的补充通道）", Version: "1.0", DefaultEnabled: true},
 	{Key: "preview", Name: "预览边车", Icon: "image", Desc: "客户端生成的视频缩略图轴/音频波形预览数据上传（加速媒体预览）", Version: "1.0", DefaultEnabled: true},
 	{Key: "ocr", Name: "图片文字识别", Icon: "search", Desc: "浏览器端 OCR 识别结果上传，图片内容可全文搜索", Version: "1.0", DefaultEnabled: true},

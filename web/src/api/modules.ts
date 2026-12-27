@@ -4,6 +4,9 @@ export interface User {
   role: string; groupId: number; usedBytes: number
   appPerms?: Record<string, boolean> // 个人应用权限覆盖（键缺失=跟随用户组）
   totpEnabled?: boolean // A3 两步验证绑定状态
+  email?: string // 规范化后的绑定邮箱（未绑定时不返回）
+  emailVerified?: boolean // 邮箱是否已验证（注册邮箱激活或已登录状态下验证）
+  email2faEnabled?: boolean // 邮箱验证码二次认证开关
 }
 export interface GroupPolicyQuota { policyId: number; mode: 'default' | 'unlimited' | 'limited'; bytes: number }
 export interface UserGroup {
@@ -181,15 +184,20 @@ export interface LoginResult {
   token?: string; refreshToken?: string; user?: User; isGuest?: boolean
   // 口令已通过但账号启用了两步验证：无 token，需带 totp 码重发（见 shell/usePasswordLogin.ts）
   needTotp?: boolean
+  // 口令已通过但账号启用了邮箱验证码二次认证：无 token，需带 emailCode 重发
+  needEmailCode?: boolean; maskedEmail?: string; retryAfter?: number
 }
 
 export const authApi = {
   // isGuest：是否游客共享账号（系统托管身份，前端据此隐藏账号自管理入口；后端另有 GuestReadOnly 兜底）
-  login: (username: string, password: string, totp?: string) => post<LoginResult>('/auth/login', { username, password, totp }),
+  login: (username: string, password: string, extra?: { totp?: string; emailCode?: string }) =>
+    post<LoginResult>('/auth/login', { username, password, ...(extra || {}) }),
   // 游客登录：登录页「游客登录」入口，无需凭据（后端为共享游客账号签发 24h 令牌）
   guest: () => post<{ token: string; refreshToken: string; user: User; isGuest: boolean }>('/auth/guest', {}),
-  register: (username: string, password: string, nickname: string, inviteCode: string) =>
-    post<{ token: string; refreshToken: string; user: User; isGuest: boolean }>('/auth/register', { username, password, nickname, inviteCode }),
+  register: (username: string, password: string, nickname: string, inviteCode: string, email?: string, emailCode?: string) =>
+    post<{ token: string; refreshToken: string; user: User; isGuest: boolean }>('/auth/register', { username, password, nickname, inviteCode, ...(email ? { email, emailCode } : {}) }),
+  registerSendCode: (username: string, email: string) =>
+    post<{ sent: boolean; retryAfter: number; expiresIn: number }>('/auth/register/send-code', { username, email }),
   me: () => get<{ user: User; group: UserGroup; isGuest: boolean; quotaBytes: number; quotaLimited: boolean }>('/auth/me'),
   updateMe: (d: MeUpdateIn) => put<User>('/users/me', d),
   changePassword: (old_: string, new_: string) => put('/users/me/password', { old: old_, new: new_ }),
@@ -204,6 +212,19 @@ export const totpApi = {
   enable: (code: string) => post<{ recoveryCodes: string[]; token: string; refreshToken: string }>('/me/totp/enable', { code }),
   disable: (code: string) => post('/me/totp/disable', { code }),
   regen: (code: string) => post<{ recoveryCodes: string[] }>('/me/totp/recovery-regen', { code })
+}
+
+export interface EmailStatus {
+  email: string; verified: boolean; enabled: boolean; totpEnabled: boolean
+  siteAllows2FA: boolean; smtpReady: boolean
+}
+// 账号邮箱绑定与邮箱验证码二次认证（与 TOTP 互斥，二者择一）
+export const emailApi = {
+  status: () => get<EmailStatus>('/me/email'),
+  sendBindCode: (email: string) => post<{ sent: boolean; retryAfter: number; expiresIn: number }>('/me/email/send-code', { email }),
+  verifyBind: (email: string, code: string) => post<{ email: string; verified: boolean; enabled: boolean; totpEnabled: boolean }>('/me/email/verify', { email, code }),
+  enable2FA: () => post<{ enabled: boolean; token?: string; refreshToken?: string }>('/me/email-2fa/enable', {}),
+  disable2FA: (password: string) => post<{ enabled: boolean }>('/me/email-2fa/disable', { password })
 }
 
 // C1 S3 兼容网关：每用户一组 SigV4 凭据；明文 secret 只在创建/轮换响应里出现一次
@@ -234,7 +255,7 @@ export const clipApi = {
 }
 
 export const siteApi = {
-  publicInfo: () => get<{ siteName: string; registerOpen: boolean; needInviteCode: boolean; officeConfigured: boolean; announcement: string; guestLogin: boolean; theme: string; demoShare: string; standaloneApps: boolean; totpEnforce?: boolean; s3Enabled?: boolean; wallpaperCatalog: { name: string; url: string }[]; brandLogo?: string; edition?: string; version?: string }>('/site/public')
+  publicInfo: () => get<{ siteName: string; registerOpen: boolean; needInviteCode: boolean; officeConfigured: boolean; announcement: string; guestLogin: boolean; theme: string; demoShare: string; standaloneApps: boolean; totpEnforce?: boolean; s3Enabled?: boolean; registerEmailVerify?: boolean; email2faEnabled?: boolean; smtpReady?: boolean; wallpaperCatalog: { name: string; url: string }[]; brandLogo?: string; edition?: string; version?: string }>('/site/public')
 }
 
 // 在线 Office：实时协作「正在编辑」状态
@@ -538,6 +559,7 @@ export interface AdminSystem {
 export interface AdminUser {
   id: number; username: string; nickname: string; avatar: number; role: string
   groupId: number; disabled: boolean; quotaMB: number; usedBytes: number
+  email?: string; emailVerified?: boolean; email2faEnabled?: boolean
   appPerms: Record<string, boolean>; createdAt: string; lastLoginAt: string | null
 }
 /** 通知记录行（GET /admin/notifications；audience=user 仅接收者本人 / admin 管理员专属） */
@@ -603,6 +625,7 @@ export const adminApi = {
   policyDelete: (id: number) => del(`/admin/policies/${id}`),
   settings: () => get<AdminSettingsView>('/admin/settings'),
   settingsSet: (d: Record<string, string>) => put<AdminSettingsView>('/admin/settings', d),
+  smtpTest: (to: string) => post<{ sent: boolean; to: string; message: string }>('/admin/settings/smtp/test', to ? { to } : {}),
   logs: (page = 1, size = 20, keyword = '') => get<PageOut<AuditItem>>(`/admin/logs?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}`),
   logsExport: (keyword = '') => `/api/admin/logs/export?keyword=${encodeURIComponent(keyword)}&t=${getToken()}`,
   notifications: (page = 1, size = 20, keyword = '', clearedOnly = false, audience = '') =>

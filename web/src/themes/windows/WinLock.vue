@@ -27,7 +27,7 @@
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useSession } from '../../stores/session'
 import { wallpaperClass } from '../../assets/wallpapers'
-import { authApi } from '../../api/modules'
+import { loginWithSecondFactor } from '../../shell/usePasswordLogin'
 
 const emit = defineEmits<{ (e: 'unlock'): void }>()
 const session = useSession()
@@ -55,7 +55,8 @@ onBeforeUnmount(() => clearInterval(timer))
 async function unlock() {
   if (!pwd.value) return
   try {
-    await authApi.login(session.user!.username, pwd.value)
+    const r = await loginWithSecondFactor(session.user!.username, pwd.value)
+    if (!r.token) throw new Error('登录未完成')
     wrong.value = false
     pwd.value = ''
     emit('unlock')

@@ -7,11 +7,15 @@
   <div v-if="listTruncNote" class="ac-note" style="padding: 6px 10px; margin-bottom: 8px; font-size: 12px; color: var(--text-3)">{{ listTruncNote }}</div>
   <div class="ac-card" style="padding: 4px 0">
     <table class="ac-table">
-      <thead><tr><th>用户名</th><th>昵称</th><th>角色</th><th>用户组</th><th>配额</th><th>用量</th><th>状态</th><th style="width: 380px">操作</th></tr></thead>
+      <thead><tr><th>用户名</th><th>昵称</th><th>邮箱</th><th>角色</th><th>用户组</th><th>配额</th><th>用量</th><th>状态</th><th style="width: 380px">操作</th></tr></thead>
       <tbody>
         <tr v-for="u in users" :key="u.id">
           <td class="ac-strong">{{ u.username }}</td>
           <td>{{ u.nickname }}</td>
+          <td>
+            <template v-if="u.email">{{ u.email }}<span v-if="u.email2faEnabled" class="ac-tag" style="margin-left: 6px">邮箱 2FA</span></template>
+            <span v-else style="color: var(--text-3)">—</span>
+          </td>
           <td><span class="ac-tag" :class="{ admin: u.role === 'admin' }">{{ u.role === 'admin' ? '管理员' : '用户' }}</span></td>
           <td>{{ groupName(u.groupId) }}</td>
           <td>{{ userQuotaText(u) }}</td>

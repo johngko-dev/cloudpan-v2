@@ -2,14 +2,10 @@ package handler
 
 import (
 	"bytes"
-	"crypto/tls"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
-	"net/smtp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -241,83 +237,6 @@ func sendWebhook(ss map[string]string, p outboundPayload) {
 	if resp.StatusCode >= 400 {
 		log.Printf("[notify] webhook 外发返回 HTTP %d", resp.StatusCode)
 	}
-}
-
-// sendNotifyEmail 通过 SMTP 外发邮件：465 走隐式 TLS，其余走 smtp.SendMail（自动 STARTTLS）
-func sendNotifyEmail(ss map[string]string, p outboundPayload) {
-	host := strings.TrimSpace(ss["notify_email_host"])
-	port := strings.TrimSpace(ss["notify_email_port"])
-	user := strings.TrimSpace(ss["notify_email_user"])
-	pass := openSecret(ss["notify_email_pass"]) // 兼容历史明文（openSecret 无前缀原样返回）
-	toRaw := strings.TrimSpace(ss["notify_email_to"])
-	if host == "" || user == "" || toRaw == "" {
-		return
-	}
-	if port == "" {
-		port = "587"
-	}
-	from := strings.TrimSpace(ss["notify_email_from"])
-	if from == "" {
-		from = user
-	}
-	var tos []string
-	for _, t := range strings.Split(toRaw, ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			tos = append(tos, t)
-		}
-	}
-	if len(tos) == 0 {
-		return
-	}
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n%s",
-		from, strings.Join(tos, ", "),
-		base64.StdEncoding.EncodeToString([]byte("=?UTF-8?B?"+base64.StdEncoding.EncodeToString([]byte("[CloudPan] "+p.Title))+"?=")),
-		base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("用户: %s\n类型: %s\n时间: %s\n\n%s\n", p.Username, p.Type, p.At, p.Content))))
-	addr := net.JoinHostPort(host, port)
-	if port == "465" {
-		if err := smtpSendImplicitTLS(addr, user, pass, from, tos, msg); err != nil {
-			log.Printf("[notify] 邮件外发失败: %v", err)
-		}
-		return
-	}
-	auth := smtp.PlainAuth("", user, pass, host)
-	if err := smtp.SendMail(addr, auth, from, tos, []byte(msg)); err != nil {
-		log.Printf("[notify] 邮件外发失败: %v", err)
-	}
-}
-
-// smtpSendImplicitTLS 465 端口隐式 TLS 发送
-func smtpSendImplicitTLS(addr, user, pass, from string, tos []string, msg string) error {
-	host := strings.SplitN(addr, ":", 2)[0]
-	conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: host})
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	c, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if err := c.Auth(smtp.PlainAuth("", user, pass, host)); err != nil {
-		return err
-	}
-	if err := c.Mail(from); err != nil {
-		return err
-	}
-	for _, t := range tos {
-		if err := c.Rcpt(t); err != nil {
-			return err
-		}
-	}
-	w, err := c.Data()
-	if err != nil {
-		return err
-	}
-	if _, err := w.Write([]byte(msg)); err != nil {
-		return err
-	}
-	return c.Close()
 }
 
 func truncateRunes(s string, n int) string {

@@ -9,7 +9,8 @@ export function buildSettingsPayload(
   values: Record<string, string>,
   secretClear: Record<string, boolean>,
 ): Record<string, string> {
-  const payload: Record<string, string> = { ...values }
+  const payload: Record<string, string> = {}
+  for (const [k, v] of Object.entries(values)) payload[k] = v == null ? '' : String(v)
   for (const k of SECRET_SETTING_KEYS) {
     const raw = (values[k] || '').trim()
     if (secretClear[k]) payload[k] = ''

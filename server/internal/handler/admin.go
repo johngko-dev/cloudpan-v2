@@ -83,7 +83,7 @@ func (h *AdminHandler) UserList(c *gin.Context) {
 	offset, limit := in.Normalize()
 	q := model.DB.Model(&model.User{})
 	if in.Keyword != "" {
-		q = q.Where("username LIKE ? OR nickname LIKE ?", "%"+in.Keyword+"%", "%"+in.Keyword+"%")
+		q = q.Where("username LIKE ? OR nickname LIKE ? OR email LIKE ?", "%"+in.Keyword+"%", "%"+in.Keyword+"%", "%"+in.Keyword+"%")
 	}
 	var total int64
 	q.Count(&total)
@@ -668,6 +668,7 @@ type AdminSettingsView struct {
 var siteSettingKeys = map[string]bool{
 	"site_name": true, "announcement": true, "site_theme": true, "public_url": true,
 	"register_open": true, "register_invite_code": true, "guest_login": true,
+	"register_email_verify": true, "email_2fa_enabled": true,
 	"demo_share": true, "standalone_apps": true, "wallpaper_catalog": true, "brand_logo": true,
 	"video_transcode": true, "webdav_enabled": true, "totp_enforce": true, "s3_enabled": true,
 	"notify_webhook_url":   true,
@@ -715,6 +716,23 @@ func (h *AdminHandler) SettingsSet(c *gin.Context) {
 			dto.Fail(c, 400, "不支持的设置项: "+k)
 			return
 		}
+	}
+	// 开启依赖邮件的功能前先做整批预检（包含同批提交的 SMTP 授权码），避免开关已开但无法发信。
+	prospective := GetSiteSettings()
+	for k, v := range in {
+		if siteSettingSecretKeys[k] {
+			if v == "" {
+				prospective[k] = ""
+			} else {
+				prospective[k] = v
+			}
+		} else {
+			prospective[k] = v
+		}
+	}
+	if (prospective["register_email_verify"] == "true" || prospective["email_2fa_enabled"] == "true") && !smtpConfigured(prospective) {
+		dto.Fail(c, 400, "开启邮箱验证注册或邮箱二次认证前，请先填写并保存完整的 SMTP 服务器、账号和授权码")
+		return
 	}
 	for k, v := range in {
 		if siteSettingSecretKeys[k] {

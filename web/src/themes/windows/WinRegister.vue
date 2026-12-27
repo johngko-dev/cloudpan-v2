@@ -7,6 +7,13 @@
       <input class="w12-login-pwd" style="margin-bottom: 8px" placeholder="用户名（2-32位）" v-model="reg.username" @keyup.enter="focusNext(0)" />
       <input class="w12-login-pwd" style="margin-bottom: 8px" type="password" placeholder="密码（至少6位）" v-model="reg.password" @keyup.enter="focusNext(1)" />
       <input class="w12-login-pwd" style="margin-bottom: 8px" placeholder="昵称（可选）" v-model="reg.nickname" @keyup.enter="focusNext(2)" />
+      <template v-if="session.site.registerEmailVerify">
+        <input class="w12-login-pwd" style="margin-bottom: 8px" type="email" autocomplete="email" placeholder="邮箱（用于注册激活）" v-model="reg.email" />
+        <div style="display: flex; gap: 6px; width: 100%; margin-bottom: 8px">
+          <input class="w12-login-pwd" style="margin-bottom: 0; flex: 1; min-width: 0" inputmode="numeric" maxlength="6" placeholder="6 位邮箱验证码" v-model="reg.emailCode" @keyup.enter="doReg" />
+          <button class="w12-login-btn" style="width: 96px; margin: 0; padding: 0 8px; font-size: 12px" :disabled="codeSending || codeCooldown > 0" @click="sendEmailCode(reg.username, reg.email)">{{ codeSending ? '发送中…' : codeCooldown > 0 ? `${codeCooldown}s` : '发送验证码' }}</button>
+        </div>
+      </template>
       <input v-if="session.site.needInviteCode" class="w12-login-pwd" style="margin-bottom: 8px" placeholder="邀请码" v-model="reg.inviteCode" @keyup.enter="doReg" />
       <div class="w12-login-err">{{ errMsg }}</div>
       <button class="w12-login-btn" style="width: 130px" @click="doReg">注册并登录</button>
@@ -23,10 +30,12 @@ import { useSession } from '../../stores/session'
 import { wallpaperClass } from '../../assets/wallpapers'
 import { authApi } from '../../api/modules'
 import { setToken } from '../../api/http'
+import { useEmailRegisterCode } from '../../shell/useEmailRegisterCode'
 
 const session = useSession()
-const reg = reactive({ username: '', password: '', nickname: '', inviteCode: '' })
+const reg = reactive({ username: '', password: '', nickname: '', inviteCode: '', email: '', emailCode: '' })
 const errMsg = ref('')
+const { sending: codeSending, cooldown: codeCooldown, send: sendEmailCode } = useEmailRegisterCode(m => { errMsg.value = m })
 
 onMounted(() => session.loadSite())
 
@@ -37,8 +46,12 @@ function focusNext(i: number) {
 
 async function doReg() {
   errMsg.value = ''
+  if (session.site.registerEmailVerify) {
+    if (!reg.email.trim()) { errMsg.value = '请填写邮箱地址'; return }
+    if (!/^\d{6}$/.test(reg.emailCode.trim())) { errMsg.value = '请填写 6 位邮箱验证码'; return }
+  }
   try {
-    const d = await authApi.register(reg.username, reg.password, reg.nickname, reg.inviteCode)
+    const d = await authApi.register(reg.username, reg.password, reg.nickname, reg.inviteCode, reg.email.trim(), reg.emailCode.trim())
     setToken(d.token, d.refreshToken)
     await session.loadMe()
     location.hash = '#/desktop'

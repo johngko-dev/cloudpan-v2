@@ -42,6 +42,10 @@
       <div class="ac-set-lbl"><b>邀请码</b><span>开启注册时可要求邀请码（留空则不需要）</span></div>
       <input class="input" v-model="settings.register_invite_code" style="width: 260px" />
     </div>
+    <div class="ac-set-row">
+      <div class="ac-set-lbl"><b>注册邮箱验证码激活</b><span>开启后注册必须填写邮箱并输入 6 位邮箱验证码，验证通过才能创建账号；需先配置并测试可用 SMTP</span></div>
+      <label class="ac-switch"><input type="checkbox" :checked="settings.register_email_verify === 'true'" @change="settings.register_email_verify = ($event.target as HTMLInputElement).checked ? 'true' : 'false'" /><span class="ac-slider"></span></label>
+    </div>
     <div class="ac-set-sep"></div>
     <div class="ac-set-title">登录</div>
     <div class="ac-set-row">
@@ -61,8 +65,12 @@
     <div class="ac-set-sep"></div>
     <div class="ac-set-title">两步验证（TOTP）</div>
     <div class="ac-set-row">
-      <div class="ac-set-lbl"><b>全站强制两步验证</b><span>开启后：未绑定 TOTP 的用户被挡住全部写操作（仅可查看/下载），需先到「设置 → 账号」扫码绑定；管理员同样适用。已有恢复码兜底，不会永久锁死</span></div>
+      <div class="ac-set-lbl"><b>全站强制两步验证</b><span>开启后：未绑定 TOTP 或未开启邮箱验证码二次认证的用户被挡住全部写操作（仅可查看/下载），需先到「设置 → 账号」完成任一方式绑定；管理员同样适用。已有恢复码/邮箱验证码兜底，不会永久锁死</span></div>
       <label class="ac-switch"><input type="checkbox" :checked="settings.totp_enforce === 'true'" @change="settings.totp_enforce = ($event.target as HTMLInputElement).checked ? 'true' : 'false'" /><span class="ac-slider"></span></label>
+    </div>
+    <div class="ac-set-row">
+      <div class="ac-set-lbl"><b>邮箱验证码二次认证登录</b><span>开启后，用户可在「设置 → 账号」验证邮箱并启用邮箱 2FA；登录密码通过后会再发送 6 位邮箱验证码。与 TOTP 互斥，需先配置并测试可用 SMTP</span></div>
+      <label class="ac-switch"><input type="checkbox" :checked="settings.email_2fa_enabled === 'true'" @change="settings.email_2fa_enabled = ($event.target as HTMLInputElement).checked ? 'true' : 'false'" /><span class="ac-slider"></span></label>
     </div>
     <div class="ac-set-sep"></div>
     <div class="ac-set-title">S3 兼容网关</div>
@@ -91,7 +99,7 @@
       <div class="ac-set-lbl"><b>SMTP 服务器</b><span>主机与端口（支持 STARTTLS）</span></div>
       <div style="display: flex; gap: 8px">
         <input class="input" v-model="settings.notify_email_host" style="width: 220px" placeholder="smtp.example.com" />
-        <input class="input" type="number" v-model="settings.notify_email_port" style="width: 90px" placeholder="465/587" />
+        <input class="input" inputmode="numeric" v-model="settings.notify_email_port" style="width: 90px" placeholder="465/587" />
       </div>
     </div>
     <div class="ac-set-row">
@@ -115,10 +123,18 @@
       </div>
     </div>
     <div class="ac-set-row">
-      <div class="ac-set-lbl"><b>发件 / 收件人</b><span>收件人可用逗号分隔多个</span></div>
+      <div class="ac-set-lbl"><b>发件 / 收件人</b><span>发件人留空 = 同账号；通知收件人可用逗号分隔多个。同一套 SMTP 同时用于通知、注册激活和邮箱二次认证验证码</span></div>
       <div style="display: flex; gap: 8px">
         <input class="input" v-model="settings.notify_email_from" style="width: 220px" placeholder="留空 = 同账号" />
         <input class="input" v-model="settings.notify_email_to" style="width: 220px" placeholder="admin@example.com" />
+      </div>
+    </div>
+    <div class="ac-set-row">
+      <div class="ac-set-lbl"><b>测试 SMTP 发信</b><span>会先保存当前设置，再真实发送一封测试邮件；收件人留空则发给通知收件人或首个配置了邮箱的管理员</span></div>
+      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+        <input class="input" v-model="smtpTestTo" style="width: 240px" placeholder="测试收件邮箱（可留空）" />
+        <button class="mini-btn" @click="smtpSendTest" :disabled="smtpTesting">{{ smtpTesting ? '发送中…' : '保存并发测试邮件' }}</button>
+        <span v-if="smtpTestResult" :style="{ fontSize: '12px', color: smtpTestError ? '#d9534f' : '#2e9e5b', maxWidth: '420px' }">{{ smtpTestResult }}</span>
       </div>
     </div>
     <button class="btn primary" style="margin-top: 18px" @click="saveSettings"><AppIcon name="check" :size="15" />保存全部设置</button>
@@ -129,6 +145,7 @@
 import AppIcon from '../../components/AppIcon.vue'
 import {
   settings, settingsSecrets, settingsSecretClear, toggleSecretClear, onSecretInput,
-  tcProbing, tcInfo, saveSettings, probeTranscode
+  tcProbing, tcInfo, saveSettings, probeTranscode,
+  smtpTesting, smtpTestTo, smtpTestResult, smtpTestError, smtpSendTest
 } from './state'
 </script>

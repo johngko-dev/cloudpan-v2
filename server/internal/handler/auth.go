@@ -129,9 +129,10 @@ func loginFail(key string) {
 
 func (h *AuthHandler) Login(c *gin.Context) {
 	var in struct {
-		Username string `json:"username" binding:"required"`
-		Password string `json:"password" binding:"required"`
-		Totp     string `json:"totp"`
+		Username  string `json:"username" binding:"required"`
+		Password  string `json:"password" binding:"required"`
+		Totp      string `json:"totp"`
+		EmailCode string `json:"emailCode"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		dto.Fail(c, 400, "参数错误")
@@ -178,6 +179,34 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		if !totpVerify(&u, in.Totp) {
 			loginFail(lockKey)
 			dto.Fail(c, 4001, "用户名或密码错误")
+			return
+		}
+	}
+	// 邮箱验证码二次认证：口令通过后向已验证邮箱发送 6 位码；无 token 返回 needEmailCode。
+	// 与 TOTP 互斥（开启时已限制），TOTP 判定在前以兼容存量账号。
+	if !u.TOTPEnabled && u.Email2FAEnabled && u.EmailVerified && u.Email != nil {
+		email := *u.Email
+		if strings.TrimSpace(in.EmailCode) == "" {
+			ss := GetSiteSettings()
+			if !smtpConfigured(ss) {
+				dto.Fail(c, 503, "邮箱二次验证的邮件服务未配置，请联系管理员")
+				return
+			}
+			retry, err := issueEmailCode(ss, &u.ID, u.Username, email, emailCodePurposeLogin2FA, c.ClientIP())
+			if err == errEmailSendRateLimited {
+				dto.Fail(c, 429, err.Error())
+				return
+			}
+			if err != nil {
+				dto.Fail(c, 502, "验证码邮件发送失败，请稍后重试")
+				return
+			}
+			dto.OK(c, gin.H{"needEmailCode": true, "maskedEmail": maskEmail(email), "retryAfter": retry})
+			return
+		}
+		if ok, msg := verifyEmailCode(&u.ID, u.Username, email, emailCodePurposeLogin2FA, in.EmailCode); !ok {
+			loginFail(lockKey)
+			dto.Fail(c, 4007, msg)
 			return
 		}
 	}
@@ -325,6 +354,8 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		Password   string `json:"password" binding:"required,min=6,max=64"`
 		Nickname   string `json:"nickname"`
 		InviteCode string `json:"inviteCode"`
+		Email      string `json:"email"`
+		EmailCode  string `json:"emailCode"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		dto.Fail(c, 400, "参数错误：用户名 2-32 位，密码至少 6 位")
@@ -349,6 +380,28 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		dto.Fail(c, 4005, "用户名已存在")
 		return
 	}
+	var verifiedEmail string
+	if settings["register_email_verify"] == "true" {
+		if !smtpConfigured(settings) {
+			dto.Fail(c, 503, "邮件服务尚未配置，请联系管理员")
+			return
+		}
+		email, ok := normalizeEmail(in.Email)
+		if !ok {
+			dto.Fail(c, 400, "邮箱格式不正确")
+			return
+		}
+		model.DB.Model(&model.User{}).Where("email = ?", email).Count(&n)
+		if n > 0 {
+			dto.Fail(c, 4009, "该邮箱已被注册")
+			return
+		}
+		if okCode, msg := verifyEmailCode(nil, in.Username, email, emailCodePurposeRegister, in.EmailCode); !okCode {
+			dto.Fail(c, 400, msg)
+			return
+		}
+		verifiedEmail = email
+	}
 	var g model.UserGroup
 	if err := model.DB.Where("is_default = ?", true).First(&g).Error; err != nil {
 		dto.Fail(c, 500, "默认用户组缺失")
@@ -359,6 +412,10 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		nickname = in.Username
 	}
 	u := model.User{Username: in.Username, PasswordHash: hashPassword(in.Password), Nickname: nickname, Role: "user", GroupID: g.ID}
+	if verifiedEmail != "" {
+		u.Email = &verifiedEmail
+		u.EmailVerified = true
+	}
 	if err := model.DB.Create(&u).Error; err != nil {
 		dto.Fail(c, 500, "注册失败")
 		return

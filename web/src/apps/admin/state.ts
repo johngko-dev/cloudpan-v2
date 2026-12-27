@@ -712,6 +712,24 @@ export async function probeTranscode() {
   } catch (e: any) { tcInfo.value = '检测失败: ' + (e.message || e) }
   finally { tcProbing.value = false }
 }
+export const smtpTesting = ref(false)
+export const smtpTestTo = ref('')
+export const smtpTestResult = ref('')
+export const smtpTestError = ref(false)
+export async function smtpSendTest() {
+  smtpTesting.value = true; smtpTestResult.value = ''; smtpTestError.value = false
+  try {
+    // 先保存当前编辑中的 SMTP 配置再测试，避免“填了但没保存”导致测到旧配置
+    const payload = buildSettingsPayload(settings.value, settingsSecretClear.value)
+    const view = await adminApi.settingsSet(payload)
+    applySettingsView(view)
+    const r = await adminApi.smtpTest(smtpTestTo.value.trim())
+    smtpTestResult.value = r.message || '测试邮件已发送'
+  } catch (e: any) {
+    smtpTestError.value = true
+    smtpTestResult.value = e.message || '测试邮件发送失败'
+  } finally { smtpTesting.value = false }
+}
 export async function saveSettings() {
   try {
     const payload = buildSettingsPayload(settings.value, settingsSecretClear.value)

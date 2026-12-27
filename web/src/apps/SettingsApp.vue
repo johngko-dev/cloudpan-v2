@@ -124,6 +124,40 @@
               </div>
               <div v-else style="font-size: 12px; color: var(--text-3); margin-top: 6px">当前用户组未启用 WebDAV</div>
             </div>
+            <div v-if="emailInfo.siteAllows2FA || emailInfo.email || emailInfo.enabled" class="form-row" style="margin-top: 22px">
+              <label>邮箱验证码二次认证</label>
+              <template v-if="emailInfo.enabled">
+                <div style="font-size:12px; color:var(--text-3); max-width:620px">已启用：登录时密码之后还需输入发送到 <b>{{ emailInfo.email }}</b> 的 6 位邮箱验证码。</div>
+                <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center">
+                  <input class="input" type="password" autocomplete="current-password" v-model="emailDisablePwd" placeholder="当前登录密码" style="width:200px" />
+                  <button class="btn" @click="disableEmail2FA">关闭邮箱二次认证</button>
+                </div>
+              </template>
+              <template v-else-if="emailInfo.verified">
+                <div style="font-size:12px; color:var(--text-3); max-width:620px">已绑定并验证邮箱 <b>{{ emailInfo.email }}</b>。</div>
+                <div v-if="emailInfo.totpEnabled" style="font-size:12px; color:var(--text-3); margin-top:6px">当前已启用 TOTP，邮箱二次认证与 TOTP 互斥，如需切换请先关闭 TOTP。</div>
+                <div style="display:flex; gap:8px; margin-top:10px; align-items:center; flex-wrap:wrap">
+                  <button class="btn" :disabled="!emailInfo.siteAllows2FA || emailInfo.totpEnabled" @click="enableEmail2FA">开启邮箱二次认证</button>
+                  <span style="font-size:12px; color:var(--text-3)">开启后登录会向该邮箱发送一次性验证码；开启时其他设备登录会话会失效</span>
+                </div>
+              </template>
+              <template v-else>
+                <div style="font-size:12px; color:var(--text-3); max-width:620px; line-height:1.6">
+                  绑定并验证邮箱后，可开启邮箱验证码二次认证。验证码 10 分钟内有效，同一邮箱 60 秒内不重复发送。
+                </div>
+                <div v-if="!emailInfo.smtpReady" style="font-size:12px; color:#d9534f; margin-top:6px">管理员尚未配置 SMTP 邮件服务，暂时无法发送验证码。</div>
+                <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; align-items:center">
+                  <input class="input" type="email" autocomplete="email" v-model="emailBindAddr" placeholder="name@example.com" style="width:240px" />
+                  <button class="btn" :disabled="emailSending || emailCooldown > 0 || !emailInfo.smtpReady" @click="sendEmailBindCode">
+                    {{ emailSending ? '发送中…' : emailCooldown > 0 ? `${emailCooldown}s 后可重发` : '发送验证码' }}
+                  </button>
+                </div>
+                <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; align-items:center">
+                  <input class="input" inputmode="numeric" maxlength="6" v-model="emailBindCode" placeholder="6 位邮箱验证码" style="width:160px" />
+                  <button class="btn" :disabled="emailSending" @click="verifyEmailBind">验证并绑定</button>
+                </div>
+              </template>
+            </div>
             <div class="form-row" style="margin-top: 22px">
               <label>两步验证（TOTP 动态口令）</label>
               <template v-if="totp.enabled">
@@ -530,7 +564,7 @@ import { canUseOffline } from '../stores/apps'
 import { useTransfer, CHUNK_MB_OPTIONS, CONCURRENCY_MAX, CONFLICT_OPTIONS } from '../stores/transfer'
 import { wallpaperClass } from '../assets/wallpapers'
 import { availableThemes, resolveTheme } from '../themes/registry'
-import { fsApi, shareApi, authApi, userShareApi, auditApi, tokenApi, settingsApi, totpApi, s3Api, type AuditItem, type ApiTokenItem, webhookApi } from '../api/modules'
+import { fsApi, shareApi, authApi, userShareApi, auditApi, tokenApi, settingsApi, totpApi, emailApi, s3Api, type AuditItem, type ApiTokenItem, webhookApi } from '../api/modules'
 import { get as aget, post as apost, del as adel, setToken } from '../api/http'
 import { useToast, useUiDialog } from '../stores/dialog'
 import { copyText } from '../utils/clipboard'
@@ -646,7 +680,83 @@ async function removeToken(t: ApiTokenItem) {
     await loadTokens()
   } catch (e: any) { toast.error(e?.message || '撤销失败') }
 }
-watch(tab, v => { if (v === 'account' && !session.isGuest) { loadTokens(); loadTotp(); loadS3() } }, { immediate: true })
+watch(tab, v => { if (v === 'account' && !session.isGuest) { loadTokens(); loadTotp(); loadEmail(); loadS3() } }, { immediate: true })
+
+// ---- 邮箱绑定与邮箱验证码二次认证（与 TOTP 互斥）账号页签 ----
+const emailInfo = ref({ email: '', verified: false, enabled: false, totpEnabled: false, siteAllows2FA: false, smtpReady: false })
+const emailBindAddr = ref('')
+const emailBindCode = ref('')
+const emailSending = ref(false)
+const emailCooldown = ref(0)
+const emailDisablePwd = ref('')
+let emailCooldownTimer: number | undefined
+function startEmailCooldown(seconds: number) {
+  window.clearInterval(emailCooldownTimer)
+  emailCooldown.value = Math.max(0, Math.ceil(seconds || 0))
+  if (!emailCooldown.value) return
+  emailCooldownTimer = window.setInterval(() => {
+    emailCooldown.value = Math.max(0, emailCooldown.value - 1)
+    if (!emailCooldown.value) window.clearInterval(emailCooldownTimer)
+  }, 1000)
+}
+async function loadEmail() {
+  try {
+    const s = await emailApi.status()
+    emailInfo.value = { email: s.email || '', verified: !!s.verified, enabled: !!s.enabled, totpEnabled: !!s.totpEnabled, siteAllows2FA: !!s.siteAllows2FA, smtpReady: !!s.smtpReady }
+    if (s.email && !emailBindAddr.value) emailBindAddr.value = s.email
+  } catch { /* 游客/网络异常：保持原状 */ }
+}
+async function sendEmailBindCode() {
+  const addr = emailBindAddr.value.trim()
+  if (!addr) { toast.error('请输入邮箱地址'); return }
+  emailSending.value = true
+  try {
+    const r = await emailApi.sendBindCode(addr)
+    startEmailCooldown(r.retryAfter || 60)
+    toast.success('验证码已发送，请查收邮箱（未收到请检查垃圾邮件）')
+  } catch (e: any) { toast.error(e?.message || '发送验证码失败') }
+  finally { emailSending.value = false }
+}
+async function verifyEmailBind() {
+  const addr = emailBindAddr.value.trim()
+  const code = emailBindCode.value.trim()
+  if (!addr) { toast.error('请输入邮箱地址'); return }
+  if (!/^\d{6}$/.test(code)) { toast.error('请输入 6 位邮箱验证码'); return }
+  emailSending.value = true
+  try {
+    await emailApi.verifyBind(addr, code)
+    emailBindCode.value = ''
+    toast.success('邮箱绑定成功')
+    await loadEmail()
+    session.loadMe()
+  } catch (e: any) { toast.error(e?.message || '验证邮箱失败') }
+  finally { emailSending.value = false }
+}
+async function enableEmail2FA() {
+  emailSending.value = true
+  try {
+    const r = await emailApi.enable2FA()
+    if (r.token) setToken(r.token, r.refreshToken) // 安全状态变更踢旧会话，换发当前会话新令牌
+    toast.success('邮箱验证码二次认证已开启')
+    await loadEmail()
+    await loadTotp()
+    session.loadMe()
+  } catch (e: any) { toast.error(e?.message || '开启失败') }
+  finally { emailSending.value = false }
+}
+async function disableEmail2FA() {
+  if (!emailDisablePwd.value) { toast.error('请输入当前登录密码'); return }
+  emailSending.value = true
+  try {
+    await emailApi.disable2FA(emailDisablePwd.value)
+    emailDisablePwd.value = ''
+    toast.success('邮箱验证码二次认证已关闭')
+    await loadEmail()
+    session.loadMe()
+  } catch (e: any) { toast.error(e?.message || '关闭失败') }
+  finally { emailSending.value = false }
+}
+onBeforeUnmount(() => window.clearInterval(emailCooldownTimer))
 
 // ---- A3 两步验证（TOTP + 恢复码）账号页签 ----
 const totp = ref({ enabled: false, step: 'idle' as 'idle' | 'setup' })
@@ -661,6 +771,7 @@ async function loadTotp() {
   } catch { /* 游客/网络异常：保持原状 */ }
 }
 function startTotpSetup() {
+  if (emailInfo.value.enabled) { toast.error('已开启邮箱验证码二次认证，请先关闭后再绑定 TOTP'); return }
   totpApi.setup().then(r => {
     totpSecret.value = r.secret
     totpQr.value = totpApi.qrcodeUrl() // ?t= 约定，验证器扫码前不经 axios
@@ -678,6 +789,7 @@ async function enableTotp() {
     totp.value = { enabled: true, step: 'idle' }
     totpCode.value = ''
     toast.success('两步验证已启用')
+    await loadEmail()
     session.loadMe()
   } catch (e: any) { toast.error(e?.message || '启用失败') }
 }
@@ -690,6 +802,7 @@ async function disableTotp() {
     totpRecovery.value = []
     totpCode.value = ''
     toast.success('两步验证已关闭')
+    await loadEmail()
     session.loadMe()
   } catch (e: any) { toast.error(e?.message || '关闭失败') }
 }

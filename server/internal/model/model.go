@@ -32,10 +32,14 @@ type User struct {
 	PasswordHash       string `gorm:"size:128" json:"-"`
 	WebdavPasswordHash string `gorm:"size:128" json:"-"`
 	Nickname           string `gorm:"size:64" json:"nickname"`
-	Avatar             int    `gorm:"default:0" json:"avatar"`          // 头像色板索引
-	Role               string `gorm:"size:16;default:user" json:"role"` // admin | user
-	GroupID            uint   `json:"groupId"`
-	Disabled           bool   `gorm:"default:false" json:"disabled"`
+	// Email 规范化后的登录保护/激活邮箱：NULL 表示未绑定（唯一索引允许多个 NULL，避免空串冲突）
+	Email           *string `gorm:"size:255;uniqueIndex" json:"email,omitempty"`
+	EmailVerified   bool    `gorm:"column:email_verified;default:false" json:"emailVerified"`
+	Email2FAEnabled bool    `gorm:"column:email_2fa_enabled;default:false" json:"email2faEnabled"`
+	Avatar          int     `gorm:"default:0" json:"avatar"`          // 头像色板索引
+	Role            string  `gorm:"size:16;default:user" json:"role"` // admin | user
+	GroupID         uint    `json:"groupId"`
+	Disabled        bool    `gorm:"default:false" json:"disabled"`
 	// 个人配额覆盖（MB）：<0 = 跟随所在用户组；0 = 不限量；>0 = 该用户专属上限
 	QuotaMB int64 `gorm:"default:-1" json:"quotaMB"`
 	// 权限版本：用户组/个人权限/管理员单独授权变化时递增，用于前端刷新与旧插件会话即时失效。
@@ -623,7 +627,7 @@ func InitDB(dataDir string) {
 	if err := DB.AutoMigrate(&User{}, &UserGroup{}, &Policy{}, &FsNode{}, &BlobObject{}, &BlobRef{}, &UploadSession{}, &Share{}, &RecycleItem{}, &UserStar{}, &UserShare{}, &FileVersion{}, &Task{}, &UpdateLog{}, &Notification{}, &UserSetting{}, &SiteSetting{}, &AuditLog{}, &SystemApp{},
 		&FileTag{}, &FileTagging{}, &RecentOpen{}, &ApiToken{}, &FileText{},
 		&Webhook{}, &WebhookDelivery{}, &PhotoExif{}, &PushSub{}, &RefreshToken{},
-		&AppRelease{}, &AppInstallation{}, &AppSession{}, &PluginConfig{}, &GroupPolicyAccess{}, &GroupAppAccess{}, &UserAppException{}, &PolicyUsage{}); err != nil {
+		&AppRelease{}, &AppInstallation{}, &AppSession{}, &PluginConfig{}, &GroupPolicyAccess{}, &GroupAppAccess{}, &UserAppException{}, &PolicyUsage{}, &EmailCode{}); err != nil {
 		log.Fatalf("建表失败: %v", err)
 	}
 	if groupPolicyQuotaNew {

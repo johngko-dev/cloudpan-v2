@@ -185,7 +185,9 @@ async function init() {
 async function doLogin() {
   busy.value = true; errMsg.value = ''
   try {
-    const d = await authApi.login(username.value, password.value)
+    const { loginWithSecondFactor } = await import('./usePasswordLogin')
+    const d = await loginWithSecondFactor(username.value, password.value)
+    if (!d.token) throw new Error('登录失败')
     setToken(d.token, d.refreshToken)
     await checkAuth()
     if (!authed.value && !blockReason.value) errMsg.value = '登录失败'

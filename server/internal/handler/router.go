@@ -40,6 +40,7 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 	refreshLimiter := middleware.NewIPRateLimiter(30, 10) // 30 次/分钟，突发 10
 	api.POST("/auth/login", middleware.RateLimit(loginLimiter), auth.Login)
 	api.POST("/auth/register", middleware.RateLimit(regLimiter), auth.Register)
+	api.POST("/auth/register/send-code", auth.RegisterSendCode)
 	api.POST("/auth/guest", middleware.RateLimit(guestLimiter), auth.GuestLogin)
 	api.POST("/auth/refresh", middleware.RateLimit(refreshLimiter), auth.Refresh)
 	// 应用商店包静态资源：凭 URL 中的 cpa_ 短时会话（不是登录 JWT）鉴权并映射到对应版本目录，
@@ -108,6 +109,13 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ug.POST("/me/totp/enable", middleware.AppGate("totp"), auth.TotpEnable)
 		ug.POST("/me/totp/disable", middleware.AppGate("totp"), auth.TotpDisable)
 		ug.POST("/me/totp/recovery-regen", middleware.AppGate("totp"), auth.TotpRegen)
+
+		// 邮箱绑定与邮箱验证码二次认证（写操作复用「两步验证」功能门控；游客由 GuestReadOnly 拦截）
+		ug.GET("/me/email", auth.EmailStatus)
+		ug.POST("/me/email/send-code", middleware.AppGate("totp"), auth.EmailSendBindCode)
+		ug.POST("/me/email/verify", middleware.AppGate("totp"), auth.EmailVerifyBind)
+		ug.POST("/me/email-2fa/enable", middleware.AppGate("totp"), auth.Email2FAEnable)
+		ug.POST("/me/email-2fa/disable", middleware.AppGate("totp"), middleware.RateLimit(emailActionLimiter), auth.Email2FADisable)
 
 		// C1 S3 网关每用户凭据自助管理（写操作挂 AppGate）
 		ug.GET("/me/s3", site.S3Status)
@@ -407,6 +415,7 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 
 		ag.GET("/settings", ad.SettingsGet)
 		ag.PUT("/settings", ad.SettingsSet)
+		ag.POST("/settings/smtp/test", ad.SettingsSMTPTest)
 		ag.GET("/transcode/probe", ad.AdminTranscodeProbe)
 
 		// 系统版本更新（仅 GitHub 公开免费版提供；官方母程序不注册任何更新端点）

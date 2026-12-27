@@ -13,6 +13,13 @@
         <input class="input" placeholder="用户名（2-32位）" v-model="reg.username" />
         <input class="input" type="password" placeholder="密码（至少6位）" v-model="reg.password" />
         <input class="input" placeholder="昵称（可选）" v-model="reg.nickname" />
+        <template v-if="session.site.registerEmailVerify">
+          <input class="input" type="email" autocomplete="email" placeholder="邮箱（用于注册激活）" v-model="reg.email" />
+          <div style="display: flex; gap: 8px">
+            <input class="input" style="flex: 1; min-width: 0" inputmode="numeric" maxlength="6" placeholder="6 位邮箱验证码" v-model="reg.emailCode" />
+            <button class="btn" type="button" :disabled="codeSending || codeCooldown > 0" @click="sendEmailCode(reg.username, reg.email)">{{ codeSending ? '发送中…' : codeCooldown > 0 ? `${codeCooldown}s` : '发送验证码' }}</button>
+          </div>
+        </template>
         <input v-if="session.site.needInviteCode" class="input" placeholder="邀请码" v-model="reg.inviteCode" />
         <div v-if="errMsg" class="dde-login-err">{{ errMsg }}</div>
         <button class="btn primary" type="submit">注册并登录</button>
@@ -34,10 +41,12 @@ import { wallpaperClass } from '../../assets/wallpapers'
 import { authApi } from '../../api/modules'
 import { setToken } from '../../api/http'
 import AppIcon from '../../components/AppIcon.vue'
+import { useEmailRegisterCode } from '../../shell/useEmailRegisterCode'
 
 const session = useSession()
-const reg = reactive({ username: '', password: '', nickname: '', inviteCode: '' })
+const reg = reactive({ username: '', password: '', nickname: '', inviteCode: '', email: '', emailCode: '' })
 const errMsg = ref('')
+const { sending: codeSending, cooldown: codeCooldown, send: sendEmailCode } = useEmailRegisterCode(m => { errMsg.value = m })
 const clock = ref('')
 const dateStr = ref('')
 let timer: number
@@ -55,8 +64,12 @@ onBeforeUnmount(() => clearInterval(timer))
 
 async function doReg() {
   errMsg.value = ''
+  if (session.site.registerEmailVerify) {
+    if (!reg.email.trim()) { errMsg.value = '请填写邮箱地址'; return }
+    if (!/^\d{6}$/.test(reg.emailCode.trim())) { errMsg.value = '请填写 6 位邮箱验证码'; return }
+  }
   try {
-    const d = await authApi.register(reg.username, reg.password, reg.nickname, reg.inviteCode)
+    const d = await authApi.register(reg.username, reg.password, reg.nickname, reg.inviteCode, reg.email.trim(), reg.emailCode.trim())
     setToken(d.token, d.refreshToken)
     await session.loadMe()
     location.hash = '#/desktop'

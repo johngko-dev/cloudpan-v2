@@ -108,6 +108,10 @@ func (h *AuthHandler) TotpSetup(c *gin.Context) {
 		dto.Fail(c, 400, "两步验证已启用，请先关闭后再重新绑定")
 		return
 	}
+	if u.Email2FAEnabled {
+		dto.Fail(c, 400, "已开启邮箱验证码二次认证，请先关闭后再绑定 TOTP")
+		return
+	}
 	s := GetSiteSettings()
 	issuer := s["site_name"]
 	if issuer == "" {
@@ -158,6 +162,10 @@ func (h *AuthHandler) TotpEnable(c *gin.Context) {
 	u := middleware.CurrentUser(c)
 	if u.TOTPEnabled {
 		dto.Fail(c, 400, "两步验证已启用")
+		return
+	}
+	if u.Email2FAEnabled {
+		dto.Fail(c, 400, "已开启邮箱验证码二次认证，请先关闭后再启用 TOTP")
 		return
 	}
 	if u.TOTPSeed == "" {
@@ -257,15 +265,16 @@ func enforceTotpWrite(c *gin.Context) {
 		return
 	}
 	u := middleware.CurrentUser(c)
-	if u == nil || u.TOTPEnabled || model.IsGuestUser(u) {
+	if u == nil || u.TOTPEnabled || (u.Email2FAEnabled && u.EmailVerified && u.Email != nil) || model.IsGuestUser(u) {
 		c.Next()
 		return
 	}
 	p := c.Request.URL.Path
-	if strings.HasPrefix(p, "/api/me/totp") || strings.HasPrefix(p, "/api/users/me") || strings.HasPrefix(p, "/api/auth/") {
+	if strings.HasPrefix(p, "/api/me/totp") || strings.HasPrefix(p, "/api/me/email") ||
+		strings.HasPrefix(p, "/api/users/me") || strings.HasPrefix(p, "/api/auth/") {
 		c.Next()
 		return
 	}
-	dto.FailHTTP(c, 428, "本站已强制两步验证：请到 设置 → 账号 绑定两步验证（TOTP）后再操作")
+	dto.FailHTTP(c, 428, "本站已强制两步验证：请到 设置 → 账号 绑定 TOTP 或开启邮箱验证码二次认证后再操作")
 	c.Abort() // 必须终止链：只写响应不 Abort，后续 handler 会继续执行并二次写 body
 }

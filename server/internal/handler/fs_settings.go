@@ -118,16 +118,19 @@ func (h *SiteHandler) PublicInfo(c *gin.Context) {
 	dto.OK(c, gin.H{
 		"siteName": s["site_name"], "registerOpen": regOpen, "needInviteCode": invite,
 		"version": Version, "edition": edition,
-		"officeConfigured": activeDS() != nil,               // 多 DS 列表优先，回退单 DS 设置
-		"standaloneApps":   s["standalone_apps"] != "false", // 独立应用模式（#/app/:app）开关，默认开
-		"announcement":     s["announcement"],
-		"guestLogin":       guestLogin,
-		"theme":            theme,
-		"totpEnforce":      s["totp_enforce"] == "true", // A3：登录页/客户端据此提示绑定
-		"s3Enabled":        s["s3_enabled"] == "true",   // C1：设置页 S3 网关卡片显隐
-		"demoShare":        demoShare,
-		"brandLogo":        strings.TrimSpace(s["brand_logo"]),
-		"wallpaperCatalog": wpCatalog,
+		"officeConfigured":    activeDS() != nil,               // 多 DS 列表优先，回退单 DS 设置
+		"standaloneApps":      s["standalone_apps"] != "false", // 独立应用模式（#/app/:app）开关，默认开
+		"announcement":        s["announcement"],
+		"guestLogin":          guestLogin,
+		"theme":               theme,
+		"totpEnforce":         s["totp_enforce"] == "true", // A3：登录页/客户端据此提示绑定
+		"registerEmailVerify": s["register_email_verify"] == "true",
+		"email2faEnabled":     s["email_2fa_enabled"] == "true",
+		"smtpReady":           smtpConfigured(s),
+		"s3Enabled":           s["s3_enabled"] == "true", // C1：设置页 S3 网关卡片显隐
+		"demoShare":           demoShare,
+		"brandLogo":           strings.TrimSpace(s["brand_logo"]),
+		"wallpaperCatalog":    wpCatalog,
 		// 视频转码（CAD/媒体播放器"转码播放"开关的依据）：off/auto/sw + ffmpeg 是否可用
 		"transcodeMode":  s["video_transcode"],
 		"transcodeReady": probeTranscode(false).ffmpeg,
