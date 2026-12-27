@@ -17,6 +17,7 @@ var Manifest = []Def{
 	{Key: "app_center", Name: "应用中心", Icon: "grid", Desc: "功能应用管理与启停", Version: "1.0", DefaultEnabled: true},
 	{Key: "offline_http", Name: "离线下载", Icon: "download", Desc: "HTTP/HTTPS 链接服务端代下载", Version: "1.0", DefaultEnabled: true},
 	{Key: "bt", Name: "BT / 磁力", Icon: "cloud", Desc: "BT 种子与磁力链接离线下载", Version: "1.0", DefaultEnabled: true},
+	{Key: "tasks", Name: "任务中心", Icon: "tasks", Desc: "上传、离线下载、压缩解压任务与本人操作记录聚合视图", Version: "1.0", DefaultEnabled: true},
 	{Key: "webdav", Name: "WebDAV", Icon: "drive", Desc: "挂载到 Windows 资源管理器", Version: "1.0", DefaultEnabled: true},
 	{Key: "office", Name: "在线 Office", Icon: "office", Desc: "ONLYOFFICE 文档在线编辑", Version: "1.0", DefaultEnabled: true},
 	{Key: "archive_view", Name: "压缩包浏览器", Icon: "archive", Desc: "zip/7z/tar 族在线浏览与解压（支持密码/GBK）", Version: "1.0", DefaultEnabled: true},

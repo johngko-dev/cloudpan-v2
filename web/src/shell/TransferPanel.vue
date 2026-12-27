@@ -50,7 +50,7 @@
         </div>
       </div>
       <div v-if="transfer.tasks.length > shownTasks.length" class="tp-more">
-        仅渲染前 {{ shownTasks.length }} 条，共 {{ transfer.tasks.length }} 条；全量列表请打开任务中心
+        仅渲染前 {{ shownTasks.length }} 条，共 {{ transfer.tasks.length }} 条<template v-if="tasksAvailable">；全量列表请打开任务中心</template>
       </div>
     </div>
   </div>
@@ -63,9 +63,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useTransfer, type TransferTask } from '../stores/transfer'
+import { useAppState } from '../stores/appstate'
 import AppIcon from '../components/AppIcon.vue'
 
 const transfer = useTransfer()
+const appstate = useAppState()
+const tasksAvailable = computed(() => appstate.isAvailable('tasks'))
 
 /** 有无可暂停任务（排队/校验/上传中）——「全部暂停」禁用态 */
 const hasPausable = computed(() => transfer.tasks.some(t => t.status === 'queued' || t.status === 'hashing' || t.status === 'uploading'))

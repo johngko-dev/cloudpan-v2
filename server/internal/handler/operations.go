@@ -178,7 +178,7 @@ func (h *AuthHandler) OperationEvent(c *gin.Context) {
 }
 
 // queryAuditLogs 统一操作记录查询（严格限定 userID 可选；普通用户永远带本人 ID）。
-func queryAuditLogs(c *gin.Context, userID *uint) (int64, []model.AuditLog) {
+func queryAuditLogs(c *gin.Context, userID *uint, excludeAdmin bool) (int64, []model.AuditLog) {
 	page, _ := strconv.Atoi(c.Query("page"))
 	size, _ := strconv.Atoi(c.Query("size"))
 	if page < 1 {
@@ -190,6 +190,9 @@ func queryAuditLogs(c *gin.Context, userID *uint) (int64, []model.AuditLog) {
 	q := model.DB.Model(&model.AuditLog{})
 	if userID != nil {
 		q = q.Where("user_id = ?", *userID)
+	}
+	if excludeAdmin {
+		q = q.Where("category <> ?", "admin")
 	}
 	keyword := strings.TrimSpace(c.Query("keyword"))
 	if keyword != "" {

@@ -32,7 +32,7 @@
           </div>
         </div>
         <!-- 传输任务：点击进任务中心 -->
-        <div class="wg-card wg-item wg-click" @click="openTasks">
+        <div v-if="tasksAllowed" class="wg-card wg-item wg-click" @click="openTasks">
           <p class="wg-tit">传输任务<span class="wg-badge" v-if="transfer.activeCount">{{ transfer.activeCount }} 进行中</span></p>
           <template v-if="transfer.tasks.length">
             <div v-for="t in transfer.tasks.slice(0, 3)" :key="t.id" class="wg-drive">
@@ -91,6 +91,7 @@ const session = useSession()
 const store = useWindows()
 const appstate = useAppState()
 const termAllowed = computed(() => appstate.isAvailable('terminal'))
+const tasksAllowed = computed(() => appstate.isAvailable('tasks'))
 
 // ---- SSH 快捷连接 ----
 const sshs = ref<{ id: number; name: string; host: string; username: string }[]>([])

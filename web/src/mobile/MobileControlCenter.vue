@@ -19,7 +19,7 @@
           <span>清理静态缓存</span>
           <em>保留登录</em>
         </button>
-        <button class="ms-cc-tile" @click="openTransfers">
+        <button v-if="tasksAllowed" class="ms-cc-tile" @click="openTransfers">
           <AppIcon name="upload" :size="22" />
           <span>传输任务</span>
           <em>{{ transfer.activeCount ? `${transfer.activeCount} 个进行中` : '查看上传队列' }}</em>
@@ -39,13 +39,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
+import { useAppState } from '../stores/appstate'
 import { useSession } from '../stores/session'
 import { useWindows } from '../stores/windows'
 import { useTransfer } from '../stores/transfer'
 const emit = defineEmits<{ (e: 'close'): void }>()
 const session = useSession()
+const appstate = useAppState()
+const tasksAllowed = computed(() => appstate.isAvailable('tasks'))
 const windows = useWindows()
 const transfer = useTransfer()
 const msg = ref('')

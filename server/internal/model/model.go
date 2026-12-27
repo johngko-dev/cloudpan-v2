@@ -415,10 +415,16 @@ type UpdateLog struct {
 
 // ---- 站内通知（每用户最多保留 200 条，由 emitter 负责裁剪） ----
 
+const (
+	NotificationAudienceUser  = "user"  // 仅接收者本人可见
+	NotificationAudienceAdmin = "admin" // 管理员专属通知（接收者仍为具体管理员账号）
+)
+
 type Notification struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	UserID    uint      `gorm:"index;not null" json:"userId"`
-	Type      string    `gorm:"size:24" json:"type"` // task | quota | system
+	Audience  string    `gorm:"size:16;index;default:user" json:"audience"` // user | admin
+	Type      string    `gorm:"size:24" json:"type"`                        // task | quota | system
 	Title     string    `gorm:"size:128" json:"title"`
 	Content   string    `gorm:"size:512" json:"content"`
 	RefID     uint      `json:"refId"` // 关联对象 ID（如任务 ID）
@@ -624,6 +630,10 @@ func InitDB(dataDir string) {
 		// GORM 给 SQLite 新增非空字符串列时默认可能为空串，统一回填 default。
 		DB.Model(&GroupPolicyAccess{}).Where("quota_mode IS NULL OR quota_mode = ''").UpdateColumn("quota_mode", "default")
 	}
+	// 存量通知没有受众字段：全部按「仅本人可见」的历史语义回填。
+	if err := DB.Model(&Notification{}).Where("audience IS NULL OR audience = ''").UpdateColumn("audience", NotificationAudienceUser).Error; err != nil {
+		log.Printf("[CloudPan] 回填通知受众失败: %v", err)
+	}
 	cleanupLegacySchema()
 	if cloudUsedColNew {
 		backfillCloudUsageOnMigration()
@@ -633,6 +643,7 @@ func InitDB(dataDir string) {
 	}
 	seed(dataDir)
 	MigrateAccess(dataDir)
+	MigrateTasksAccess()
 	if policyUsageNew {
 		backfillPolicyUsageOnMigration()
 	}

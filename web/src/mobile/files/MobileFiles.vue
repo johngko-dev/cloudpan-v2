@@ -53,14 +53,14 @@
 
         <template v-else>
           <div class="mf-shortcuts">
-            <button class="mf-shortcut" @click="openTransfers">
+            <button v-if="tasksAllowed" class="mf-shortcut" @click="openTransfers">
               <span class="mf-shortcut-ico"><AppIcon name="upload" :size="23" /></span>传输
               <em v-if="transfer.activeCount + transfer.errorCount">{{ transfer.activeCount + transfer.errorCount }}</em>
             </button>
             <button class="mf-shortcut" @click="openShortcut('recycle')">
               <span class="mf-shortcut-ico"><AppIcon name="trash" :size="23" /></span>回收站
             </button>
-            <button class="mf-shortcut" @click="openShortcut('tasks')">
+            <button v-if="tasksAllowed" class="mf-shortcut" @click="openShortcut('tasks')">
               <span class="mf-shortcut-ico"><AppIcon name="download" :size="23" /></span>任务
             </button>
             <button class="mf-shortcut" @click="openShortcut('settings')">
@@ -204,7 +204,7 @@
 
       <!-- 悬浮上传与多选栏 -->
       <button v-if="!selectionMode && canUpload && !query.trim()" class="mf-fab" title="上传" @click="openUploadSheet">＋</button>
-      <button v-if="uploadTask && !selectionMode && !query.trim()" class="mf-upload-pill" @click="openTransfers">
+      <button v-if="tasksAllowed && uploadTask && !selectionMode && !query.trim()" class="mf-upload-pill" @click="openTransfers">
         <span class="ring"></span>
         <span class="txt"><b>{{ uploadTask.name }}</b><small>{{ uploadTaskLabel(uploadTask) }} · {{ Math.round(uploadTask.progress || 0) }}%</small></span>
         <span style="color:var(--mf-muted);font-size:18px">›</span>
@@ -417,6 +417,7 @@ import AppIcon from '../../components/AppIcon.vue'
 import MobilePreview from './MobilePreview.vue'
 import { downloadUrl, fsApi, shareApi, type FileItem, type FileProps, type Policy, type RecentItem, type SearchHit, type ShareCreated, type StarItem } from '../../api/modules'
 import { useSession } from '../../stores/session'
+import { useAppState } from '../../stores/appstate'
 import { useTransfer, type TransferTask } from '../../stores/transfer'
 import { useFileOps } from '../../stores/fileOps'
 import { useWindows } from '../../stores/windows'
@@ -426,6 +427,8 @@ const props = defineProps<{ winId?: string; props?: { policyId?: number; path?: 
 const emit = defineEmits<{ (e: 'back'): void }>()
 
 const session = useSession()
+const appstate = useAppState()
+const tasksAllowed = computed(() => appstate.isAvailable('tasks'))
 const transfer = useTransfer()
 const windows = useWindows()
 const fileOps = useFileOps()

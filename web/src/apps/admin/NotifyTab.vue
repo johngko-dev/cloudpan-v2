@@ -5,6 +5,11 @@
     <div style="display: flex; gap: 8px; align-items: center">
       <input class="input" v-model="notifKw" style="width: 180px" placeholder="搜索用户/类型/标题/内容" @keyup.enter="notifPage = 1; loadNotif()" />
       <button class="btn" @click="notifPage = 1; loadNotif()">查询</button>
+      <select class="input" v-model="notifAudience" style="width: 130px" @change="notifPage = 1; loadNotif()">
+        <option value="">全部受众</option>
+        <option value="user">仅本人可见</option>
+        <option value="admin">管理员专属</option>
+      </select>
       <label style="font-size: 12.5px; color: var(--text-2); display: flex; align-items: center; gap: 5px; cursor: pointer">
         <input type="checkbox" v-model="notifClearedOnly" @change="notifPage = 1; loadNotif()" />只看已清除
       </label>
@@ -15,11 +20,15 @@
   </div>
   <div class="ac-card" style="padding: 4px 0">
     <table class="ac-table">
-      <thead><tr><th>时间</th><th>用户</th><th>类型</th><th>标题</th><th>内容</th><th>状态</th></tr></thead>
+      <thead><tr><th>时间</th><th>用户</th><th>受众</th><th>类型</th><th>标题</th><th>内容</th><th>状态</th></tr></thead>
       <tbody>
         <tr v-for="n in notifList" :key="n.id">
           <td style="color: var(--text-3)">{{ new Date(n.createdAt).toLocaleString() }}</td>
           <td class="ac-strong">{{ n.username || n.userId }}</td>
+          <td>
+            <span v-if="n.audience === 'admin'" class="ac-tag" style="color: var(--theme-2)">管理员专属</span>
+            <span v-else class="ac-tag">仅本人可见</span>
+          </td>
           <td><span class="ac-tag">{{ notifTypeName(n.type) }}</span></td>
           <td>{{ n.title }}</td>
           <td style="color: var(--text-2); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="n.content">{{ n.content }}</td>
@@ -29,13 +38,13 @@
             <span v-else class="ac-tag" style="color: var(--theme-2)">未读</span>
           </td>
         </tr>
-        <tr v-if="!notifList.length"><td colspan="6" style="text-align: center; color: var(--text-3); padding: 24px">暂无通知记录</td></tr>
+        <tr v-if="!notifList.length"><td colspan="7" style="text-align: center; color: var(--text-3); padding: 24px">暂无通知记录</td></tr>
       </tbody>
     </table>
   </div>
 </template>
 
 <script setup lang="ts">
-import { notifList, notifKw, notifPage, notifTotal, notifClearedOnly, loadNotif } from './state'
+import { notifList, notifKw, notifPage, notifTotal, notifClearedOnly, notifAudience, loadNotif } from './state'
 import { notifTypeName } from './format'
 </script>

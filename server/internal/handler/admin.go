@@ -739,14 +739,16 @@ func (h *AdminHandler) SettingsSet(c *gin.Context) {
 // ---- 审计日志 / 任务 ----
 
 func (h *AdminHandler) LogList(c *gin.Context) {
-	total, items := queryAuditLogs(c, nil)
+	total, items := queryAuditLogs(c, nil, false)
 	dto.OK(c, dto.PageOut{Total: total, Items: items})
 }
 
 // NotificationRecord 通知记录（含软清除），供管理员审计
 type NotificationRecord struct {
 	ID        uint      `json:"id"`
+	UserID    uint      `json:"userId"`
 	Username  string    `json:"username"`
+	Audience  string    `json:"audience"` // user=仅接收者本人可见 | admin=管理员专属
 	Type      string    `json:"type"`
 	Title     string    `json:"title"`
 	Content   string    `json:"content"`
@@ -777,6 +779,9 @@ func (h *AdminHandler) NotificationList(c *gin.Context) {
 	if c.Query("cleared") == "true" {
 		q = q.Where("cleared = ?", true)
 	}
+	if audience := strings.TrimSpace(c.Query("audience")); audience == model.NotificationAudienceUser || audience == model.NotificationAudienceAdmin {
+		q = q.Where("COALESCE(NULLIF(audience, ''), ?) = ?", model.NotificationAudienceUser, audience)
+	}
 	var total int64
 	q.Count(&total)
 	var items []model.Notification
@@ -801,7 +806,7 @@ func (h *AdminHandler) NotificationList(c *gin.Context) {
 	out := make([]NotificationRecord, 0, len(items))
 	for _, n := range items {
 		out = append(out, NotificationRecord{
-			ID: n.ID, Username: userMap[n.UserID], Type: n.Type, Title: n.Title,
+			ID: n.ID, UserID: n.UserID, Username: userMap[n.UserID], Audience: notificationAudience(&n), Type: n.Type, Title: n.Title,
 			Content: n.Content, Read: n.Read, Cleared: n.Cleared, CreatedAt: n.CreatedAt,
 		})
 	}
@@ -847,10 +852,37 @@ func (h *AdminHandler) LogExport(c *gin.Context) {
 	middleware.Audit(c, "log_export", fmt.Sprintf("导出审计日志 %d 条（keyword=%q）", written, keyword))
 }
 
+// AdminTaskRecord 管理员全站任务记录：任务原始字段 + 归属用户名。
+type AdminTaskRecord struct {
+	model.Task
+	Username string `json:"username"`
+}
+
+// TaskList GET /api/admin/tasks — 管理员全站最近 100 条任务（含所有用户），供管理台与任务中心全站视图使用。
 func (h *AdminHandler) TaskList(c *gin.Context) {
 	var items []model.Task
 	model.DB.Order("id DESC").Limit(100).Find(&items)
-	dto.OK(c, items)
+	uidSet := map[uint]struct{}{}
+	for _, t := range items {
+		uidSet[t.UserID] = struct{}{}
+	}
+	userMap := map[uint]string{}
+	if len(uidSet) > 0 {
+		ids := make([]uint, 0, len(uidSet))
+		for id := range uidSet {
+			ids = append(ids, id)
+		}
+		var users []model.User
+		model.DB.Where("id IN ?", ids).Find(&users)
+		for _, u := range users {
+			userMap[u.ID] = u.Username
+		}
+	}
+	out := make([]AdminTaskRecord, 0, len(items))
+	for _, t := range items {
+		out = append(out, AdminTaskRecord{Task: t, Username: userMap[t.UserID]})
+	}
+	dto.OK(c, out)
 }
 
 // ShareAudit 全站分享审计

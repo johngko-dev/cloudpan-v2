@@ -10,7 +10,7 @@ import { useUiDialog, useToast } from '../../stores/dialog'
 import {
   adminApi, appsApi,
   type AdminUser, type AdminPolicyRow, type AdminShare, type AdminUserShare, type GroupPolicyQuota, type StoragePathInfo,
-  type UserGroup, type SysApp, type TaskItem, type AuditItem, type AdminActivity,
+  type UserGroup, type SysApp, type TaskItem, type AuditItem, type AdminActivity, type AdminNotification,
   type AccessMatrix, type AccessUserDetail
 } from '../../api/modules'
 // qrcode 无内置类型；其 @types/qrcode 依赖 @types/node 会污染浏览器端全局类型（setTimeout 等），
@@ -73,11 +73,12 @@ export const logPage = ref(1)
 export const logTotal = ref(0)
 export const logKw = ref('')
 // 通知行沿用宽松类型：后端该端点的 DTO 不含 userId，模板里有 `n.username || n.userId` 兜底
-export const notifList = ref<any[]>([])
+export const notifList = ref<AdminNotification[]>([])
 export const notifPage = ref(1)
 export const notifTotal = ref(0)
 export const notifKw = ref('')
 export const notifClearedOnly = ref(false)
+export const notifAudience = ref('') // ''=全部 | user=仅本人 | admin=管理员专属
 export const settings = ref<Record<string, string>>({})
 // 敏感设置只写不回显：仅记录“是否已保存”和用户是否点了清除
 export const settingsSecrets = ref<Record<string, boolean>>({})
@@ -349,7 +350,7 @@ export async function loadLogs() {
 }
 export async function loadNotif() {
   try {
-    const d = await adminApi.notifications(notifPage.value, 20, notifKw.value.trim(), notifClearedOnly.value)
+    const d = await adminApi.notifications(notifPage.value, 20, notifKw.value.trim(), notifClearedOnly.value, notifAudience.value)
     notifList.value = d.items
     notifTotal.value = d.total
   } catch { /* ignore */ }
@@ -733,5 +734,53 @@ export async function loadUserShares() {
 export async function adminDelUserShare(s: AdminUserShare) {
   if (!(await uiDlg.confirm('取消共享', `取消共享「${s.name}」给 ${s.targetName}？对方将立即无法再访问该目录。`, { danger: true, okText: '取消共享' }))) return
   try { await adminApi.userShareDelete(s.id); loadUserShares() } catch (e: any) { toast.error(e.message) }
+}
+
+/** 管理台每次挂载前清空上一会话的全站数据，避免同浏览器切换账号时残留任何管理台列表。 */
+export function resetAdminData() {
+  tab.value = 'dash'
+  dash.value = {}
+  activity.value = { days: [], truncated: false }
+  activityMsg.value = ''
+  users.value = []
+  groups.value = []
+  policies.value = []
+  allShares.value = []
+  allUserShares.value = []
+  userShareKw.value = ''
+  tasks.value = []
+  logs.value = []
+  logPage.value = 1
+  logTotal.value = 0
+  logKw.value = ''
+  notifList.value = []
+  notifPage.value = 1
+  notifTotal.value = 0
+  notifKw.value = ''
+  notifClearedOnly.value = false
+  notifAudience.value = ''
+  settings.value = {}
+  settingsSecrets.value = {}
+  settingsSecretClear.value = {}
+  appDefs.value = []
+  accessMatrix.value = { core: [], plugins: [], policies: [], groups: [], users: [] }
+  sys.value = null
+  sysMsg.value = ''
+  updStatus.value = { current: '', status: 'idle', progress: 0, received: 0, total: 0, speed: 0, msg: '', error: '', target: '', mode: '' }
+  updInfo.value = {}
+  updHistory.value = []
+  listTruncNote.value = ''
+  storageInfo.value = null
+  qrUrl.value = ''
+  qrImg.value = ''
+  tcInfo.value = ''
+  userShow.value = false
+  quotaShow.value = false
+  quotaUser.value = null
+  permShow.value = false
+  permUser.value = null
+  permDetail.value = null
+  policyShow.value = false
+  groupShow.value = false
 }
 

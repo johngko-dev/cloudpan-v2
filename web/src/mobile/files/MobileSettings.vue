@@ -60,7 +60,7 @@
             <option v-for="c in CONFLICT_OPTIONS" :key="c.value" :value="c.value">{{ c.label }}</option>
           </select>
         </div>
-        <div class="mset-row">
+        <div v-if="tasksAllowed" class="mset-row">
           <span class="ico"><AppIcon name="tasks" :size="18" /></span>
           <span class="label">传输中心<small>{{ transfer.activeCount ? `${transfer.activeCount} 个进行中` : '查看上传任务与失败重试' }}</small></span>
           <button class="link" @click="openTransfers">打开</button>
@@ -125,6 +125,7 @@ import { computed, onMounted, ref } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import { appStoreApi, type Policy } from '../../api/modules'
 import { useSession } from '../../stores/session'
+import { useAppState } from '../../stores/appstate'
 import { useTransfer, CHUNK_MB_OPTIONS, CONFLICT_OPTIONS, type ConflictStrategy } from '../../stores/transfer'
 import { useWindows } from '../../stores/windows'
 import { resolveTheme } from '../../themes/registry'
@@ -132,6 +133,8 @@ import { fsApi } from '../../api/modules'
 
 defineEmits<{ (e: 'back'): void }>()
 const session = useSession()
+const appstate = useAppState()
+const tasksAllowed = computed(() => appstate.isAvailable('tasks'))
 const transfer = useTransfer()
 const windows = useWindows()
 

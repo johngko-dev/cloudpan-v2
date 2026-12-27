@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
+	"cloudpan/internal/authz"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
@@ -369,6 +370,8 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		dto.Fail(c, 500, "注册失败")
 		return
 	}
+	// 新用户注册属于管理员专属事件：只写入各有效管理员的 admin 受众站内通知，普通用户永不可见。
+	NotifyAdmins("system", "新用户注册", "新用户 "+u.Username+" 已注册，请前往管理台查看。", u.ID)
 	dto.OK(c, gin.H{"token": token, "refreshToken": rt, "user": u, "isGuest": false})
 }
 
@@ -483,6 +486,8 @@ func (h *AuthHandler) MyLogs(c *gin.Context) {
 		dto.Fail(c, 401, "未登录")
 		return
 	}
-	total, items := queryAuditLogs(c, &u.ID)
+	// 普通用户的本人操作记录排除 admin 分类：角色变更前遗留或敏感管理操作不回流到个人视图；
+	// 管理员查全站仍走 /api/admin/logs（包含全部分类）。
+	total, items := queryAuditLogs(c, &u.ID, !authz.IsAdmin(u))
 	dto.OK(c, dto.PageOut{Total: total, Items: items})
 }

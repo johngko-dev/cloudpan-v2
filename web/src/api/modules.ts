@@ -57,7 +57,7 @@ export interface FileItem {
 
 /** 通知（GET /notify：裸数组，直接序列化后端 model.Notification） */
 export interface NotifyItem {
-  id: number; userId: number; type: string; title: string; content: string
+  id: number; userId: number; audience?: 'user' | 'admin' | string; type: string; title: string; content: string
   refId: number; read: boolean; cleared: boolean; createdAt: string
 }
 /** 收藏的目录/文件（GET /stars；isDir=false 为文件，点击进所在目录并选中） */
@@ -116,7 +116,7 @@ export interface ContentSearchResult { items: SearchHit[]; partial: boolean; not
 /** 后端任务（GET /tasks、GET /offline：直接序列化 model.Task）。
  *  注意 props 是 **JSON 字符串**（字段随任务类型不同），用前必须 JSON.parse */
 export interface TaskItem {
-  id: number; userId: number; type: string; status: string
+  id: number; userId: number; username?: string; type: string; status: string
   progress: number; error: string; props: string; createdAt: string; updatedAt: string
 }
 /** Office 协作状态（GET /office/status） */
@@ -540,9 +540,10 @@ export interface AdminUser {
   groupId: number; disabled: boolean; quotaMB: number; usedBytes: number
   appPerms: Record<string, boolean>; createdAt: string; lastLoginAt: string | null
 }
-/** 通知记录行（GET /admin/notifications；比用户侧少了 userId/refId） */
+/** 通知记录行（GET /admin/notifications；audience=user 仅接收者本人 / admin 管理员专属） */
 export interface AdminNotification {
-  id: number; username: string; type: string; title: string; content: string
+  id: number; userId: number; username: string; audience: 'user' | 'admin' | string
+  type: string; title: string; content: string
   read: boolean; cleared: boolean; createdAt: string
 }
 /** 分享行（GET /admin/shares；手工 gin.H，owner=昵称、ownerName=用户名） */
@@ -604,8 +605,8 @@ export const adminApi = {
   settingsSet: (d: Record<string, string>) => put<AdminSettingsView>('/admin/settings', d),
   logs: (page = 1, size = 20, keyword = '') => get<PageOut<AuditItem>>(`/admin/logs?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}`),
   logsExport: (keyword = '') => `/api/admin/logs/export?keyword=${encodeURIComponent(keyword)}&t=${getToken()}`,
-  notifications: (page = 1, size = 20, keyword = '', clearedOnly = false) =>
-    get<PageOut<AdminNotification>>(`/admin/notifications?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}&cleared=${clearedOnly}`),
+  notifications: (page = 1, size = 20, keyword = '', clearedOnly = false, audience = '') =>
+    get<PageOut<AdminNotification>>(`/admin/notifications?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}&cleared=${clearedOnly}${audience ? `&audience=${encodeURIComponent(audience)}` : ''}`),
   tasks: () => get<TaskItem[]>('/admin/tasks'),
   shares: (page = 1, size = 50, keyword = '') => get<PageOut<AdminShare>>(`/admin/shares?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}`),
   shareDelete: (id: number) => del(`/admin/shares/${id}`),

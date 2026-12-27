@@ -67,12 +67,12 @@ import { useRoute } from 'vue-router'
 import axios from 'axios'
 import AppIcon from '../components/AppIcon.vue'
 import DialogHost from './DialogHost.vue'
-import { appDef, syncPackages } from '../stores/apps'
+import { appDef, canUseApp, syncPackages } from '../stores/apps'
 import { useAppState } from '../stores/appstate'
 import { appComponent } from '../themes/registry'
 import { wallpaperClass } from '../assets/wallpapers'
 import { useSession } from '../stores/session'
-import { authApi, appsApi } from '../api/modules'
+import { authApi } from '../api/modules'
 import { getToken, setToken, clearToken } from '../api/http'
 import { TITLEBAR_ACTIONS } from './useWindowChrome'
 
@@ -82,7 +82,9 @@ const appstate = useAppState()
 const appId = computed(() => (route.params.app as string) || '')
 const app = computed(() => appDef(appId.value))
 const appComp = computed(() => {
-  if (!ready.value || !app.value) return null
+  // 与桌面 windows.open 共用同一套准入：管理员全通；普通用户按 adminOnly / 插件授权 / 核心功能授权判定。
+  // 除初始化外还要拦住切换账号后的旧组件实例，防止上一账号的管理台数据残留显示。
+  if (!ready.value || !app.value || !canUseApp(app.value.id)) return null
   try { return appComponent(app.value.id) } catch { return null }
 })
 
@@ -121,17 +123,15 @@ async function loadPackagesAndSync() {
   syncPackages(appstate.packages)
 }
 
-async function checkFeatureGate(): Promise<boolean> {
-  if (!app.value?.feature) return true
-  try {
-    const list: any[] = await appsApi.list()
-    const f = list.find((x: any) => x.key === app.value!.feature)
-    if (f && !f.allowed) {
-      blocked('功能未开启', `「${app.value.name}」对应的系统功能未对你开启，请联系管理员`)
-      return false
-    }
-  } catch { /* 查询失败不拦截 */ }
-  return true
+function checkAppAccess(): boolean {
+  if (!app.value) return true
+  if (canUseApp(app.value.id)) return true
+  if (app.value.adminOnly) {
+    blocked('无权访问', `「${app.value.name}」仅管理员可用，当前账号无权访问`)
+  } else {
+    blocked('功能未开启或暂无权限', `「${app.value.name}」当前账号暂无权限或功能已停用，请联系管理员`)
+  }
+  return false
 }
 
 async function checkAuth() {
@@ -141,15 +141,16 @@ async function checkAuth() {
   }
   try {
     await session.loadMe()
+    if (!(await appstate.load())) throw new Error('unauthorized')
     await loadPackagesAndSync()
-    authed.value = true
   } catch {
     clearToken()
     authed.value = false
     return
   }
   blockReason.value = ''
-  await checkFeatureGate()
+  blockHint.value = ''
+  authed.value = checkAppAccess()
 }
 
 async function init() {
@@ -161,6 +162,7 @@ async function init() {
     return
   }
   if (getToken()) await checkAuth()
+  if (blockReason.value) { ready.value = true; return }
   if (!app.value) {
     // 未登录时暂不判定不存在（插件包需登录后才能拉取），先允许账号/游客登录
     if (authed.value) {
@@ -172,12 +174,11 @@ async function init() {
   // 自装清单在独立模式不会自动加载（installableApps 与桌面共用 appstate store），
   // 不先拉取的话刷新 #/app/<可选应用> 会因 installed=[] 误判"应用未安装"
   if (app.value.installable) await appstate.loadInstalled()
-  if (app.value.installable && !appstate.isInstalled(app.value.id)) {
+  if (authed.value && app.value.installable && !appstate.isInstalled(app.value.id)) {
     blocked('应用未安装', `「${app.value.name}」是可选应用，请先在应用中心安装`)
     ready.value = true
     return
   }
-  if (authed.value) await checkFeatureGate()
   ready.value = true
 }
 
@@ -186,9 +187,8 @@ async function doLogin() {
   try {
     const d = await authApi.login(username.value, password.value)
     setToken(d.token, d.refreshToken)
-    await session.loadMe()
-    authed.value = true
     await checkAuth()
+    if (!authed.value && !blockReason.value) errMsg.value = '登录失败'
     if (authed.value && !app.value) blocked('应用不存在', '该应用未注册或已被移除（#/app/<应用ID>）')
   } catch (e: any) {
     errMsg.value = e.message || '登录失败'
@@ -201,9 +201,8 @@ async function doGuest() {
   try {
     const d = await authApi.guest()
     setToken(d.token, d.refreshToken)
-    await session.loadMe()
-    authed.value = true
     await checkAuth()
+    if (!authed.value && !blockReason.value) errMsg.value = '游客登录失败'
     if (authed.value && !app.value) blocked('应用不存在', '该应用未注册或已被移除（#/app/<应用ID>）')
   } catch (e: any) {
     errMsg.value = e.message || '游客登录失败'
@@ -215,6 +214,9 @@ function logout() {
   clearToken()
   session.user = null
   authed.value = false
+  blockReason.value = ''
+  void import('../stores/accountReset').then(m => m.resetAccountScopedState())
+  location.hash = '#/login'
 }
 // 模板内联表达式里的裸 location 会被 SFC 编译器当作 setup 绑定解析（得到 undefined），
 // 故导航统一走脚本内的全局 location

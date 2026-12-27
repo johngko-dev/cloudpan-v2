@@ -49,7 +49,7 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useSession } from '../stores/session'
 import AppIcon from '../components/AppIcon.vue'
-import { tab, tabs, switchTab, loadAll, startSysPoll, stopSysPoll, stopAuthPoll, stopUpdPoll } from './admin/state'
+import { tab, tabs, switchTab, loadAll, startSysPoll, stopSysPoll, stopAuthPoll, stopUpdPoll, resetAdminData } from './admin/state'
 import DashTab from './admin/DashTab.vue'
 import UsersTab from './admin/UsersTab.vue'
 import GroupsTab from './admin/GroupsTab.vue'
@@ -72,6 +72,8 @@ import './admin/console.css'
 
 const session = useSession()
 
+// setup 阶段先清空，保证首帧也不会闪现上一登录会话留在模块内存里的全站数据。
+resetAdminData()
 onMounted(() => { loadAll(); startSysPoll() })
 onUnmounted(() => { stopSysPoll(); stopAuthPoll(); stopUpdPoll() })
 </script>

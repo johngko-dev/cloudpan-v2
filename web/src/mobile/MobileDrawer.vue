@@ -14,14 +14,14 @@
           <span>云应用中心</span>
           <em v-if="updates?.length">{{ updates.length }} 个更新</em>
         </button>
-        <button @click="transfersOpen = !transfersOpen">
+        <button v-if="tasksAllowed" @click="transfersOpen = !transfersOpen">
           <span class="ms-tool-ico"><AppIcon name="upload" :size="20" /></span>
           <span>传输任务</span>
           <em v-if="activeCount">{{ activeCount }} 个进行中</em>
         </button>
       </div>
 
-      <div v-if="transfersOpen && !q" class="ms-transfers">
+      <div v-if="transfersOpen && tasksAllowed && !q" class="ms-transfers">
         <div class="ms-transfers-head">
           <b>上传队列</b>
           <span>{{ transfer.tasks.length }} 个任务</span>
@@ -63,6 +63,7 @@ import { computed, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import type { AppDef } from '../stores/apps'
 import { mobileAppLabel } from './registry'
+import { useAppState } from '../stores/appstate'
 import { useTransfer } from '../stores/transfer'
 
 const props = defineProps<{ apps: AppDef[]; updates?: string[]; initialQuery?: string }>()
@@ -70,6 +71,8 @@ const emit = defineEmits<{ (e: 'close'): void; (e: 'open', app: AppDef): void; (
 const q = ref(props.initialQuery || '')
 const inputEl = ref<HTMLInputElement | null>(null)
 const transfersOpen = ref(false)
+const appstate = useAppState()
+const tasksAllowed = computed(() => appstate.isAvailable('tasks'))
 const transfer = useTransfer()
 const activeCount = computed(() => transfer.tasks.filter(t => ['uploading', 'hashing', 'queued', 'merging'].includes(t.status)).length)
 const filtered = computed(() => {

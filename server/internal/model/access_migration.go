@@ -6,7 +6,10 @@ import (
 	"strings"
 )
 
-const accessMigratedKey = "access_migrated_v267"
+const (
+	accessMigratedKey      = "access_migrated_v267"
+	tasksAccessMigratedKey = "tasks_access_v1"
+)
 
 type legacyGroupRow struct {
 	ID               uint
@@ -232,7 +235,7 @@ type coreFeatureDefault struct {
 
 // coreFeatureCatalog 与 internal/apps/manifest.go 对齐（仅核心功能；已映射插件的 key 自动跳过）。
 var coreFeatureCatalog = []coreFeatureDefault{
-	{"app_center", true}, {"offline_http", true}, {"bt", true}, {"webdav", true}, {"office", true},
+	{"app_center", true}, {"offline_http", true}, {"bt", true}, {"tasks", true}, {"webdav", true}, {"office", true},
 	{"archive_view", true}, {"mindmap", true}, {"whiteboard", true}, {"flowchart", true}, {"image_editor", true},
 	{"pdf_reader", true}, {"pdf_toolbox", true}, {"thumbnail", true}, {"version", true}, {"notify", true},
 	{"global_search", true}, {"storage_analysis", true}, {"share", true}, {"usershare", true}, {"browser", true},
@@ -248,4 +251,47 @@ func coreKnown(key string) bool {
 		}
 	}
 	return false
+}
+
+// MigrateTasksAccess 任务中心纳入核心功能后的一次性兼容迁移：
+// 存量非访客用户组保留原本可直接访问任务中心的状态（补 core:tasks）；访客组不授予；
+// 不触碰任何 UserAppException（管理员已有的个人单独授权/禁用保持原样）。
+// 之后新建的用户组默认不勾选任务中心，需管理员显式授权。
+func MigrateTasksAccess() {
+	if DB == nil {
+		return
+	}
+	var marker SiteSetting
+	if err := DB.Where("`key` = ?", tasksAccessMigratedKey).First(&marker).Error; err == nil && marker.Key != "" {
+		return
+	}
+	visitorID := visitorGroupID()
+	var groups []UserGroup
+	if err := DB.Find(&groups).Error; err != nil {
+		log.Printf("[CloudPan] 读取用户组失败，跳过任务中心权限迁移: %v", err)
+		return
+	}
+	appID := CoreAppID("tasks")
+	for _, g := range groups {
+		if g.ID == visitorID {
+			continue
+		}
+		var cnt int64
+		DB.Model(&GroupAppAccess{}).
+			Where("group_id = ? AND app_id = ? AND kind = ? AND allow = ?", g.ID, appID, "core", true).
+			Count(&cnt)
+		if cnt > 0 {
+			continue
+		}
+		if err := DB.Create(&GroupAppAccess{GroupID: g.ID, AppID: appID, Kind: "core", Allow: true}).Error; err != nil {
+			log.Printf("[CloudPan] 迁移任务中心权限失败(group=%d): %v", g.ID, err)
+			return
+		}
+	}
+	if err := DB.Where("`key` = ?", tasksAccessMigratedKey).Delete(&SiteSetting{}).Error; err != nil {
+		log.Printf("[CloudPan] 写入任务中心权限迁移标记失败: %v", err)
+		return
+	}
+	DB.Create(&SiteSetting{Key: tasksAccessMigratedKey, Value: "1"})
+	BumpAccessVersion()
 }

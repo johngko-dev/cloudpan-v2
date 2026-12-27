@@ -21,4 +21,8 @@ describe('notificationTarget', () => {
   it('普通通知不制造无效跳转', () => {
     expect(notificationTarget({ type: 'system', refId: 9 })).toBeNull()
   })
+
+  it('任务中心不可用时任务通知降级为仅已读，不生成深链', () => {
+    expect(notificationTarget({ type: 'task', refId: 42 }, { tasksAvailable: false })).toBeNull()
+  })
 })

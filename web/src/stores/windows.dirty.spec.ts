@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 vi.mock('./session', () => ({ useSession: () => ({ osTheme: 'win12', user: { id: 1, role: 'user' } }) }))
-vi.mock('./appstate', () => ({ useAppState: () => ({ isAvailable: () => true, loaded: true }) }))
+vi.mock('./appstate', () => ({ useAppState: () => ({ isAvailable: () => true, canUsePackage: () => true, loaded: true }) }))
 vi.mock('../themes/registry', () => ({
   resolveTheme: () => ({ geometry: { top: 0, bottom: 50, left: 0, right: 0 }, snapEdges: true, wallpapers: [] })
 }))

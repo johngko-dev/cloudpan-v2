@@ -94,6 +94,62 @@ func TestMigrateAccessFromLegacyAndDropColumns(t *testing.T) {
 	}
 }
 
+func TestMigrateTasksAccessPreservesGroupsAndSkipsVisitor(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := DB
+	DB = db
+	t.Cleanup(func() { DB = old })
+	if err := db.AutoMigrate(&UserGroup{}, &GroupAppAccess{}, &UserAppException{}, &SiteSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	def := UserGroup{Name: "默认用户组", IsDefault: true}
+	other := UserGroup{Name: "设计组"}
+	visitor := UserGroup{Name: "访客"}
+	db.Create(&def)
+	db.Create(&other)
+	db.Create(&visitor)
+	// 已有个人禁用例外不得被迁移覆盖或删除
+	ex := UserAppException{UserID: 99, AppID: CoreAppID("tasks"), Kind: "core", Allow: false}
+	db.Create(&ex)
+
+	MigrateTasksAccess()
+
+	hasTasks := func(gid uint) bool {
+		var n int64
+		db.Model(&GroupAppAccess{}).Where("group_id = ? AND app_id = ? AND kind = ? AND allow = ?", gid, CoreAppID("tasks"), "core", true).Count(&n)
+		return n > 0
+	}
+	if !hasTasks(def.ID) || !hasTasks(other.ID) {
+		t.Fatal("存量非访客用户组应保留任务中心权限")
+	}
+	if hasTasks(visitor.ID) {
+		t.Fatal("访客组不应自动获得任务中心权限")
+	}
+	var got UserAppException
+	if err := db.First(&got, ex.UserID).Error; err != nil || got.Allow {
+		t.Fatalf("个人例外应原样保留: %+v err=%v", got, err)
+	}
+	// 之后新建的用户组不自动授权（依赖一次性标记幂等）
+	late := UserGroup{Name: "新用户组"}
+	db.Create(&late)
+	MigrateTasksAccess()
+	if hasTasks(late.ID) {
+		t.Fatal("迁移完成后新建用户组不应自动获得任务中心权限")
+	}
+	var cnt int64
+	db.Model(&GroupAppAccess{}).Where("app_id = ?", CoreAppID("tasks")).Count(&cnt)
+	if cnt != 2 {
+		t.Fatalf("任务中心授权行数应为 2，实际 %d", cnt)
+	}
+	var marker SiteSetting
+	if err := db.Where("`key` = ?", tasksAccessMigratedKey).First(&marker).Error; err != nil || marker.Key == "" {
+		t.Fatalf("缺少迁移标记: %v", err)
+	}
+}
+
 func itoa(n int) string {
 	b := []byte{}
 	if n == 0 {

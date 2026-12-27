@@ -51,7 +51,7 @@ const CORE_APPS: AppDef[] = [
   { id: 'explorer', name: '此电脑', icon: 'thispc', w: 1000, h: 640, pinned: true, multi: true },
   { id: 'thispc', name: '此电脑', icon: 'thispc', w: 1000, h: 640, desktop: true, pinned: true },
   { id: 'recycle', name: '回收站', icon: 'recycle', w: 960, h: 600, desktop: true, pinned: true },
-  { id: 'tasks', name: '任务中心', icon: 'tasks', w: 780, h: 580, desktop: true, pinned: true },
+  { id: 'tasks', name: '任务中心', icon: 'tasks', w: 780, h: 580, desktop: true, pinned: true, feature: 'tasks' },
   { id: 'myshares', name: '我的共享', icon: 'share', w: 980, h: 620, pinned: true },
   { id: 'shared', name: '来自他人的共享', icon: 'share', w: 900, h: 600, pinned: true, feature: 'usershare' },
   { id: 'appcenter', name: '应用中心', icon: 'appstore', w: 1040, h: 680, pinned: true, feature: 'app_center' },
@@ -119,6 +119,21 @@ export function visibleApps(device: 'desktop' | 'mobile' = 'desktop') {
     })
   }
   return list
+}
+
+/** 当前用户能否使用某应用（与 visibleApps 的显隐规则保持一致）。
+ *  管理员全通（不受 adminOnly/功能停用/组授权/个人禁用影响）；普通用户按核心功能/插件授权判定。
+ *  windows.open 在真正开窗前必须调用，防止隐藏入口后仍被深链或旧窗口绕过。 */
+export function canUseApp(id: string): boolean {
+  const def = appDef(id)
+  if (!def) return false
+  const s = useSession()
+  const apps = useAppState()
+  if (s.user?.role === 'admin') return true
+  if (def.adminOnly) return false
+  if (def.package) return apps.canUsePackage(id)
+  if (def.feature) return apps.isAvailable(def.feature)
+  return true
 }
 
 /** 兼容旧调用：现在“可安装应用”全部由应用中心商店页展示。 */

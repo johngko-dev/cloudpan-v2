@@ -68,14 +68,15 @@ func CanUseCore(u *model.User, key string) bool {
 	if p, ok := model.LegacyPluginID(key); ok {
 		return CanUseApp(u, p)
 	}
+	// 管理员全通：不受全局开关、用户组授权或个人禁用限制；必须早于 AppEnabled 检查。
+	if IsAdmin(u) {
+		return true
+	}
 	if !model.AppEnabled(key) {
 		return false
 	}
 	if u == nil {
 		// 公开分享等匿名入口只受全局开关约束
-		return true
-	}
-	if IsAdmin(u) {
 		return true
 	}
 	aid := model.CoreAppID(key)

@@ -270,10 +270,11 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		// 离线下载（HTTP 或 BT 任一启用即放行）
 		off := &OfflineHandler{}
 		ug.POST("/offline", middleware.AppGateAny("offline_http", "bt"), off.Create)
-		ug.GET("/offline", off.List)
-		ug.DELETE("/offline/:id", off.Cancel)
-		// 任务中心统一轮询（offline/bt/compress/decompress 全类型）
-		ug.GET("/tasks", off.TaskList)
+		ug.GET("/offline", middleware.AppGateAny("offline_http", "bt"), off.List)
+		ug.DELETE("/offline/:id", middleware.AppGateAny("offline_http", "bt"), off.Cancel)
+		// 任务中心统一轮询（仅本人、用户任务类型白名单）与统一取消（仅本人可取消类型）
+		ug.GET("/tasks", middleware.AppGate("tasks"), off.TaskList)
+		ug.DELETE("/tasks/:id", middleware.AppGate("tasks"), off.TaskCancel)
 
 		// 站内通知（每用户隔离，受「站内通知」功能门控）
 		notify := &NotifyHandler{}

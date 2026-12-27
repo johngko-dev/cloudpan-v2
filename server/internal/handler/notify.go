@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
+	"cloudpan/internal/authz"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
@@ -66,18 +68,53 @@ func (h *notifyHub) publish(userID uint, n *model.Notification) {
 	}
 }
 
-// Notify 给用户写入一条站内通知（低频路径同步调用；每用户仅保留最近 notifyKeep 条），并广播给 SSE 订阅者
-func Notify(userID uint, typ, title, content string, refID uint) {
+// notificationAudience 归一化受众值：旧数据空串按历史语义视为仅本人可见。
+func notificationAudience(n *model.Notification) string {
+	if n == nil || strings.TrimSpace(n.Audience) == "" {
+		return model.NotificationAudienceUser
+	}
+	return n.Audience
+}
+
+// notificationVisibleTo 判断某条通知对当前用户是否可见。
+// 普通用户永远只能看到自己名下的 user 通知；管理员可看到自己名下的 user/admin 通知。
+// 管理员的全站审计走 /api/admin/notifications，不在这里越权放行他人通知。
+func notificationVisibleTo(n *model.Notification, u *model.User) bool {
+	if n == nil || u == nil || n.UserID != u.ID {
+		return false
+	}
+	a := notificationAudience(n)
+	if authz.IsAdmin(u) {
+		return a == model.NotificationAudienceUser || a == model.NotificationAudienceAdmin
+	}
+	return a == model.NotificationAudienceUser
+}
+
+// notificationVisibleScope 统一的个人通知可见性查询谓词（List/Unread/Read/Clear 共用）。
+func notificationVisibleScope(db *gorm.DB, u *model.User) *gorm.DB {
+	db = db.Where("user_id = ?", u.ID)
+	if authz.IsAdmin(u) {
+		return db.Where("COALESCE(NULLIF(audience, ''), ?) IN ?", model.NotificationAudienceUser,
+			[]string{model.NotificationAudienceUser, model.NotificationAudienceAdmin})
+	}
+	return db.Where("COALESCE(NULLIF(audience, ''), ?) = ?", model.NotificationAudienceUser, model.NotificationAudienceUser)
+}
+
+// writeNotification 单点写入通知；outbound=true 时同时触发 Webhook/邮件/Web Push。
+// 管理员专属通知只入站内并广播 SSE，不走 Webhook/邮件/Web Push，避免把管理事件外发到普通用户通道。
+func writeNotification(userID uint, typ, title, content string, refID uint, audience string, outbound bool) {
 	if userID == 0 || model.DB == nil {
 		return
 	}
+	if audience == "" {
+		audience = model.NotificationAudienceUser
+	}
 	content = truncateRunes(content, 512)
-	n := &model.Notification{UserID: userID, Type: typ, Title: title, Content: content, RefID: refID}
+	n := &model.Notification{UserID: userID, Audience: audience, Type: typ, Title: title, Content: content, RefID: refID}
 	if err := model.DB.Create(n).Error; err != nil {
 		return
 	}
 	// 裁剪移出请求路径：每 notifyTrimEvery 条触发一次异步裁剪，另有 sweepLoop 每小时全局兜底。
-	// 原先每条通知都同步跑「Pluck 200 个 id + NOT IN 删除」两次往返，通知风暴时 DB 压力成倍。
 	if atomic.AddInt64(&notifySeq, 1)%notifyTrimEvery == 0 {
 		uid := userID
 		go func() {
@@ -86,6 +123,9 @@ func Notify(userID uint, typ, title, content string, refID uint) {
 		}()
 	}
 	hub.publish(userID, n)
+	if !outbound {
+		return
+	}
 	dispatchOutbound(userID, n)
 	// B9 Web Push：推给该用户已订阅的浏览器（异步，失败只记日志）
 	if n.Title != "" {
@@ -94,6 +134,27 @@ func Notify(userID uint, typ, title, content string, refID uint) {
 			defer func() { _ = recover() }()
 			pushUser(userID, p)
 		}()
+	}
+}
+
+// Notify 给用户写入一条「仅本人可见」的站内通知（低频路径同步调用；每用户仅保留最近 notifyKeep 条），并广播给 SSE 订阅者
+func Notify(userID uint, typ, title, content string, refID uint) {
+	writeNotification(userID, typ, title, content, refID, model.NotificationAudienceUser, true)
+}
+
+// NotifyAdmins 给每个有效管理员账号写入一条管理员专属通知（每人独立已读/清除状态）。
+// 只做站内写入 + SSE 广播，不触发 Webhook/邮件/Web Push。
+func NotifyAdmins(typ, title, content string, refID uint) {
+	if model.DB == nil {
+		return
+	}
+	var admins []model.User
+	model.DB.Where("role = ? AND disabled = ?", "admin", false).Find(&admins)
+	for _, u := range admins {
+		if u.ID == 0 {
+			continue
+		}
+		writeNotification(u.ID, typ, title, content, refID, model.NotificationAudienceAdmin, false)
 	}
 }
 
@@ -291,7 +352,8 @@ func (h *NotifyHandler) List(c *gin.Context) {
 		limit = 50
 	}
 	var items []model.Notification
-	model.DB.Where("user_id = ? AND cleared = ?", x.user.ID, false).Order("id DESC").Limit(limit).Find(&items)
+	notificationVisibleScope(model.DB.Model(&model.Notification{}), x.user).
+		Where("cleared = ?", false).Order("id DESC").Limit(limit).Find(&items)
 	dto.OK(c, items)
 }
 
@@ -299,7 +361,8 @@ func (h *NotifyHandler) List(c *gin.Context) {
 func (h *NotifyHandler) Unread(c *gin.Context) {
 	x := ctxOf(c)
 	var n int64
-	model.DB.Model(&model.Notification{}).Where("user_id = ? AND `read` = ? AND cleared = ?", x.user.ID, false, false).Count(&n)
+	notificationVisibleScope(model.DB.Model(&model.Notification{}), x.user).
+		Where("`read` = ? AND cleared = ?", false, false).Count(&n)
 	dto.OK(c, gin.H{"count": n})
 }
 
@@ -307,9 +370,8 @@ func (h *NotifyHandler) Unread(c *gin.Context) {
 // （从通知中心隐藏，数据保留在库供管理员审计），并写一条审计日志记录清除动作与条数。
 func (h *NotifyHandler) Clear(c *gin.Context) {
 	x := ctxOf(c)
-	res := model.DB.Model(&model.Notification{}).
-		Where("user_id = ? AND cleared = ?", x.user.ID, false).
-		UpdateColumn("cleared", true)
+	res := notificationVisibleScope(model.DB.Model(&model.Notification{}), x.user).
+		Where("cleared = ?", false).UpdateColumn("cleared", true)
 	n := res.RowsAffected
 	middleware.Audit(c, "notify_clear", fmt.Sprintf("一键清除 %d 条通知（软清除，数据保留）", n))
 	dto.OK(c, gin.H{"cleared": n})
@@ -336,6 +398,10 @@ func (h *NotifyHandler) Stream(c *gin.Context) {
 		case <-c.Request.Context().Done():
 			return
 		case n := <-ch:
+			// 订阅按 userID 隔离；这里再校验一次受众，防止未来广播变更时把管理员通知串给他人
+			if !notificationVisibleTo(n, x.user) {
+				continue
+			}
 			c.SSEvent("notify", n)
 			c.Writer.Flush()
 		case <-beat.C:
@@ -356,12 +422,22 @@ func (h *NotifyHandler) Read(c *gin.Context) {
 		dto.Fail(c, 400, "参数错误")
 		return
 	}
-	q := model.DB.Model(&model.Notification{}).Where("user_id = ? AND `read` = ?", x.user.ID, false)
 	if in.All {
-		q.UpdateColumn("read", true)
+		notificationVisibleScope(model.DB.Model(&model.Notification{}), x.user).
+			Where("`read` = ?", false).UpdateColumn("read", true)
 		middleware.Audit(c, "notify", "全部标记已读")
 	} else {
-		q.Where("id = ?", in.ID).UpdateColumn("read", true)
+		// 先按统一可见性谓词确认目标可见：他人通知/管理员专属通知一律按不存在处理，不泄露存在性；
+		// 已读通知重复标记保持幂等成功。
+		var n model.Notification
+		if err := notificationVisibleScope(model.DB.Model(&model.Notification{}), x.user).
+			Where("id = ?", in.ID).First(&n).Error; err != nil {
+			dto.Fail(c, 404, "通知不存在")
+			return
+		}
+		if !n.Read {
+			model.DB.Model(&n).UpdateColumn("read", true)
+		}
 	}
 	dto.OK(c, nil)
 }

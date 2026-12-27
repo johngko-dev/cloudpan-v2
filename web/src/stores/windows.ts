@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { appDef } from './apps'
+import { appDef, canUseApp } from './apps'
 import { useToast } from './dialog'
 import { useSession } from './session'
 import { resolveTheme } from '../themes/registry'
@@ -81,6 +81,11 @@ export const useWindows = defineStore('windows', {
       const installedDef = appDef(app)
       if (!installedDef) {
         useToast().show('该应用未安装，请管理员在应用中心安装后使用', 'info')
+        return -1
+      }
+      // 权限/功能开关门禁：入口隐藏只是体验优化，深链、通知、脚本与残留调用也必须拦在开窗前
+      if (!canUseApp(app)) {
+        useToast().show('该应用已被停用或当前账号无权限使用', 'info')
         return -1
       }
       // 单实例应用（AppDef.multi 未置位的）：聚焦已有窗口（带新 props 时同步——设置深链/浏览器 URL 等场景）。

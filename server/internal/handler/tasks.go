@@ -793,6 +793,10 @@ func (h *OfflineHandler) Create(c *gin.Context) {
 	dto.OK(c, t)
 }
 
+// 任务中心可见的用户任务类型白名单：即便库中混入历史/内部类型，也只返回用户任务。
+var userVisibleTaskTypes = []string{"upload", "offline", "bt", "compress", "decompress", "transfer"}
+var userCancelableTaskTypes = []string{"offline", "bt", "compress", "decompress", "transfer"}
+
 func (h *OfflineHandler) List(c *gin.Context) {
 	x := ctxOf(c)
 	var items []model.Task
@@ -800,25 +804,38 @@ func (h *OfflineHandler) List(c *gin.Context) {
 	dto.OK(c, items)
 }
 
-// TaskList 列当前用户全部任务（offline/bt/compress/decompress），任务中心统一轮询用
+// TaskList 列当前用户全部用户任务（upload/offline/bt/compress/decompress/transfer），任务中心统一轮询用。
+// 普通用户只能看到自己的任务（与同组/其他用户隔离）；管理员全站任务走 /api/admin/tasks。
 func (h *OfflineHandler) TaskList(c *gin.Context) {
 	x := ctxOf(c)
 	var items []model.Task
-	model.DB.Where("user_id = ?", x.user.ID).Order("id DESC").Limit(50).Find(&items)
+	model.DB.Where("user_id = ? AND type IN ?", x.user.ID, userVisibleTaskTypes).Order("id DESC").Limit(50).Find(&items)
 	dto.OK(c, items)
 }
 
-func (h *OfflineHandler) Cancel(c *gin.Context) {
+func (h *OfflineHandler) cancelOwned(c *gin.Context, allowedTypes []string) {
 	x := ctxOf(c)
 	id := parseUintParam(c, "id")
 	var t model.Task
-	if err := model.DB.Where("id = ? AND user_id = ?", id, x.user.ID).First(&t).Error; err != nil {
+	if err := model.DB.Where("id = ? AND user_id = ? AND type IN ?", id, x.user.ID, allowedTypes).First(&t).Error; err != nil {
 		dto.Fail(c, 404, "任务不存在")
 		return
 	}
-	pool.cancel(id)
+	if pool != nil {
+		pool.cancel(id)
+	}
 	model.DB.Model(&t).UpdateColumn("status", "canceled")
 	dto.OK(c, nil)
+}
+
+// Cancel DELETE /api/offline/:id — 仅离线下载/BT 任务，且只能取消本人任务（设置页/资源管理器离线队列使用）。
+func (h *OfflineHandler) Cancel(c *gin.Context) {
+	h.cancelOwned(c, []string{"offline", "bt"})
+}
+
+// TaskCancel DELETE /api/tasks/:id — 任务中心统一取消：仅本人、仅可取消类型（压缩/解压/离线/BT/转存）。
+func (h *OfflineHandler) TaskCancel(c *gin.Context) {
+	h.cancelOwned(c, userCancelableTaskTypes)
 }
 
 func parseUintParam(c *gin.Context, key string) uint {

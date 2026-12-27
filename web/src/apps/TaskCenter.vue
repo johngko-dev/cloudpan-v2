@@ -1,6 +1,12 @@
 <template>
   <!-- 统一任务中心：聚合「本机上传/秒传队列（transfer store）」与「服务端离线下载队列（5s 轮询）」 -->
   <div class="app-root tc-root">
+    <div v-if="!allowed" class="tc-blocked">
+      <AppIcon name="tasks" :size="36" />
+      <b>任务中心已停用或暂无权限</b>
+      <p>请联系管理员为你的用户组开通「任务中心」功能。上传、离线下载等已有功能不受影响。</p>
+    </div>
+    <template v-else>
     <div class="app-toolbar">
       <AppIcon name="tasks" :size="18" />
       <b>任务中心</b>
@@ -11,9 +17,13 @@
         <button class="tc-tab" :class="{ on: tab === 'history' }" @click="switchTab('history')">
           操作记录 <span class="tc-tab-n">{{ histTotal }}</span>
         </button>
+        <button v-if="isAdmin" class="tc-tab" :class="{ on: tab === 'all' }" @click="switchTab('all')">
+          全站任务 <span class="tc-tab-n">{{ allTasks.length }}</span>
+        </button>
       </div>
       <span class="tc-sub" v-if="tab === 'running'">进行中 {{ runningCount }} · 已完成 {{ finishedCount }}</span>
-      <span class="tc-sub" v-else>全部操作留痕 · 共 {{ histTotal }} 条</span>
+      <span class="tc-sub" v-else-if="tab === 'history'">全部操作留痕 · 共 {{ histTotal }} 条</span>
+      <span class="tc-sub" v-else>管理员视角 · 全站最近 {{ allTasks.length }} 条</span>
       <div style="flex: 1"></div>
       <template v-if="tab === 'running'">
         <button class="tool-btn" :disabled="refreshing" @click="() => { loadOffline(); loadTasks() }" title="刷新任务">
@@ -22,11 +32,16 @@
         <button class="tool-btn" :disabled="!tc.tasks.some(t => t.status === 'done' || t.status === 'instant')"
           @click="tc.clearFinished()">清除已完成</button>
       </template>
-      <template v-else>
+      <template v-else-if="tab === 'history'">
         <button class="tool-btn" :disabled="histLoading" @click="loadHistory(true)" title="刷新操作记录">
           <AppIcon name="refresh" :size="15" />
         </button>
         <button class="tool-btn" @click="exportHistory">导出 CSV</button>
+      </template>
+      <template v-else>
+        <button class="tool-btn" :disabled="allLoading" @click="loadAdminTasks" title="刷新全站任务">
+          <AppIcon name="refresh" :size="15" />
+        </button>
       </template>
     </div>
 
@@ -158,7 +173,7 @@
           <option value="share">分享与协作</option>
           <option value="auth">登录与账户</option>
           <option value="settings">设置</option>
-          <option value="admin">管理操作</option>
+          <option v-if="isAdmin" value="admin">管理操作</option>
           <option value="system">系统</option>
         </select>
         <select class="input" v-model="histStatus" @change="loadHistory(true)">
@@ -208,6 +223,37 @@
         <button class="btn" :disabled="histLoading" @click="loadHistory(false)">{{ histLoading ? '加载中…' : `加载更多（已显示 ${histItems.length}/${histTotal}）` }}</button>
       </div>
     </div>
+
+    <!-- 管理员全站任务：仅管理员可见且只在选中该页签时请求 /api/admin/tasks；普通用户永不请求 -->
+    <div v-if="tab === 'all'" class="tc-body">
+      <div class="tc-sec">
+        <div class="tc-sec-title">
+          <AppIcon name="admin" :size="15" /> 全站任务（所有用户）
+          <span class="tc-sec-count">{{ allTasks.length }}</span>
+          <span class="tc-sub">最近 100 条</span>
+        </div>
+        <div v-if="allLoading && !allTasks.length" class="tc-empty">正在加载全站任务…</div>
+        <div v-else-if="!allTasks.length" class="tc-empty">暂无任务记录</div>
+        <div v-for="t in allTasks" :key="'all' + t.id" class="tc-all-row">
+          <div class="tc-all-user">{{ t.username || ('用户#' + t.userId) }}</div>
+          <div class="tc-all-main">
+            <div class="tc-all-name" :title="taskDisplayName(t)">{{ taskDisplayName(t) }}</div>
+            <div class="tc-subline">#{{ t.id }} · {{ fmtFullTime(t.createdAt) }}</div>
+            <div v-if="t.status === 'error' && t.error" class="tc-hist-err">{{ t.error }}</div>
+          </div>
+          <span class="tc-badge" :class="taskBadgeClass(t.status)">{{ adminTaskStatus(t.status) }}</span>
+          <div class="tc-all-progress">
+            <div class="tc-bar">
+              <div class="tc-bar-fill" :class="{ err: t.status === 'error', ok: t.status === 'finished' }"
+                :style="{ width: (t.status === 'finished' ? 100 : Math.max(0, Math.min(100, t.progress || 0))) + '%' }"></div>
+            </div>
+            <span>{{ t.status === 'finished' ? 100 : Math.round(t.progress || 0) }}%</span>
+          </div>
+          <span class="tc-all-type">{{ taskTypeName(t.type) }}</span>
+        </div>
+      </div>
+    </div>
+    </template>
   </div>
 </template>
 
@@ -217,13 +263,20 @@ import AppIcon from '../components/AppIcon.vue'
 import { get, post, del } from '../api/http'
 import { useTransfer } from '../stores/transfer'
 import { canUseOffline } from '../stores/apps'
-import { auditApi, type AuditItem } from '../api/modules'
+import { useAppState } from '../stores/appstate'
+import { useSession } from '../stores/session'
+import { adminApi, auditApi, type AuditItem, type TaskItem } from '../api/modules'
 
 const hostProps = defineProps<{ props?: { focusTaskId?: number; tab?: string } }>()
 const focusTaskId = computed(() => Number(hostProps.props?.focusTaskId || 0))
 function isFocused(id: string | number) { return focusTaskId.value > 0 && Number(id) === focusTaskId.value }
 
 const tc = useTransfer()
+const appstate = useAppState()
+const session = useSession()
+const isAdmin = computed(() => session.user?.role === 'admin')
+// 任务中心核心功能门禁：管理员全通；普通用户按组/个人权限与全局开关决定（未加载完成前 fail-closed）
+const allowed = computed(() => appstate.isAvailable('tasks'))
 // 响应式：离线下载可用性取决于异步加载的用户组权限与系统功能开关
 const offlineAllowed = computed(() => canUseOffline())
 
@@ -290,7 +343,7 @@ const refreshing = ref(false)
 let timer: number | undefined
 
 async function loadOffline() {
-  if (!offlineAllowed.value) return
+  if (!allowed.value || !offlineAllowed.value) return
   refreshing.value = true
   try {
     const d = await get<any[]>('/offline')
@@ -305,7 +358,7 @@ async function loadOffline() {
   }
 }
 async function loadPolicies() {
-  if (!offlineAllowed.value) return
+  if (!allowed.value || !offlineAllowed.value) return
   try {
     const d = await get<any[]>('/policies')
     offPolicies.value = d || []
@@ -332,7 +385,7 @@ async function addOffline() {
   }
 }
 async function cancelOffline(id: number) {
-  try { await del(`/offline/${id}`); await loadOffline() } catch (e: any) { offMsg.value = e?.message || '取消失败' }
+  try { await del(`/tasks/${id}`); await loadOffline() } catch (e: any) { offMsg.value = e?.message || '取消失败' }
 }
 
 // ---- 服务端任务（GET /tasks 全类型，一次拉取分两路：压缩/解压 + 上传）----
@@ -341,6 +394,7 @@ const fileTasks = ref<FileTask[]>([])
 interface ServerUpload { id: number; status: string; progress: number; error: string; name: string; parent: string; size: number; sid: string; phase: string }
 const serverUploads = ref<ServerUpload[]>([])
 async function loadTasks() {
+  if (!allowed.value) return
   try {
     const d = await get<any[]>('/tasks')
     fileTasks.value = (d || [])
@@ -397,7 +451,7 @@ function ftStatusText(t: FileTask) {
   }
 }
 async function cancelFileTask(id: number) {
-  try { await del(`/offline/${id}`); await loadTasks() } catch (e: any) { toastFile(e?.message || '取消失败') }
+  try { await del(`/tasks/${id}`); await loadTasks() } catch (e: any) { toastFile(e?.message || '取消失败') }
 }
 function toastFile(msg: string) { /* 文件任务取消失败提示（复用离线区错误位避免跨区干扰） */ offMsg.value = msg }
 
@@ -413,7 +467,7 @@ watch([focusTaskId, serverUploads, offline, fileTasks], async () => {
 }, { flush: 'post' })
 
 // ---- 操作记录（任务中心时间线）----
-const tab = ref<'running' | 'history'>('running')
+const tab = ref<'running' | 'history' | 'all'>('running')
 const histItems = ref<AuditItem[]>([])
 const histTotal = ref(0)
 const histPage = ref(1)
@@ -496,7 +550,8 @@ const histGroups = computed(() => {
   return out
 })
 async function loadHistory(reset = true) {
-  if (histLoading.value) return
+  if (histLoading.value || !allowed.value) return
+  if (!isAdmin.value && histCategory.value === 'admin') histCategory.value = 'all'
   histLoading.value = true
   try {
     if (reset) { histPage.value = 1 }
@@ -515,12 +570,22 @@ async function loadHistory(reset = true) {
   } catch { /* 保留已加载记录 */ }
   finally { histLoading.value = false }
 }
-function switchTab(t: 'running' | 'history') {
+function stopHistoryTimer() {
+  if (histTimer != null) { window.clearInterval(histTimer); histTimer = undefined }
+}
+function startHistoryTimer() {
+  if (histTimer == null) histTimer = window.setInterval(() => { if (allowed.value && tab.value === 'history' && !histLoading.value) void loadHistory(true) }, 8000)
+}
+function switchTab(t: 'running' | 'history' | 'all') {
+  if (!allowed.value) return
+  if (t === 'all' && !isAdmin.value) return
   tab.value = t
   if (t === 'history') {
     void loadHistory(true)
-    if (histTimer == null) histTimer = window.setInterval(() => { if (tab.value === 'history' && !histLoading.value) void loadHistory(true) }, 8000)
-  } else if (histTimer != null) { window.clearInterval(histTimer); histTimer = undefined }
+    startHistoryTimer()
+  } else stopHistoryTimer()
+  if (t === 'all') void loadAdminTasks()
+  if (t === 'running') { void loadOffline(); void loadTasks() }
 }
 function csvCell(v: any) { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }
 async function exportHistory() {
@@ -549,17 +614,83 @@ async function exportHistory() {
   } catch (e: any) { toastFile(e?.message || '导出失败') }
 }
 
-onMounted(() => {
+// ---- 管理员全站任务（只读） ----
+const allTasks = ref<TaskItem[]>([])
+const allLoading = ref(false)
+let allReqSeq = 0
+async function loadAdminTasks() {
+  if (!allowed.value || !isAdmin.value) return
+  const seq = ++allReqSeq
+  allLoading.value = true
+  try {
+    const d = await adminApi.tasks()
+    if (seq === allReqSeq) allTasks.value = d || []
+  } catch { /* 保留已加载记录 */ } finally {
+    if (seq === allReqSeq) allLoading.value = false
+  }
+}
+function taskTypeName(t: string) {
+  return ({ upload: '上传', offline: 'HTTP 离线', bt: 'BT/磁力链', compress: '压缩', decompress: '解压', transfer: '转存' } as Record<string, string>)[t] || t
+}
+function adminTaskStatus(s: string) {
+  return ({ queued: '排队中', processing: '执行中', finished: '已完成', error: '失败', canceled: '已取消' } as Record<string, string>)[s] || s
+}
+function taskBadgeClass(s: string) {
+  if (s === 'finished') return 'ok'
+  if (s === 'error') return 'fail'
+  if (s === 'canceled') return 'idle'
+  return 'run'
+}
+function taskDisplayName(t: TaskItem) {
+  let p: any = {}
+  try { p = JSON.parse(t.props || '{}') } catch { /* ignore */ }
+  if (p.name) return String(p.name)
+  if (p.url) return String(p.url)
+  if (p.path) return String(p.path).split('/').filter(Boolean).pop() || String(p.path)
+  return `${taskTypeName(t.type)} #${t.id}`
+}
+
+let pollStarted = false
+function startPolling() {
+  if (pollStarted || !allowed.value) return
+  pollStarted = true
+  if (hostProps.props?.tab === 'history' && tab.value === 'running') tab.value = 'history'
+  if (tab.value === 'history') {
+    void loadHistory(true)
+    startHistoryTimer()
+  }
+  if (tab.value === 'all' && isAdmin.value) void loadAdminTasks()
   loadOffline()
   loadTasks()
   loadPolicies()
-  if (hostProps.props?.tab === 'history') switchTab('history')
-  timer = window.setInterval(() => { loadOffline(); loadTasks() }, 5000)
+  timer = window.setInterval(() => {
+    if (!allowed.value) return
+    loadOffline()
+    loadTasks()
+  }, 5000)
+}
+function stopPolling() {
+  pollStarted = false
+  if (timer) { window.clearInterval(timer); timer = undefined }
+  stopHistoryTimer()
+  allReqSeq++ // 丢弃停权前发出的在途全站任务响应
+  allLoading.value = false
+}
+
+onMounted(startPolling)
+watch(allowed, (v) => {
+  if (v) startPolling()
+  else stopPolling()
 })
-onBeforeUnmount(() => {
-  if (timer) window.clearInterval(timer)
-  if (histTimer != null) window.clearInterval(histTimer)
+watch(isAdmin, (admin) => {
+  if (admin || !allowed.value) return
+  // 管理员身份被收回：立刻退出全站视图，丢弃已加载的全站任务数据
+  allReqSeq++
+  allTasks.value = []
+  allLoading.value = false
+  if (tab.value === 'all') switchTab('running')
 })
+onBeforeUnmount(stopPolling)
 </script>
 
 <style scoped>
@@ -641,4 +772,20 @@ onBeforeUnmount(() => {
 .tc-hist-detail { margin-top: 8px; padding: 8px 10px; border-radius: 7px; background: rgba(127,127,127,.08); font-size: 12px; color: var(--text-2); line-height: 1.7; word-break: break-all; }
 .tc-hist-detail code { font-size: 11px; white-space: pre-wrap; }
 .tc-more { display: flex; justify-content: center; padding: 14px; }
+.tc-blocked {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: 40px 24px; text-align: center; color: var(--text-2);
+}
+.tc-blocked b { font-size: 15px; color: var(--text-1); }
+.tc-blocked p { margin: 0; font-size: 12.5px; color: var(--text-3); max-width: 420px; line-height: 1.7; }
+.tc-all-row {
+  display: grid; grid-template-columns: 110px 1fr 62px 150px 76px; gap: 10px; align-items: center;
+  padding: 9px 6px; border-bottom: 1px solid var(--stroke);
+}
+.tc-all-user { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-all-main { min-width: 0; }
+.tc-all-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-all-progress { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
+.tc-all-progress .tc-bar { flex: 1; margin-top: 0; }
+.tc-all-type { font-size: 11.5px; color: var(--text-2); text-align: right; white-space: nowrap; }
 </style>

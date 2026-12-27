@@ -118,6 +118,7 @@
         <div class="np-title">
           <AppIcon :name="n.type === 'task' ? 'cloud' : n.type === 'quota' ? 'drive' : 'info'" :size="15" />
           <span>{{ n.title }}</span>
+          <span v-if="n.audience === 'admin'" class="np-aud-badge" title="管理员专属通知，普通用户不可见">管理员</span>
         </div>
         <div class="np-content">{{ n.content }}</div>
         <div class="np-time"><span>{{ fmtTime(n.createdAt) }}</span><b v-if="notify.actionLabel(n)">{{ notify.actionLabel(n) }} →</b></div>

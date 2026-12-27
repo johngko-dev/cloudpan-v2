@@ -28,7 +28,7 @@
             </div>
           </div>
           <!-- 传输任务：点击进任务中心 -->
-          <div class="wg-card wg-click" @click="openTasks">
+          <div v-if="tasksAllowed" class="wg-card wg-click" @click="openTasks">
             <p class="wg-tit">传输任务<span v-if="transfer.activeCount" class="wg-badge">{{ transfer.activeCount }} 进行中</span></p>
             <template v-if="transfer.tasks.length">
               <div v-for="t in transfer.tasks.slice(0, 3)" :key="t.id" class="wg-drive">
@@ -59,6 +59,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { fsApi, type Policy, type StarItem } from '../api/modules'
 import { useTransfer } from '../stores/transfer'
+import { useAppState } from '../stores/appstate'
 import { useSession } from '../stores/session'
 import { useWindows } from '../stores/windows'
 import ClockCard from '../themes/windows/widgets/ClockCard.vue'
@@ -68,8 +69,10 @@ import WxCard from '../themes/windows/widgets/WxCard.vue'
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const transfer = useTransfer()
+const appstate = useAppState()
 const session = useSession()
 const store = useWindows()
+const tasksAllowed = computed(() => appstate.isAvailable('tasks'))
 
 // 存储空间：各盘用量（相对最大盘归一化为条形）+ 个人配额
 const drives = ref<(Policy & { _pct: number })[]>([])

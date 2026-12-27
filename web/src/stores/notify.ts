@@ -6,6 +6,11 @@ import { useAppState } from './appstate'
 import { useWindows } from './windows'
 import { notificationTarget } from '../utils/notificationTarget'
 
+// 通知深链：任务中心被停用/无权限时 task 通知仍可展示和已读，但不显示「查看任务」也不尝试开窗
+function resolveTarget(n: NotifyItem) {
+  return notificationTarget(n, { tasksAvailable: useAppState().isAvailable('tasks') })
+}
+
 // 模块级：权限未决时的 watcher（页面生命周期内只建一个，任务栏多次挂载不重复订阅）
 let permWatcher: (() => void) | null = null
 // 模块级：visibilitychange 监听只绑一次（见 startPolling）
@@ -70,11 +75,11 @@ export const useNotify = defineStore('notify', {
       n.read = true
       this.unread = Math.max(0, this.unread - 1)
     },
-    actionLabel(n: NotifyItem) { return notificationTarget(n)?.label || '' },
+    actionLabel(n: NotifyItem) { return resolveTarget(n)?.label || '' },
     async activate(n: NotifyItem) {
       // 已读失败时保留面板，避免用户点了通知却既没有反馈也没有跳转
       try { await this.markRead(n.id) } catch { return }
-      const target = notificationTarget(n)
+      const target = resolveTarget(n)
       if (!target) return
       const windows = useWindows()
       windows.open(target.app, target.props, { title: target.title, icon: target.icon })
@@ -90,6 +95,14 @@ export const useNotify = defineStore('notify', {
       try { await notifyApi.clear() } catch { return }
       this.list = []
       this.unread = 0
+    },
+    /** 登出/切换账号：停轮询与 SSE，并清空所有通知内存态，防止上一账号列表残留。 */
+    reset() {
+      this.stopPolling()
+      this.list = []
+      this.unread = 0
+      this.loading = false
+      this.open = false
     },
     startPolling() {
       if (this.pollActive) return

@@ -79,7 +79,13 @@ export const useSession = defineStore('session', {
       } catch { /* offline */ }
     },
     async loadMe() {
+      const prevUserId = this.user?.id
       const d = await authApi.me()
+      // 同一标签页直接换账号登录（未先走 logout）时也清空上一账号的窗口/通知/权限快照
+      if (prevUserId && d.user && prevUserId !== d.user.id) {
+        const { resetAccountScopedState } = await import('./accountReset')
+        resetAccountScopedState()
+      }
       this.user = d.user
       this.group = d.group
       this.quotaBytes = Number(d.quotaBytes || 0)
@@ -130,6 +136,7 @@ export const useSession = defineStore('session', {
       clearToken()
       this.user = null
       this.locked = false
+      void import('./accountReset').then(m => m.resetAccountScopedState())
       location.hash = '#/login'
     }
   }
