@@ -441,6 +441,56 @@ func VerifyLocalBlobs(policyID uint) (*BlobVerifyReport, error) {
 		for _, c := range counts {
 			refMap[c.Hash] = c.Cnt
 		}
+		var refs []model.BlobRef
+		if err := model.DB.Where("policy_id = ?", p.ID).Find(&refs).Error; err != nil {
+			return nil, err
+		}
+		// 批量核对引用台账的目标是否存在（回收站中的节点仍算存在，其引用按设计保留）。
+		nodeIDs := make([]uint, 0)
+		versionIDs := make([]uint, 0)
+		seenNode := map[uint]struct{}{}
+		seenVersion := map[uint]struct{}{}
+		for _, r := range refs {
+			switch r.RefType {
+			case "node":
+				if _, ok := seenNode[r.RefID]; !ok {
+					seenNode[r.RefID] = struct{}{}
+					nodeIDs = append(nodeIDs, r.RefID)
+				}
+			case "version":
+				if _, ok := seenVersion[r.RefID]; !ok {
+					seenVersion[r.RefID] = struct{}{}
+					versionIDs = append(versionIDs, r.RefID)
+				}
+			}
+		}
+		existingTargets := func(modelPtr interface{}, ids []uint) (map[uint]struct{}, error) {
+			found := make(map[uint]struct{}, len(ids))
+			const chunk = 500
+			for start := 0; start < len(ids); start += chunk {
+				end := start + chunk
+				if end > len(ids) {
+					end = len(ids)
+				}
+				var got []uint
+				if err := model.DB.Model(modelPtr).Where("policy_id = ? AND id IN ?", p.ID, ids[start:end]).
+					Pluck("id", &got).Error; err != nil {
+					return nil, err
+				}
+				for _, id := range got {
+					found[id] = struct{}{}
+				}
+			}
+			return found, nil
+		}
+		existingNodes, err := existingTargets(&model.FsNode{}, nodeIDs)
+		if err != nil {
+			return nil, err
+		}
+		existingVersions, err := existingTargets(&model.FileVersion{}, versionIDs)
+		if err != nil {
+			return nil, err
+		}
 		for _, o := range objs {
 			actual := refMap[o.Hash]
 			if actual != o.RefCount {
@@ -462,6 +512,24 @@ func VerifyLocalBlobs(policyID uint) (*BlobVerifyReport, error) {
 		for hash, cnt := range refMap {
 			if _, ok := objMap[hash]; !ok {
 				add(p, "missing_object_row", hash, 0, fmt.Sprintf("引用台账指向不存在的对象记录（%d 条引用）", cnt))
+			}
+		}
+		for _, r := range refs {
+			size := int64(0)
+			if o, ok := objMap[r.Hash]; ok {
+				size = o.Size
+			}
+			switch r.RefType {
+			case "node":
+				if _, ok := existingNodes[r.RefID]; !ok {
+					add(p, "orphan_ref", r.Hash, size, fmt.Sprintf("节点引用指向不存在的文件节点（refId=%d）", r.RefID))
+				}
+			case "version":
+				if _, ok := existingVersions[r.RefID]; !ok {
+					add(p, "orphan_ref", r.Hash, size, fmt.Sprintf("版本引用指向不存在的历史版本（refId=%d）", r.RefID))
+				}
+			default:
+				add(p, "orphan_ref", r.Hash, size, fmt.Sprintf("未知引用类型 %q（refId=%d）", r.RefType, r.RefID))
 			}
 		}
 		// 扫描 objects/ 目录，发现没有任何对象记录的孤立物理文件（跳过 .tmp 暂存目录与非对象文件）。
@@ -504,7 +572,10 @@ func VerifyLocalBlobs(policyID uint) (*BlobVerifyReport, error) {
 		if rep.Issues[i].Type != rep.Issues[j].Type {
 			return rep.Issues[i].Type < rep.Issues[j].Type
 		}
-		return rep.Issues[i].Hash < rep.Issues[j].Hash
+		if rep.Issues[i].Hash != rep.Issues[j].Hash {
+			return rep.Issues[i].Hash < rep.Issues[j].Hash
+		}
+		return rep.Issues[i].Detail < rep.Issues[j].Detail
 	})
 	return rep, nil
 }

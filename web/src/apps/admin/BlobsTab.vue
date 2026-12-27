@@ -143,7 +143,7 @@
           </table>
         </div>
         <div v-if="verify.total > 0" class="blob-muted" style="margin-top: 8px">
-          校验只读，不会自动修改任何数据。引用计数漂移或状态异常可继续观察；物理文件缺失需从备份恢复，孤立物理文件可在确认无业务价值后人工清理。
+          校验只读，不会自动修改任何数据。引用计数漂移或状态异常可继续观察；孤立引用说明台账指向的文件节点或历史版本已不存在，需核查后再清理引用记录；物理文件缺失需从备份恢复，孤立物理文件可在确认无业务价值后人工清理。
         </div>
       </div>
 
@@ -302,6 +302,7 @@ const ISSUE_LABELS: Record<string, string> = {
   missing_physical_file: '物理文件缺失',
   physical_size_mismatch: '物理文件大小不符',
   missing_object_row: '引用指向缺失对象',
+  orphan_ref: '孤立引用',
   orphan_physical_file: '孤立物理文件'
 }
 function issueLabel(t: string) { return ISSUE_LABELS[t] || t }

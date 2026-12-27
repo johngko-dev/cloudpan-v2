@@ -3,6 +3,7 @@ package fscore
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -126,7 +127,7 @@ func TestBlobAdminOverviewListDetailAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantTypes := []string{"ref_count_mismatch", "missing_physical_file", "orphan_physical_file", "missing_object_row"}
+	wantTypes := []string{"ref_count_mismatch", "missing_physical_file", "orphan_physical_file", "missing_object_row", "orphan_ref"}
 	for _, typ := range wantTypes {
 		if rep.ByType[typ] == 0 {
 			t.Fatalf("校验未发现 %s，实际报告: %+v", typ, rep.ByType)
@@ -207,5 +208,83 @@ func TestBlobAdminManualGC(t *testing.T) {
 	}
 	if ov.ObjectCount != 0 || ov.PhysicalBytes != 0 || ov.RefCount != 0 {
 		t.Fatalf("GC 后统计应归零: %+v", ov)
+	}
+}
+
+func TestVerifyDetectsOrphanRefs(t *testing.T) {
+	e := newCommercialEnv(t)
+	const content = "orphan-ref-detection-content"
+	if err := e.aDrv.CreateFile("/orphan.txt", strings.NewReader(content)); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := VerifyLocalBlobs(e.policy.ID)
+	if err != nil || rep.Total != 0 {
+		t.Fatalf("健康存储不应报孤立引用: %+v err=%v", rep, err)
+	}
+	var node model.FsNode
+	if err := model.DB.Where("policy_id = ? AND owner_id = ? AND name = ?", e.policy.ID, e.alice.ID, "orphan.txt").First(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+	var nodeRef model.BlobRef
+	if err := model.DB.Where("ref_type = ? AND ref_id = ?", "node", node.ID).First(&nodeRef).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 模拟元数据异常丢失：节点行被删但引用台账未清理。
+	if err := model.DB.Delete(&model.FsNode{}, node.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	const missingVersionID = uint(888888)
+	const missingUnknownID = uint(888889)
+	vref := model.BlobRef{PolicyID: e.policy.ID, Hash: nodeRef.Hash, RefType: "version", RefID: missingVersionID, OwnerID: e.alice.ID}
+	if err := model.DB.Create(&vref).Error; err != nil {
+		t.Fatal(err)
+	}
+	lref := model.BlobRef{PolicyID: e.policy.ID, Hash: nodeRef.Hash, RefType: "legacy", RefID: missingUnknownID, OwnerID: e.alice.ID}
+	if err := model.DB.Create(&lref).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err = VerifyLocalBlobs(e.policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.ByType["orphan_ref"] != 3 {
+		t.Fatalf("应收录 3 条孤立引用，实际 %+v", rep.ByType)
+	}
+	var details []string
+	for _, is := range rep.Issues {
+		if is.Type == "orphan_ref" {
+			details = append(details, is.Detail)
+		}
+	}
+	joined := strings.Join(details, " | ")
+	for _, want := range []string{
+		"节点引用指向不存在的文件节点",
+		"版本引用指向不存在的历史版本",
+		"未知引用类型",
+		"refId=" + strconv.FormatUint(uint64(node.ID), 10),
+		"refId=888888",
+		"refId=888889",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("孤立引用说明缺少 %q: %s", want, joined)
+		}
+	}
+	// 清掉孤立引用后，回收站中的节点仍应视为存在引用目标，不应误报孤立引用。
+	if err := model.DB.Delete(&model.BlobRef{}, []uint{nodeRef.ID, vref.ID, lref.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := e.aDrv.CreateFile("/trash.txt", strings.NewReader("trashed-node-keeps-ref")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.aDrv.Delete("/trash.txt"); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = VerifyLocalBlobs(e.policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.ByType["orphan_ref"] != 0 {
+		t.Fatalf("回收站节点引用不应误报孤立引用: %+v", rep.ByType)
 	}
 }
