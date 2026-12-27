@@ -11,12 +11,41 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"sync"
 	"time"
 )
 
-// Policies 用户可见的存储策略列表（含用量，10 分钟缓存）
+var policyUsageLocks sync.Map // policyID -> *sync.Mutex，合并并发强制重算
+
+// recalcLocalPolicyUsage 立即重算本地策略整盘用量并写回数据库与内存对象。
+func recalcLocalPolicyUsage(svc *fscore.Service, p *model.Policy) bool {
+	if p == nil || p.Type != "local" {
+		return false
+	}
+	muAny, _ := policyUsageLocks.LoadOrStore(p.ID, &sync.Mutex{})
+	mu := muAny.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	d, err := svc.DriverFor(p, nil)
+	if err != nil {
+		return false
+	}
+	used, _, err := d.Quota()
+	if err != nil {
+		return false
+	}
+	now := time.Now()
+	p.UsageBytes = used
+	p.UsageAt = &now
+	model.DB.Model(&model.Policy{}).Where("id = ?", p.ID).
+		Updates(map[string]interface{}{"usage_bytes": used, "usage_at": &now})
+	return true
+}
+
+// Policies 用户可见的存储策略列表（含用量，10 分钟缓存；?refresh=1 强制重算本地盘）
 func (h *SiteHandler) Policies(c *gin.Context) {
 	x := ctxOf(c)
+	forceRefresh := c.Query("refresh") == "1" || c.Query("refresh") == "true"
 	var list []model.Policy
 	model.DB.Where("status != ?", "disabled").Order("letter").Find(&list)
 	out := make([]gin.H, 0, len(list))
@@ -29,17 +58,11 @@ func (h *SiteHandler) Policies(c *gin.Context) {
 		if !policyUsable(x.user, x.group, &p) {
 			continue
 		}
-		if p.Type == "local" && (p.UsageAt == nil || time.Since(*p.UsageAt) > 10*time.Minute) {
+		if p.Type == "local" && (forceRefresh || p.UsageAt == nil || time.Since(*p.UsageAt) > 10*time.Minute) {
 			// 按策略根（全部用户的隔离目录）汇总整盘用量。
 			// 不能按当前查看者的隔离目录算：那会把"某一个人的用量"写进策略级字段（last-viewer-wins），
 			// 多人使用同一盘时显示值随最后访问者漂移。
-			if d, err := h.Fs.DriverFor(&p, nil); err == nil {
-				if used, _, err := d.Quota(); err == nil {
-					p.UsageBytes = used
-					now := time.Now()
-					model.DB.Model(&p).Updates(map[string]interface{}{"usage_bytes": used, "usage_at": &now})
-				}
-			}
+			recalcLocalPolicyUsage(h.Fs, &p)
 		}
 		// 显示口径按角色分离（网盘惯例，用户权限分离）：
 		// 管理员 = 「整盘已用 / 分区大小」——分区大小 = 挂载时设定的虚拟大小，未设定则取

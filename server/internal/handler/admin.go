@@ -359,6 +359,7 @@ func mergePolicyOptions(existing, incoming map[string]string) map[string]string 
 func (h *AdminHandler) PolicyList(c *gin.Context) {
 	var items []model.Policy
 	model.DB.Order("letter").Find(&items)
+	forceRefresh := c.Query("refresh") == "1" || c.Query("refresh") == "true"
 	// admin 专用 DTO：options 只含非敏感字段，敏感项仅给 secretOptions 标记
 	out := make([]gin.H, 0, len(items))
 	for _, p := range items {
@@ -366,6 +367,10 @@ func (h *AdminHandler) PolicyList(c *gin.Context) {
 		used := p.UsageBytes
 
 		if p.Type == "local" {
+			if forceRefresh || p.UsageAt == nil || time.Since(*p.UsageAt) > 10*time.Minute {
+				recalcLocalPolicyUsage(h.Site.Fs, &p)
+				used = p.UsageBytes
+			}
 			if p.QuotaBytes > 0 {
 				total = p.QuotaBytes
 			} else {
@@ -390,6 +395,37 @@ func (h *AdminHandler) PolicyList(c *gin.Context) {
 	dto.OK(c, out)
 }
 
+func validatePolicyConfig(pType, optsJSON string) error {
+	if pType != "aliyun" {
+		return nil
+	}
+	o := map[string]string{}
+	if strings.TrimSpace(optsJSON) != "" {
+		_ = json.Unmarshal([]byte(optsJSON), &o)
+	}
+	mode := strings.ToLower(strings.TrimSpace(o["auth_mode"]))
+	if mode == "" {
+		if strings.TrimSpace(o["client_id"]) != "" && strings.TrimSpace(o["client_secret"]) != "" {
+			mode = "direct"
+		} else {
+			mode = "public"
+		}
+	}
+	if mode == "direct" {
+		if strings.TrimSpace(o["client_id"]) == "" || strings.TrimSpace(o["client_secret"]) == "" {
+			return fmt.Errorf("阿里云盘「自建应用直连」模式需要填写 ClientID 和 ClientSecret")
+		}
+		if strings.TrimSpace(o["refresh_token"]) == "" {
+			return fmt.Errorf("阿里云盘直连模式需要先完成扫码授权或粘贴 refresh_token")
+		}
+		return nil
+	}
+	if strings.TrimSpace(o["refresh_token"]) == "" {
+		return fmt.Errorf("阿里云盘「公共授权」模式需要填写 refresh_token（可用 AList/OpenList 扫码授权获取）")
+	}
+	return nil
+}
+
 func (h *AdminHandler) PolicyCreate(c *gin.Context) {
 	var in policyIn
 	if err := c.ShouldBindJSON(&in); err != nil {
@@ -404,6 +440,10 @@ func (h *AdminHandler) PolicyCreate(c *gin.Context) {
 	opts := "{}"
 	if in.Options != nil {
 		opts = marshalOpts(mergePolicyOptions(nil, in.Options))
+	}
+	if err := validatePolicyConfig(in.Type, opts); err != nil {
+		dto.Fail(c, 400, err.Error())
+		return
 	}
 	p := model.Policy{Name: in.Name, Letter: in.Letter, Type: in.Type, RootPath: in.RootPath, Options: opts, CreatedBy: u.ID, QuotaBytes: quotaBytesFromGB(in.QuotaGB)}
 	if in.Type == "local" {
@@ -463,6 +503,10 @@ func (h *AdminHandler) PolicyUpdate(c *gin.Context) {
 			_ = json.Unmarshal([]byte(p.Options), &existing)
 		}
 		opts = marshalOpts(mergePolicyOptions(existing, in.Options))
+	}
+	if err := validatePolicyConfig(p.Type, opts); err != nil {
+		dto.Fail(c, 400, err.Error())
+		return
 	}
 	model.DB.Model(&p).Updates(map[string]interface{}{
 		"name": in.Name, "letter": in.Letter, "root_path": in.RootPath, "options": opts,
@@ -617,17 +661,7 @@ func (h *AdminHandler) SettingsSet(c *gin.Context) {
 // ---- 审计日志 / 任务 ----
 
 func (h *AdminHandler) LogList(c *gin.Context) {
-	var in dto.PageIn
-	_ = c.ShouldBindQuery(&in)
-	offset, limit := in.Normalize()
-	q := model.DB.Model(&model.AuditLog{})
-	if in.Keyword != "" {
-		q = q.Where("username LIKE ? OR action LIKE ? OR detail LIKE ?", "%"+in.Keyword+"%", "%"+in.Keyword+"%", "%"+in.Keyword+"%")
-	}
-	var total int64
-	q.Count(&total)
-	var items []model.AuditLog
-	q.Order("id DESC").Offset(offset).Limit(limit).Find(&items)
+	total, items := queryAuditLogs(c, nil)
 	dto.OK(c, dto.PageOut{Total: total, Items: items})
 }
 

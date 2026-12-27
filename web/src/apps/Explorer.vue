@@ -74,6 +74,7 @@
       <button class="tool-btn" :disabled="!selPaths.length || onSharedDrive || readOnly" @click="cutSel"><AppIcon name="cut" :size="15" />剪切</button>
       <button class="tool-btn" :disabled="!selPaths.length || onSharedDrive || readOnly" @click="copySel"><AppIcon name="copy" :size="15" />复制</button>
       <button class="tool-btn" :disabled="!clip.mode || !currentPolicy || onSharedDrive || readOnly" @click="pasteSel"><AppIcon name="paste" :size="15" />粘贴</button>
+      <button v-if="fopsActiveCount" class="tool-btn fops-pill" title="查看文件复制/剪切进度" @click="fileOps.showDialog.value = true"><AppIcon name="transfer" :size="15" />任务 {{ fopsActiveCount }}</button>
       <div class="tool-sep"></div>
       <button class="tool-btn" :disabled="selPaths.length !== 1 || onSharedDrive || readOnly" @click="renameSel"><AppIcon name="rename" :size="15" />重命名</button>
       <button class="tool-btn" :disabled="selPaths.length < 2 || onSharedDrive || readOnly" @click="batchRenameOpen" title="对选中项批量重命名"><AppIcon name="rename" :size="15" />批量重命名</button>
@@ -595,6 +596,8 @@ import { useAppState } from '../stores/appstate'
 import { canUseOffline, hasApp } from '../stores/apps'
 import { useClipboard } from '../stores/ui'
 import { useTransfer, type ConflictStrategy } from '../stores/transfer'
+import { useFileOps } from '../stores/fileOps'
+import { trackOp } from '../stores/oplog'
 import UploadOptionsDialog from '../shell/UploadOptionsDialog.vue'
 import { fsApi, shareApi, officeApi, clipApi, type Policy, type FileItem } from '../api/modules'
 import { rawUrl, downloadUrl } from '../api/modules'
@@ -638,6 +641,13 @@ function requirePkg(id: string): boolean {
 }
 const clip = useClipboard()
 const transfer = useTransfer()
+const fileOps = useFileOps()
+const fopsActiveCount = fileOps.activeCount
+watch(fileOps.finishedTick, () => {
+  // 复制/剪切任务完成/失败/取消后：刷新当前目录 + 强制刷新挂载盘用量（#6）
+  load()
+  void loadPolicies({ silent: true, refresh: true })
+})
 const ctx = useContextMenu()
 const uiDlg = useUiDialog()
 const toast = useToast()
@@ -987,13 +997,13 @@ function onKey(e: KeyboardEvent) {
 const SHARED_POLICY = -1
 const sharedPolicyDef: Policy = { id: SHARED_POLICY, name: '共享', letter: '', type: 'shared', rootPath: '', status: 'active', usageBytes: 0 }
 
-async function loadPolicies() {
-  policiesLoading.value = true
+async function loadPolicies(opts: { silent?: boolean; refresh?: boolean } = {}) {
+  if (!opts.silent) policiesLoading.value = true
   try {
-    const list = await fsApi.policies()
+    const list = await fsApi.policies(!!opts.refresh)
     policies.value = [...list, sharedPolicyDef]
-  } catch { policies.value = [sharedPolicyDef] }
-  finally { policiesLoading.value = false }
+  } catch { if (!policies.value.length) policies.value = [sharedPolicyDef] }
+  finally { if (!opts.silent) policiesLoading.value = false }
 }
 // 真实存储盘（不含共享虚拟盘）
 const realPolicies = computed(() => policies.value.filter(p => p.id !== SHARED_POLICY))
@@ -1072,6 +1082,7 @@ function openPolicyId(pid: number, p: string) {
   path.value = p
   keyword.value = ''
   load()
+  trackOp('file.open_dir', { policyId: pid, path: p, targetType: 'folder', detail: `打开文件夹 ${pol.name}:${p}` })
 }
 // 历史/前进栈都挂在当前标签内（纯逻辑见 ./explorer/tabs）
 function pushHistory(p: string) {
@@ -1105,6 +1116,7 @@ function goto(p: string) {
   pushHistory(p)
   path.value = p
   load()
+  trackOp('file.open_dir', { policyId: currentPolicy.value.id, path: p, targetType: 'folder', detail: `打开文件夹 ${currentPolicy.value.name}:${p}` })
 }
 
 async function load() {
@@ -1192,6 +1204,8 @@ async function loadShared() {
 }
 
 function refresh() {
+  // 手动刷新/F5/文件变更事件：同步强制重算盘用量，不能只重载当前目录
+  void loadPolicies({ silent: true, refresh: true })
   if (aggView.value) { const v = aggView.value; openAggView(v.kind, v.id, v.label); loadTags(); return }
   if (globalMode.value && keyword.value) { doSearch(); return }
   if (keyword.value) doSearch()
@@ -1564,9 +1578,11 @@ async function openItem(f: FileItem) {
   // 跨盘打开：开新窗口定位
   if (f.isDir) {
     if (currentPolicy.value && pid === currentPolicy.value.id) { goto(f.path); return }
+    trackOp('file.open_dir', { policyId: pid, path: f.path, targetType: 'folder', detail: `打开文件夹 ${f.name}` })
     store.open('explorer', { policyId: pid, path: f.path }, { title: f.name, w: 1000, h: 640 })
     return
   }
+  trackOp('file.open', { policyId: pid, path: f.path, targetType: 'file', sizeBytes: f.size || 0, detail: `打开文件 ${f.name}`, meta: { ext } })
   const p = { policyId: pid, path: f.path, name: f.name, size: f.size, ext }
   fsApi.recentRecord(pid, f.path, f.name, false).catch(() => {}) // 最近使用上报（尽力而为；后端 upsert+裁剪）
   const siblings = sortedItems.value
@@ -2038,6 +2054,7 @@ async function startInternalMove(paths: string[], dstDir: string) {
     await fsApi.move(currentPolicy.value.id, r.paths, dstDir, r.overwrite)
     toast.success(`已移动 ${r.paths.length} 项`)
     load()
+    void loadPolicies({ silent: true, refresh: true })
   } catch (e: any) { toast.error(e.message) }
 }
 // Windows 式剪切移动冲突处理：目标同名文件 → 询问替换（替换时后端先归档旧版本）；
@@ -2095,31 +2112,38 @@ function clipItems() {
   if (!currentPolicy.value) return []
   return selPaths.value.map(p => ({ policyId: currentPolicy.value!.id, path: p, name: baseName(p), isDir: !!items.value.find(i => i.path === p)?.isDir }))
 }
-function cutSel() { clip.set('cut', clipItems()) }
-function copySel() { clip.set('copy', clipItems()) }
+function cutSel() {
+  const its = clipItems(); clip.set('cut', its)
+  if (its.length) trackOp('file.clipboard_cut', { policyId: its[0].policyId, path: its[0].path, targetType: 'file', itemCount: its.length, detail: `剪切 ${its.length} 项：${its[0].name}${its.length > 1 ? ' 等' : ''}` })
+}
+function copySel() {
+  const its = clipItems(); clip.set('copy', its)
+  if (its.length) trackOp('file.clipboard_copy', { policyId: its[0].policyId, path: its[0].path, targetType: 'file', itemCount: its.length, detail: `复制 ${its.length} 项：${its[0].name}${its.length > 1 ? ' 等' : ''}` })
+}
 async function pasteSel() {
   if (!currentPolicy.value || !clip.mode) return
-  const same = clip.items.every(i => i.policyId === currentPolicy.value!.id)
+  const srcPolicyId = currentPolicy.value.id
+  const dstDir = path.value
+  const same = clip.items.every(i => i.policyId === srcPolicyId)
   try {
-    if (same) {
-      if (clip.mode === 'cut') {
-        // Windows 式：同名文件询问替换、同名目录跳过（复制走后端自动加序号，无冲突）
-        const all = clip.items.map(i => i.path)
-        const srcs = all.filter(s => s !== path.value && !path.value.startsWith(s + '/'))
-        if (!srcs.length) { toast.error('不能粘贴到其自身内部'); return }
-        if (srcs.length < all.length) toast.error('部分项不能粘贴到其自身内部，已跳过')
-        const r = await resolveMoveConflicts(srcs, items.value as any, path.value)
-        if (!r || !r.paths.length) return
-        await fsApi.move(currentPolicy.value.id, r.paths, path.value, r.overwrite)
-      } else await fsApi.copy(currentPolicy.value.id, clip.items.map(i => i.path), path.value)
-    } else {
-      // 跨存储：后端跨策略复制 / 移动（源盘读、目标盘写，目录递归，重名自动加 (1)）
-      const items = clip.items.map(i => ({ policyId: i.policyId, path: i.path }))
-      if (clip.mode === 'cut') await fsApi.crossMove(currentPolicy.value.id, path.value, items)
-      else await fsApi.crossCopy(currentPolicy.value.id, path.value, items)
+    if (same && clip.mode === 'cut') {
+      // 同盘剪切是瞬时 rename：仍走同步接口（Windows 式冲突处理）
+      const all = clip.items.map(i => i.path)
+      const srcs = all.filter(s => s !== dstDir && !dstDir.startsWith(s + '/'))
+      if (!srcs.length) { toast.error('不能粘贴到其自身内部'); return }
+      if (srcs.length < all.length) toast.error('部分项不能粘贴到其自身内部，已跳过')
+      const r = await resolveMoveConflicts(srcs, items.value as any, dstDir)
+      if (!r || !r.paths.length) return
+      await fsApi.move(srcPolicyId, r.paths, dstDir, r.overwrite)
+      clip.clear()
+      load()
+      void loadPolicies({ silent: true, refresh: true })
+      return
     }
+    // 复制（同盘/跨盘）与跨盘剪切统一走后台任务：可显示实时进度、速度、取消，完成自动刷新目录与盘用量
+    const srcItems = clip.items.map(i => ({ policyId: i.policyId, path: i.path }))
+    await fileOps.start(clip.mode === 'cut' ? 'move' : 'copy', srcPolicyId, dstDir, srcItems, false)
     clip.clear()
-    load()
   } catch (e: any) { toast.error(e.message) }
 }
 
@@ -2145,6 +2169,7 @@ async function doRename() {
     await fsApi.rename(currentPolicy.value.id, renameTarget.value, renameVal.value)
     renameShow.value = false
     load()
+    void loadPolicies({ silent: true, refresh: true })
   } catch (e: any) { toast.error(e.message) }
 }
 async function deleteSel() {
@@ -2175,6 +2200,7 @@ async function deleteSel() {
     try {
       await fsApi.remove(currentPolicy.value.id, selPaths.value)
       load()
+      void loadPolicies({ silent: true, refresh: true })
     } catch (e: any) { toast.error(e.message) }
     return
   }
@@ -2185,6 +2211,7 @@ async function deleteSel() {
   try {
     await fsApi.remove(currentPolicy.value.id, selPaths.value)
     load()
+    void loadPolicies({ silent: true, refresh: true })
   } catch (e: any) { toast.error(e.message) }
 }
 async function archiveSel(format?: string) {
@@ -2842,27 +2869,26 @@ async function extractSel() {
 function pasteInto(f: FileItem) {
   return async () => {
     if (!currentPolicy.value || !clip.mode) return
-    const same = clip.items.every(i => i.policyId === currentPolicy.value!.id)
+    const srcPolicyId = currentPolicy.value.id
+    const same = clip.items.every(i => i.policyId === srcPolicyId)
     try {
-      if (same) {
-        if (clip.mode === 'cut') {
-          // 与剪切粘贴同款冲突处理：同名文件询问替换、同名目录跳过
-          const all = clip.items.map(i => i.path)
-          const srcs = all.filter(s => s !== f.path && !f.path.startsWith(s + '/'))
-          if (!srcs.length) { toast.error('不能粘贴到其自身内部'); return }
-          if (srcs.length < all.length) toast.error('部分项不能粘贴到其自身内部，已跳过')
-          const dl = await fsApi.list(currentPolicy.value.id, f.path)
-          const r = await resolveMoveConflicts(srcs, dl.items as any, f.path)
-          if (!r || !r.paths.length) return
-          await fsApi.move(currentPolicy.value.id, r.paths, f.path, r.overwrite)
-        } else await fsApi.copy(currentPolicy.value.id, clip.items.map(i => i.path), f.path)
+      if (same && clip.mode === 'cut') {
+        const all = clip.items.map(i => i.path)
+        const srcs = all.filter(s => s !== f.path && !f.path.startsWith(s + '/'))
+        if (!srcs.length) { toast.error('不能粘贴到其自身内部'); return }
+        if (srcs.length < all.length) toast.error('部分项不能粘贴到其自身内部，已跳过')
+        const dl = await fsApi.list(srcPolicyId, f.path)
+        const r = await resolveMoveConflicts(srcs, dl.items as any, f.path)
+        if (!r || !r.paths.length) return
+        await fsApi.move(srcPolicyId, r.paths, f.path, r.overwrite)
         clip.clear()
-      } else {
-        const items = clip.items.map(i => ({ policyId: i.policyId, path: i.path }))
-        if (clip.mode === 'cut') await fsApi.crossMove(currentPolicy.value.id, f.path, items)
-        else await fsApi.crossCopy(currentPolicy.value.id, f.path, items)
+        load()
+        void loadPolicies({ silent: true, refresh: true })
+        return
       }
-      load()
+      const items = clip.items.map(i => ({ policyId: i.policyId, path: i.path }))
+      await fileOps.start(clip.mode === 'cut' ? 'move' : 'copy', srcPolicyId, f.path, items, false)
+      clip.clear()
     } catch (e: any) { toast.error(e.message) }
   }
 }

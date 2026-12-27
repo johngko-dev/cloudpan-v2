@@ -2,14 +2,15 @@ package driver
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,115 +19,385 @@ import (
 	"cloudpan/internal/model"
 )
 
-const apiAli = "https://openapi.alipan.com"
+// apiAli 是阿里云盘开放平台地址；声明为变量便于单元测试替换。
+var apiAli = "https://openapi.alipan.com"
 
-// 已知问题修复状态（2026-12-23）：
-//  ✅ 已修复：分片上传循环 bug（之前每个 part 都重传整个文件）
-//  ✅ 已修复：token() 并发锁（添加 tokenMu 防止竞态条件）
-//  ⚠️ 待修复：downloadToTemp 缓存键问题（跨策略同路径可能串内容，低优先级）
-// 详见 docs/reread-2026-12-14/00-overview.md §7。
+const (
+	aliyunRefreshURL  = "https://api.alistgo.com/alist/ali_open/token"
+	openListRefresh   = "https://api.oplist.org/alicloud/renewapi"
+	aliyunPartSize    = int64(20 << 20) // 默认 20MB 分片（向官方 10000 分片上限对齐）
+	aliyunMaxPartCnt  = 10000
+	aliyunHTTPTimeout = 120 * time.Second
+)
 
-// Aliyun 阿里云盘开放平台驱动（需 client_id/client_secret + refresh_token）
+var aliClient = &http.Client{Timeout: aliyunHTTPTimeout}
+
+// Aliyun 阿里云盘驱动。支持两种授权：
+//   - public（默认）：个人开发者无需申请开放平台应用，粘贴 AList/OpenList 公共授权取得的
+//     refresh_token，由在线刷新端点换取 access_token；
+//   - direct：已获批开放平台应用的开发者，使用自己的 client_id/client_secret 走官方 OAuth。
 type Aliyun struct {
 	PolicyID     uint
+	AuthMode     string // public | direct
 	ClientID     string
 	ClientSecret string
 	RefreshToken string
+	RefreshURL   string
 	AccessToken  string
 	DriveID      string
 	tokenExpire  time.Time
 	idCache      map[string]string
 	idMu         sync.Mutex
 	tokenMu      sync.Mutex
+	driveMu      sync.Mutex
 	http         *http.Client
 }
 
 func NewAliyun(p *model.Policy) (fscore.Driver, error) {
 	o := p.Opts()
-	if o["refresh_token"] == "" {
-		return nil, fmt.Errorf("阿里云盘需要 refresh_token（开放平台授权后获取，在存储策略中配置）")
+	if strings.TrimSpace(o["refresh_token"]) == "" {
+		return nil, fmt.Errorf("阿里云盘需要 refresh_token，请先在存储策略中粘贴或完成授权")
+	}
+	mode := strings.ToLower(strings.TrimSpace(o["auth_mode"]))
+	if mode == "" {
+		// 兼容旧配置：填了自建应用凭据的按 direct；否则默认 public
+		if o["client_id"] != "" && o["client_secret"] != "" {
+			mode = "direct"
+		} else {
+			mode = "public"
+		}
+	}
+	if mode == "direct" && (strings.TrimSpace(o["client_id"]) == "" || strings.TrimSpace(o["client_secret"]) == "") {
+		return nil, fmt.Errorf("阿里云盘「自建应用直连」模式需要 ClientID 和 ClientSecret")
 	}
 	return &Aliyun{
-		PolicyID: p.ID,
-		ClientID: o["client_id"], ClientSecret: o["client_secret"], RefreshToken: o["refresh_token"],
-		idCache: map[string]string{"/": "root"},
-		http:    &http.Client{Timeout: 120 * time.Second},
+		PolicyID: p.ID, AuthMode: mode,
+		ClientID: strings.TrimSpace(o["client_id"]), ClientSecret: strings.TrimSpace(o["client_secret"]),
+		RefreshToken: strings.TrimSpace(o["refresh_token"]),
+		RefreshURL:   strings.TrimSpace(o["refresh_url"]),
+		idCache:      map[string]string{"/": "root"},
+		http:         aliClient,
 	}, nil
 }
 
-// AuthURL 生成授权页地址。redirectURI 传回调地址（扫码绑定，授权后厂商重定向回系统回调接口）
-// 或 "oob"（授权码粘贴模式）；state 为系统签名状态，回调时校验
-func AliyunAuthURL(clientID, redirectURI, state string) string {
+// AliyunAuthURL 生成官方授权页地址（direct 模式）。redirectURI 为回调地址或 oob；
+// client_id 为空时返回错误，避免生成无法打开的授权页。
+func AliyunAuthURL(clientID, redirectURI, state string) (string, error) {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return "", fmt.Errorf("阿里云盘直连模式需要先填写 ClientID")
+	}
 	if redirectURI == "" {
 		redirectURI = "oob"
 	}
-	u := fmt.Sprintf("%s/oauth/authorize?client_id=%s&redirect_uri=%s&scope=user:base,file:all:read,file:all:write",
-		apiAli, url.QueryEscape(clientID), url.QueryEscape(redirectURI))
+	q := url.Values{}
+	q.Set("response_type", "code")
+	q.Set("client_id", clientID)
+	q.Set("redirect_uri", redirectURI)
+	q.Set("scope", "user:base,file:all:read,file:all:write")
 	if state != "" {
-		u += "&state=" + url.QueryEscape(state)
+		q.Set("state", state)
 	}
-	return u
+	return apiAli + "/oauth/authorize?" + q.Encode(), nil
 }
 
-// ExchangeCode 用授权码换 token（redirectURI 必须与授权页所用一致）
+// AliyunExchangeCode 用授权码换 token（direct 模式），redirectURI 须与授权页一致。
+// 先 JSON 提交；部分应用返回 415/400 时回退 application/x-www-form-urlencoded。
 func AliyunExchangeCode(clientID, clientSecret, code, redirectURI string) (refresh, access string, err error) {
+	if strings.TrimSpace(clientID) == "" || strings.TrimSpace(clientSecret) == "" {
+		return "", "", fmt.Errorf("换取 token 需要 ClientID 和 ClientSecret")
+	}
 	if redirectURI == "" {
 		redirectURI = "oob"
 	}
-	m, err := jreq("POST", apiAli+"/oauth/access_token", nil, map[string]interface{}{
-		"client_id": clientID, "client_secret": clientSecret, "grant_type": "authorization_code", "code": code, "redirect_uri": redirectURI,
-	})
+	body := map[string]interface{}{
+		"client_id": clientID, "client_secret": clientSecret, "grant_type": "authorization_code",
+		"code": code, "redirect_uri": redirectURI,
+	}
+	m, err := aliJSON("POST", apiAli+"/oauth/access_token", nil, body)
+	if err != nil && (strings.Contains(err.Error(), "HTTP 415") || strings.Contains(err.Error(), "HTTP 400")) {
+		form := url.Values{}
+		for k, v := range body {
+			form.Set(k, fmt.Sprint(v))
+		}
+		m, err = aliForm("POST", apiAli+"/oauth/access_token", form)
+	}
 	if err != nil {
 		return "", "", err
 	}
 	return jstr(m, "refresh_token"), jstr(m, "access_token"), nil
 }
 
-func (d *Aliyun) token() (string, error) {
+// Ping 验证驱动连通性（不依赖不存在的配额接口）。
+func (d *Aliyun) Ping() error {
+	_, err := d.List("/")
+	return err
+}
+
+func (d *Aliyun) token() (string, error) { return d.getToken(false) }
+
+func (d *Aliyun) getToken(force bool) (string, error) {
 	d.tokenMu.Lock()
 	defer d.tokenMu.Unlock()
-
-	if d.AccessToken != "" && time.Now().Before(d.tokenExpire) {
+	if !force && d.AccessToken != "" && time.Now().Before(d.tokenExpire) {
 		return d.AccessToken, nil
 	}
-	body := map[string]interface{}{"grant_type": "refresh_token", "refresh_token": d.RefreshToken}
-	if d.ClientID != "" {
-		body["client_id"] = d.ClientID
-		body["client_secret"] = d.ClientSecret
+	oldSub := aliJWTSub(d.RefreshToken)
+	var m map[string]interface{}
+	var err error
+	if d.AuthMode == "direct" {
+		m, err = d.refreshDirect()
+	} else {
+		m, err = d.refreshPublic()
 	}
-	m, err := jreq("POST", apiAli+"/oauth/access_token", nil, body)
 	if err != nil {
 		return "", fmt.Errorf("阿里云盘鉴权失败: %w", err)
 	}
-	d.AccessToken = jstr(m, "access_token")
-	rt := jstr(m, "refresh_token")
+	access := strings.TrimSpace(jstr(m, "access_token"))
+	if access == "" {
+		msg := strings.TrimSpace(jstr(m, "text"))
+		if msg == "" {
+			msg = "未返回 access_token"
+		}
+		return "", fmt.Errorf("阿里云盘刷新 token 失败: %s", truncate(msg, 200))
+	}
+	rt := strings.TrimSpace(jstr(m, "refresh_token"))
 	if rt != "" {
+		newSub := aliJWTSub(rt)
+		if oldSub != "" && newSub != "" && oldSub != newSub {
+			return "", fmt.Errorf("阿里云盘刷新后的账号身份不一致，已拒绝覆盖原 token")
+		}
 		d.RefreshToken = rt
-		// refresh_token 每次刷新会轮换、旧值作废：必须落库，否则驱动缓存（10 分钟）
-		// 过期重建后拿到的还是已作废的旧 token，挂载将永久失效
+		// refresh_token 会轮换：必须立即落库，否则驱动缓存销毁后授权失效
 		persistPolicyOpt(d.PolicyID, "refresh_token", rt)
 	}
-	exp := jnum(m, "expires_in")
+	exp := int64(jnum(m, "expires_in"))
 	if exp < 300 {
 		exp = 7200
 	}
-	d.tokenExpire = time.Now().Add(time.Duration(exp-120) * time.Second)
-	if d.AccessToken == "" {
-		return "", fmt.Errorf("阿里云盘未返回 token")
+	if exp > 120 {
+		exp -= 120
 	}
+	d.AccessToken = access
+	d.tokenExpire = time.Now().Add(time.Duration(exp) * time.Second)
 	return d.AccessToken, nil
 }
 
-func (d *Aliyun) api(method, ep string, body interface{}) (map[string]interface{}, error) {
-	t, err := d.token()
+// refreshPublic 使用 AList/OpenList 公共在线刷新端点（个人用户默认路径）。
+func (d *Aliyun) refreshPublic() (map[string]interface{}, error) {
+	endpoint := d.RefreshURL
+	if endpoint == "" {
+		endpoint = aliyunRefreshURL
+	}
+	tryGet := func(base string) (map[string]interface{}, error) {
+		q := url.Values{}
+		q.Set("refresh_ui", d.RefreshToken)
+		q.Set("server_use", "true")
+		q.Set("driver_txt", "alicloud_qr")
+		sep := "?"
+		if strings.Contains(base, "?") {
+			sep = "&"
+		}
+		m, err := aliJSON("GET", base+sep+q.Encode(), nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(jstr(m, "text")) != "" {
+			return nil, fmt.Errorf("%s", truncate(jstr(m, "text"), 240))
+		}
+		if jstr(m, "access_token") == "" {
+			return nil, fmt.Errorf("公共刷新端点未返回 access_token")
+		}
+		return m, nil
+	}
+	m, err := tryGet(endpoint)
+	if err == nil {
+		return m, nil
+	}
+	firstErr := err
+	// 旧版 POST 回退：仅当配置了自建应用凭据时可用
+	if d.ClientID != "" && d.ClientSecret != "" {
+		legacy := map[string]interface{}{
+			"client_id": d.ClientID, "client_secret": d.ClientSecret,
+			"grant_type": "refresh_token", "refresh_token": d.RefreshToken,
+		}
+		if lm, lerr := aliJSON("POST", endpoint, nil, legacy); lerr == nil && jstr(lm, "access_token") != "" {
+			return lm, nil
+		}
+	}
+	// 默认 AList 端点失败时试 OpenList 同源端点
+	if endpoint == aliyunRefreshURL {
+		if om, oerr := tryGet(openListRefresh); oerr == nil {
+			return om, nil
+		}
+	}
+	return nil, firstErr
+}
+
+// refreshDirect 使用官方 oauth/access_token 刷新（direct 模式）。
+func (d *Aliyun) refreshDirect() (map[string]interface{}, error) {
+	body := map[string]interface{}{
+		"client_id": d.ClientID, "client_secret": d.ClientSecret,
+		"grant_type": "refresh_token", "refresh_token": d.RefreshToken,
+	}
+	m, err := aliJSON("POST", apiAli+"/oauth/access_token", nil, body)
+	if err != nil && (strings.Contains(err.Error(), "HTTP 415") || strings.Contains(err.Error(), "HTTP 400")) {
+		form := url.Values{}
+		form.Set("client_id", d.ClientID)
+		form.Set("client_secret", d.ClientSecret)
+		form.Set("grant_type", "refresh_token")
+		form.Set("refresh_token", d.RefreshToken)
+		m, err = aliForm("POST", apiAli+"/oauth/access_token", form)
+	}
 	if err != nil {
 		return nil, err
 	}
-	h := map[string]string{"Authorization": "Bearer " + t}
-	return jreq(method, apiAli+ep, h, body)
+	return m, nil
+}
+
+func (d *Aliyun) api(method, ep string, body interface{}) (map[string]interface{}, error) {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		t, err := d.getToken(attempt > 0)
+		if err != nil {
+			return nil, err
+		}
+		h := map[string]string{"Authorization": "Bearer " + t}
+		m, err := aliJSON(method, apiAli+ep, h, body)
+		if err == nil {
+			return m, nil
+		}
+		lastErr = err
+		if attempt == 0 && aliTokenInvalid(err.Error()) {
+			continue // token 失效：强制刷新后重试一次
+		}
+		break
+	}
+	return nil, lastErr
+}
+
+func aliTokenInvalid(s string) bool {
+	return strings.Contains(s, "AccessTokenInvalid") || strings.Contains(s, "AccessTokenExpired") ||
+		strings.Contains(s, "I400JD") || strings.Contains(s, "HTTP 401")
+}
+
+// aliJSON 带 429/5xx 退避重试的 JSON 请求（尊重 Retry-After）。
+func aliJSON(method, rawURL string, headers map[string]string, body interface{}) (map[string]interface{}, error) {
+	var data []byte
+	if body != nil {
+		switch b := body.(type) {
+		case []byte:
+			data = b
+		default:
+			data, _ = json.Marshal(body)
+		}
+	}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		var rd io.Reader
+		if data != nil {
+			rd = bytes.NewReader(data)
+		}
+		req, err := http.NewRequest(method, rawURL, rd)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		if data != nil && req.Header.Get("Content-Type") == "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := aliClient.Do(req)
+		if err != nil {
+			lastErr = err
+			if attempt < 2 {
+				time.Sleep(time.Duration(attempt+1) * 300 * time.Millisecond)
+				continue
+			}
+			return nil, err
+		}
+		payload, rerr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if rerr != nil {
+			return nil, rerr
+		}
+		if resp.StatusCode == 429 || resp.StatusCode >= 500 {
+			lastErr = fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(payload), 240))
+			if attempt < 2 {
+				wait := retryAfter(resp.Header.Get("Retry-After"), attempt)
+				time.Sleep(wait)
+				continue
+			}
+			return nil, lastErr
+		}
+		if resp.StatusCode >= 400 {
+			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(payload), 240))
+		}
+		if len(bytes.TrimSpace(payload)) == 0 {
+			return map[string]interface{}{}, nil
+		}
+		var m map[string]interface{}
+		if err := json.Unmarshal(payload, &m); err != nil {
+			return nil, fmt.Errorf("响应解析失败: %s", truncate(string(payload), 240))
+		}
+		return m, nil
+	}
+	return nil, lastErr
+}
+
+func aliForm(method, rawURL string, form url.Values) (map[string]interface{}, error) {
+	req, err := http.NewRequest(method, rawURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := aliClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	payload, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(payload), 240))
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(payload, &m); err != nil {
+		return nil, fmt.Errorf("响应解析失败: %s", truncate(string(payload), 240))
+	}
+	return m, nil
+}
+
+func retryAfter(h string, attempt int) time.Duration {
+	if sec, err := strconv.Atoi(strings.TrimSpace(h)); err == nil && sec > 0 {
+		if sec > 10 {
+			sec = 10
+		}
+		return time.Duration(sec) * time.Second
+	}
+	return time.Duration(attempt+1) * 500 * time.Millisecond
+}
+
+func aliJWTSub(tok string) string {
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var m map[string]interface{}
+	if json.Unmarshal(b, &m) != nil {
+		return ""
+	}
+	s, _ := m["sub"].(string)
+	return s
 }
 
 func (d *Aliyun) driveID() (string, error) {
+	d.driveMu.Lock()
+	defer d.driveMu.Unlock()
 	if d.DriveID != "" {
 		return d.DriveID, nil
 	}
@@ -134,14 +405,17 @@ func (d *Aliyun) driveID() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d.DriveID = jstr(jmap(m, "default_drive_id"), "")
-	if d.DriveID == "" {
-		d.DriveID = jstr(m, "default_drive_id")
+	id := jstr(m, "default_drive_id")
+	if id == "" {
+		if dm := jmap(m, "default_drive"); dm != nil {
+			id = jstr(dm, "drive_id")
+		}
 	}
-	if d.DriveID == "" {
+	if id == "" {
 		return "", fmt.Errorf("未获取到 drive_id")
 	}
-	return d.DriveID, nil
+	d.DriveID = id
+	return id, nil
 }
 
 func (d *Aliyun) cachedID(vp string) (string, bool) {
@@ -155,6 +429,42 @@ func (d *Aliyun) setCache(vp, id string) {
 	d.idMu.Lock()
 	d.idCache[vp] = id
 	d.idMu.Unlock()
+}
+
+func (d *Aliyun) findChild(pid, name string) (string, bool, error) {
+	driveID, err := d.driveID()
+	if err != nil {
+		return "", false, err
+	}
+	marker := ""
+	for {
+		body := map[string]interface{}{"drive_id": driveID, "parent_file_id": pid, "limit": 200}
+		if marker != "" {
+			body["marker"] = marker
+		}
+		m, err := d.api("POST", "/adrive/v1.0/openFile/list", body)
+		if err != nil {
+			return "", false, err
+		}
+		for _, it := range jarr(m, "items") {
+			f, ok := it.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			n := jstr(f, "name")
+			id := jstr(f, "file_id")
+			if id != "" {
+				d.setCache(path.Join("/", path.Clean(pid)), id)
+			}
+			if n == name {
+				return id, true, nil
+			}
+		}
+		marker = jstr(m, "next_marker")
+		if marker == "" {
+			return "", false, nil
+		}
+	}
 }
 
 func (d *Aliyun) resolveID(vp string) (string, error) {
@@ -174,37 +484,64 @@ func (d *Aliyun) resolveID(vp string) (string, error) {
 		return "", err
 	}
 	seg := path.Base(c)
-	m, err := d.api("POST", "/adrive/v1.0/openFile/list", map[string]interface{}{
-		"drive_id": d.mustDriveID(), "parent_file_id": pid, "limit": 200,
-	})
+	// 先列出父目录填充缓存，再查目标
+	driveID, err := d.driveID()
 	if err != nil {
 		return "", err
 	}
-	for _, it := range jarr(m, "items") {
-		f := it.(map[string]interface{})
-		name := jstr(f, "name")
-		d.setCache(path.Join(parent, name), jstr(f, "file_id"))
-		if name == seg {
-			return jstr(f, "file_id"), nil
+	marker := ""
+	var found string
+	for {
+		body := map[string]interface{}{"drive_id": driveID, "parent_file_id": pid, "limit": 200}
+		if marker != "" {
+			body["marker"] = marker
+		}
+		m, err := d.api("POST", "/adrive/v1.0/openFile/list", body)
+		if err != nil {
+			return "", err
+		}
+		for _, it := range jarr(m, "items") {
+			f, ok := it.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			n := jstr(f, "name")
+			id := jstr(f, "file_id")
+			if id != "" {
+				d.setCache(path.Join(parent, n), id)
+			}
+			if n == seg && id != "" {
+				found = id
+			}
+		}
+		if found != "" {
+			return found, nil
+		}
+		marker = jstr(m, "next_marker")
+		if marker == "" {
+			break
 		}
 	}
 	return "", fmt.Errorf("阿里云盘路径不存在: %s", c)
 }
 
-func (d *Aliyun) mustDriveID() string {
-	id, _ := d.driveID()
-	return id
-}
-
 func (d *Aliyun) List(dir string) ([]fscore.Entry, error) {
-	pid, err := d.resolveID(dir)
+	c, err := fscore.Clean(dir)
+	if err != nil {
+		return nil, err
+	}
+	pid, err := d.resolveID(c)
+	if err != nil {
+		return nil, err
+	}
+	driveID, err := d.driveID()
 	if err != nil {
 		return nil, err
 	}
 	var out []fscore.Entry
 	marker := ""
 	for {
-		body := map[string]interface{}{"drive_id": d.mustDriveID(), "parent_file_id": pid, "limit": 100}
+		body := map[string]interface{}{"drive_id": driveID, "parent_file_id": pid, "limit": 200}
 		if marker != "" {
 			body["marker"] = marker
 		}
@@ -213,7 +550,10 @@ func (d *Aliyun) List(dir string) ([]fscore.Entry, error) {
 			return nil, err
 		}
 		for _, it := range jarr(m, "items") {
-			f := it.(map[string]interface{})
+			f, ok := it.(map[string]interface{})
+			if !ok {
+				continue
+			}
 			name := jstr(f, "name")
 			isDir := jstr(f, "type") == "folder"
 			ext := ""
@@ -224,7 +564,9 @@ func (d *Aliyun) List(dir string) ([]fscore.Entry, error) {
 			}
 			mt, _ := time.Parse(time.RFC3339, jstr(f, "updated_at"))
 			out = append(out, fscore.Entry{Name: name, IsDir: isDir, Size: int64(jnum(f, "size")), ModTime: mt.UnixMilli(), Ext: ext})
-			d.setCache(path.Join(dir, name), jstr(f, "file_id"))
+			if id := jstr(f, "file_id"); id != "" {
+				d.setCache(path.Join(c, name), id)
+			}
 		}
 		marker = jstr(m, "next_marker")
 		if marker == "" {
@@ -236,14 +578,18 @@ func (d *Aliyun) List(dir string) ([]fscore.Entry, error) {
 }
 
 func (d *Aliyun) Stat(p string) (*fscore.Entry, error) {
-	if c, _ := fscore.Clean(p); c == "/" {
-		return &fscore.Entry{Name: "/", IsDir: true}, nil
-	}
-	items, err := d.List(path.Dir(p))
+	c, err := fscore.Clean(p)
 	if err != nil {
 		return nil, err
 	}
-	base := path.Base(p)
+	if c == "/" {
+		return &fscore.Entry{Name: "/", IsDir: true}, nil
+	}
+	items, err := d.List(path.Dir(c))
+	if err != nil {
+		return nil, err
+	}
+	base := path.Base(c)
 	for _, it := range items {
 		if it.Name == base {
 			return &it, nil
@@ -253,72 +599,131 @@ func (d *Aliyun) Stat(p string) (*fscore.Entry, error) {
 }
 
 func (d *Aliyun) Mkdir(dir string) error {
-	pid, err := d.resolveID(path.Dir(dir))
+	c, err := fscore.Clean(dir)
+	if err != nil {
+		return err
+	}
+	pid, err := d.resolveID(path.Dir(c))
+	if err != nil {
+		return err
+	}
+	driveID, err := d.driveID()
 	if err != nil {
 		return err
 	}
 	m, err := d.api("POST", "/adrive/v1.0/openFile/create", map[string]interface{}{
-		"drive_id": d.mustDriveID(), "parent_file_id": pid, "name": path.Base(dir), "type": "folder", "check_name_mode": "refuse",
+		"drive_id": driveID, "parent_file_id": pid, "name": path.Base(c), "type": "folder", "check_name_mode": "refuse",
 	})
 	if err != nil {
 		return err
 	}
-	d.setCache(dir, jstr(m, "file_id"))
+	if fid := jstr(m, "file_id"); fid != "" {
+		d.setCache(c, fid)
+	}
 	return nil
 }
 
 func (d *Aliyun) Rename(p, newName string) error {
-	fid, err := d.resolveID(p)
+	c, err := fscore.Clean(p)
 	if err != nil {
 		return err
 	}
-	_, err = d.api("POST", "/adrive/v1.0/openFile/rename", map[string]interface{}{
-		"drive_id": d.mustDriveID(), "file_id": fid, "name": newName,
+	fid, err := d.resolveID(c)
+	if err != nil {
+		return err
+	}
+	driveID, err := d.driveID()
+	if err != nil {
+		return err
+	}
+	_, err = d.api("POST", "/adrive/v1.0/openFile/update", map[string]interface{}{
+		"drive_id": driveID, "file_id": fid, "name": newName,
 	})
-	d.invalidate(p)
+	d.invalidate(c)
+	if err == nil {
+		d.setCache(path.Join(path.Dir(c), newName), fid)
+	}
 	return err
 }
 
 func (d *Aliyun) Move(src, dstDir string) error {
-	fid, err := d.resolveID(src)
+	sc, err := fscore.Clean(src)
 	if err != nil {
 		return err
 	}
-	tid, err := d.resolveID(dstDir)
+	dc, err := fscore.Clean(dstDir)
+	if err != nil {
+		return err
+	}
+	fid, err := d.resolveID(sc)
+	if err != nil {
+		return err
+	}
+	tid, err := d.resolveID(dc)
+	if err != nil {
+		return err
+	}
+	driveID, err := d.driveID()
 	if err != nil {
 		return err
 	}
 	_, err = d.api("POST", "/adrive/v1.0/openFile/move", map[string]interface{}{
-		"drive_id": d.mustDriveID(), "file_id": fid, "to_parent_file_id": tid, "check_name_mode": "auto_rename",
+		"drive_id": driveID, "file_id": fid, "to_parent_file_id": tid, "check_name_mode": "ignore",
 	})
-	d.invalidate(src)
+	d.invalidate(sc)
+	if err == nil {
+		d.invalidate(dc)
+	}
 	return err
 }
 
 func (d *Aliyun) Copy(src, dstDir string) error {
-	fid, err := d.resolveID(src)
+	sc, err := fscore.Clean(src)
 	if err != nil {
 		return err
 	}
-	tid, err := d.resolveID(dstDir)
+	dc, err := fscore.Clean(dstDir)
+	if err != nil {
+		return err
+	}
+	fid, err := d.resolveID(sc)
+	if err != nil {
+		return err
+	}
+	tid, err := d.resolveID(dc)
+	if err != nil {
+		return err
+	}
+	driveID, err := d.driveID()
 	if err != nil {
 		return err
 	}
 	_, err = d.api("POST", "/adrive/v1.0/openFile/copy", map[string]interface{}{
-		"drive_id": d.mustDriveID(), "file_id": fid, "to_parent_file_id": tid, "auto_rename": true,
+		"drive_id": driveID, "file_id": fid, "to_parent_file_id": tid, "auto_rename": false,
 	})
+	if err == nil {
+		d.invalidate(dc)
+	}
 	return err
 }
 
 func (d *Aliyun) Delete(p string) error {
-	fid, err := d.resolveID(p)
+	c, err := fscore.Clean(p)
 	if err != nil {
 		return err
 	}
-	_, err = d.api("POST", "/adrive/v1.0/openFile/recycle/bin/trash", map[string]interface{}{
-		"drive_id": d.mustDriveID(), "file_id": fid,
+	fid, err := d.resolveID(c)
+	if err != nil {
+		return err
+	}
+	driveID, err := d.driveID()
+	if err != nil {
+		return err
+	}
+	_, err = d.api("POST", "/adrive/v1.0/openFile/recyclebin/trash", map[string]interface{}{
+		"drive_id": driveID, "file_id": fid,
 	})
-	d.invalidate(p)
+	d.invalidate(c)
 	return err
 }
 
@@ -333,30 +738,107 @@ func (d *Aliyun) invalidate(vp string) {
 }
 
 func (d *Aliyun) DirectURL(p string) (string, error) {
-	fid, err := d.resolveID(p)
+	c, err := fscore.Clean(p)
 	if err != nil {
 		return "", err
 	}
-	m, err := d.api("POST", "/adrive/v1.0/openFile/get_download_url", map[string]interface{}{
-		"drive_id": d.mustDriveID(), "file_id": fid, "expire_sec": 3600,
+	fid, err := d.resolveID(c)
+	if err != nil {
+		return "", err
+	}
+	driveID, err := d.driveID()
+	if err != nil {
+		return "", err
+	}
+	m, err := d.api("POST", "/adrive/v1.0/openFile/getDownloadUrl", map[string]interface{}{
+		"drive_id": driveID, "file_id": fid, "expire_sec": 3600,
 	})
 	if err != nil {
 		return "", err
 	}
-	return jstr(m, "url"), nil
+	u := jstr(m, "url")
+	if u == "" {
+		return "", fmt.Errorf("阿里云盘未返回下载地址")
+	}
+	return u, nil
 }
 
 func (d *Aliyun) Open(p string) (fscore.ReadSeekCloser, error) {
-	url, err := d.DirectURL(p)
+	u, err := d.DirectURL(p)
 	if err != nil {
 		return nil, err
 	}
-	return downloadToTemp(d.http, url, p)
+	return downloadToTemp(d.http, u, "ali:"+p)
 }
 
-// CreateFile 阿里云盘上传（分片模式，支持大文件）
+func (d *Aliyun) getUploadURLs(fid, uploadID string, parts []int) (map[int]string, error) {
+	driveID, err := d.driveID()
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]string{}
+	for _, pn := range parts {
+		m, err := d.api("POST", "/adrive/v1.0/openFile/getUploadUrl", map[string]interface{}{
+			"drive_id": driveID, "file_id": fid, "upload_id": uploadID, "part_number_list": []int{pn},
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, it := range jarr(m, "part_info_list") {
+			pi, ok := it.(map[string]interface{})
+			if !ok || int(jnum(pi, "part_number")) != pn {
+				continue
+			}
+			if u := jstr(pi, "upload_url"); u != "" {
+				out[pn] = u
+			}
+		}
+	}
+	return out, nil
+}
+
+// putAliPart 上传单个分片：429/5xx 退避重试 3 次，200/201/204/409 均视为成功（AList 兼容实践）。
+func (d *Aliyun) putAliPart(uploadURL string, chunk []byte, partNumber int) error {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		req, err := http.NewRequest("PUT", uploadURL, bytes.NewReader(chunk))
+		if err != nil {
+			return err
+		}
+		req.ContentLength = int64(len(chunk))
+		resp, err := d.http.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("上传分片 %d 失败: %w", partNumber, err)
+			time.Sleep(time.Duration(attempt+1) * 300 * time.Millisecond)
+			continue
+		}
+		payload, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == 200 || resp.StatusCode == 201 || resp.StatusCode == 204 || resp.StatusCode == 409 {
+			return nil
+		}
+		lastErr = fmt.Errorf("上传分片 %d 失败: HTTP %d %s", partNumber, resp.StatusCode, truncate(string(payload), 120))
+		if resp.StatusCode == 429 || resp.StatusCode >= 500 {
+			time.Sleep(retryAfter(resp.Header.Get("Retry-After"), attempt))
+			continue
+		}
+		break
+	}
+	return lastErr
+}
+
+// CreateFile 阿里云盘上传（分片模式）：声明 part_info_list、20MB 默认分片、10000 片上限、
+// 接受 409 分片响应、429/5xx 重试、上传链接缺失时用 getUploadUrl 续取。
 func (d *Aliyun) CreateFile(p string, r io.Reader) error {
-	pid, err := d.resolveID(path.Dir(p))
+	c, err := fscore.Clean(p)
+	if err != nil {
+		return err
+	}
+	pid, err := d.resolveID(path.Dir(c))
+	if err != nil {
+		return err
+	}
+	driveID, err := d.driveID()
 	if err != nil {
 		return err
 	}
@@ -364,84 +846,98 @@ func (d *Aliyun) CreateFile(p string, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	h := sha256.Sum256(data)
+	size := int64(len(data))
+	partSize := aliyunPartSize
+	if size > partSize*aliyunMaxPartCnt {
+		partSize = (size + aliyunMaxPartCnt - 1) / aliyunMaxPartCnt
+		partSize = ((partSize + (1 << 20) - 1) >> 20) << 20
+	}
+	partCount := int((size + partSize - 1) / partSize)
+	if size == 0 {
+		partCount = 0
+	}
+	partInfo := make([]map[string]interface{}, 0, partCount)
+	for i := 1; i <= partCount; i++ {
+		partInfo = append(partInfo, map[string]interface{}{"part_number": i})
+	}
 	body := map[string]interface{}{
-		"drive_id": d.mustDriveID(), "parent_file_id": pid, "name": path.Base(p),
-		"type": "file", "check_name_mode": "overwrite", "size": len(data),
-		"content_hash": hex.EncodeToString(h[:]), "content_hash_name": "sha256", "proof_version": "v1",
+		"drive_id": driveID, "parent_file_id": pid, "name": path.Base(c),
+		"type": "file", "check_name_mode": "overwrite", "size": size,
+		"part_info_list": partInfo,
 	}
 	m, err := d.api("POST", "/adrive/v1.0/openFile/create", body)
 	if err != nil {
 		return err
 	}
 	if jstr(m, "rapid_upload") == "true" || m["rapid_upload"] == true {
-		return nil // 秒传
+		d.invalidate(path.Dir(c))
+		return nil
 	}
 	fid := jstr(m, "file_id")
 	uploadID := jstr(m, "upload_id")
-	parts := jarr(m, "part_info_list")
-
-	// 计算分片大小（阿里云盘通常返回 part_size）
-	partSize := int64(4 << 20) // 默认 4MB
-	if ps := jnum(m, "part_size"); ps > 0 {
-		partSize = int64(ps)
+	if fid == "" || uploadID == "" {
+		return fmt.Errorf("阿里云盘创建上传会话失败：缺少 file_id/upload_id")
 	}
-
-	// 逐片上传
-	for _, it := range parts {
-		pi := it.(map[string]interface{})
-		uploadURL := jstr(pi, "upload_url")
-		partNumber := int(jnum(pi, "part_number"))
-
-		// 计算当前分片的起止位置
-		start := int64(partNumber-1) * partSize
+	if ps := int64(jnum(m, "part_size")); ps > 0 {
+		partSize = ps
+		// 服务端返回的大小可能不同，重新计算分片数
+		partCount = int((size + partSize - 1) / partSize)
+		if size == 0 {
+			partCount = 0
+		}
+	}
+	urls := map[int]string{}
+	for _, it := range jarr(m, "part_info_list") {
+		pi, ok := it.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		pn := int(jnum(pi, "part_number"))
+		if u := jstr(pi, "upload_url"); pn > 0 && u != "" {
+			urls[pn] = u
+		}
+	}
+	for n := 1; n <= partCount; n++ {
+		start := int64(n-1) * partSize
 		end := start + partSize
-		if end > int64(len(data)) {
-			end = int64(len(data))
+		if end > size {
+			end = size
 		}
-		if start >= int64(len(data)) {
-			continue // 超出数据范围，跳过
+		u := urls[n]
+		if u == "" {
+			more, err := d.getUploadURLs(fid, uploadID, []int{n})
+			if err != nil {
+				return fmt.Errorf("获取分片 %d 上传地址失败: %w", n, err)
+			}
+			u = more[n]
 		}
-
-		// 提取当前分片数据
-		chunk := data[start:end]
-		req, err := http.NewRequest("PUT", uploadURL, bytes.NewReader(chunk))
-		if err != nil {
-			return fmt.Errorf("构造分片 %d 请求失败: %w", partNumber, err)
+		if u == "" {
+			return fmt.Errorf("分片 %d 缺少上传地址", n)
 		}
-		req.Header.Set("Content-Length", fmt.Sprintf("%d", len(chunk)))
-
-		resp, err := d.http.Do(req)
-		if err != nil {
-			return fmt.Errorf("上传分片 %d 失败: %w", partNumber, err)
+		if err := d.putAliPart(u, data[start:end], n); err != nil {
+			// 上传链接过期时尝试续取一次
+			if more, uerr := d.getUploadURLs(fid, uploadID, []int{n}); uerr == nil && more[n] != "" {
+				if err2 := d.putAliPart(more[n], data[start:end], n); err2 == nil {
+					continue
+				}
+			}
+			return err
 		}
-
-		// 检查响应状态
-		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			return fmt.Errorf("上传分片 %d 失败: HTTP %d", partNumber, resp.StatusCode)
-		}
-		resp.Body.Close()
 	}
-
-	// 完成上传
 	_, err = d.api("POST", "/adrive/v1.0/openFile/complete", map[string]interface{}{
-		"drive_id": d.mustDriveID(), "file_id": fid, "upload_id": uploadID,
+		"drive_id": driveID, "file_id": fid, "upload_id": uploadID,
 	})
 	if err != nil {
 		return fmt.Errorf("完成上传失败: %w", err)
 	}
-
-	d.invalidate(path.Dir(p))
+	d.invalidate(path.Dir(c))
 	return nil
 }
 
+// Quota 阿里云盘开放平台没有稳定可用的配额接口（AList 同样未实现）：
+// 返回 0 不报错，连通性由 Ping/List 判定，避免“可用挂载被测通误判失败”。
 func (d *Aliyun) Quota() (used, total int64, err error) {
-	m, err := d.api("POST", "/adrive/v1.0/users/getUser", map[string]interface{}{})
-	if err != nil {
-		return 0, 0, err
-	}
-	return int64(jnum(m, "used_space")), int64(jnum(m, "total_space")), nil
+	return 0, 0, nil
 }
 
 func (d *Aliyun) Capabilities() fscore.Cap {

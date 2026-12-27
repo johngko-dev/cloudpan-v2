@@ -14,6 +14,15 @@ export interface UserGroup {
   allowedPolicyIds: string; isDefault: boolean; remark: string
   appPerms: Record<string, boolean> // 组级应用权限（键缺失=允许）
 }
+export interface FsJobSource { policyId: number; policyName: string; path: string }
+export interface FsJob {
+  id: string; op: 'copy' | 'move'; status: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
+  phase: 'copying' | 'deleting' | 'done'; srcPolicyId: number; srcPolicyName: string;
+  dstPolicyId: number; dstPolicyName: string; dstDir: string; sources: FsJobSource[];
+  currentPath: string; itemCount: number; totalBytes: number; doneBytes: number;
+  totalFiles: number; doneFiles: number; percent: number; speed: number; error?: string;
+  createdAt: string; updatedAt: string;
+}
 export interface Policy {
   id: number; name: string; letter: string; type: string; rootPath: string
   status: string; usageBytes: number
@@ -260,7 +269,7 @@ export const fsApi = {
   },
   thumbUrl: (policyId: number, path: string) => fsApi.rawUrl(policyId, path, { thumb: '1' }),
   coverUrl: (policyId: number, path: string) => fsApi.rawUrl(policyId, path, { cover: '1' }),
-  policies: () => get<Policy[]>('/policies'),
+  policies: (refresh = false) => get<Policy[]>(refresh ? '/policies?refresh=1' : '/policies'),
   list: (policyId: number, path: string) => get<{ policy: Policy; path: string; items: FileItem[] }>(`/fs/list?policyId=${policyId}&path=${encodeURIComponent(path)}`),
   mkdir: (policyId: number, path: string, name: string) => post('/fs/mkdir', { policyId, path, name }),
   rename: (policyId: number, path: string, newName: string) => post('/fs/rename', { policyId, path, newName }),
@@ -268,6 +277,10 @@ export const fsApi = {
   copy: (policyId: number, paths: string[], dstDir: string) => post('/fs/copy', { policyId, paths, dstDir }),
   crossCopy: (dstPolicyId: number, dstDir: string, items: { policyId: number; path: string }[]) => post('/fs/cross-copy', { dstPolicyId, dstDir, items }),
   crossMove: (dstPolicyId: number, dstDir: string, items: { policyId: number; path: string }[]) => post('/fs/cross-move', { dstPolicyId, dstDir, items }),
+  createFsJob: (in_: any) => post<FsJob>('/fs/jobs', in_),
+  fsJobs: () => get<FsJob[]>('/fs/jobs'),
+  fsJob: (id: string) => get<FsJob>(`/fs/jobs/${encodeURIComponent(id)}`),
+  cancelFsJob: (id: string) => post<FsJob>(`/fs/jobs/${encodeURIComponent(id)}/cancel`),
   remove: (policyId: number, paths: string[]) => post('/fs/delete', { policyId, paths }),
   search: (policyId: number, keyword: string, path = '/') => get<FileItem[]>(`/fs/search?policyId=${policyId}&keyword=${encodeURIComponent(keyword)}&path=${encodeURIComponent(path)}`),
   globalSearch: (q: string, kind?: string) => get<SearchHit[]>(`/fs/global-search?q=${encodeURIComponent(q)}${kind ? `&kind=${kind}` : ''}`),
@@ -401,17 +414,40 @@ export const settingsApi = {
 
 export interface AuditItem {
   id: number
+  userId?: number
   username: string
+  category?: string
   action: string
   detail: string
+  targetType?: string
+  policyId?: number
+  policyName?: string
+  path?: string
+  destPolicyId?: number
+  destPolicyName?: string
+  destPath?: string
+  itemCount?: number
+  sizeBytes?: number
+  status?: string
+  error?: string
+  durationMs?: number
+  taskId?: string
+  taskKind?: string
+  source?: string
+  meta?: string
   ip: string
   createdAt: string
 }
 
 // 本人操作记录（只读，后端按 user_id 严格过滤；管理员查全量走 adminApi.logs）
 export const auditApi = {
-  mine: (page = 1, size = 20, keyword = '') =>
-    get<{ total: number; items: AuditItem[] }>(`/audit/mine?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}`)
+  mine: (page = 1, size = 20, keyword = '', extra: Record<string, string | number> = {}) => {
+    const q = new URLSearchParams({ page: String(page), size: String(size), keyword })
+    for (const [k, v] of Object.entries(extra)) {
+      if (v !== '' && v != null && v !== 'all') q.set(k, String(v))
+    }
+    return get<{ total: number; items: AuditItem[] }>(`/audit/mine?${q.toString()}`)
+  }
 }
 
 /** 管理端分页（后端 dto.PageOut）：统一 { total, items } */

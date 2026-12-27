@@ -418,6 +418,7 @@ import MobilePreview from './MobilePreview.vue'
 import { downloadUrl, fsApi, shareApi, type FileItem, type FileProps, type Policy, type RecentItem, type SearchHit, type ShareCreated, type StarItem } from '../../api/modules'
 import { useSession } from '../../stores/session'
 import { useTransfer, type TransferTask } from '../../stores/transfer'
+import { useFileOps } from '../../stores/fileOps'
 import { useWindows } from '../../stores/windows'
 import { fileGlyph, formatBytes, formatTime, joinPath, kindMeta, kindOf, parentPath, pathName } from './fileKinds'
 
@@ -427,6 +428,8 @@ const emit = defineEmits<{ (e: 'back'): void }>()
 const session = useSession()
 const transfer = useTransfer()
 const windows = useWindows()
+const fileOps = useFileOps()
+watch(fileOps.finishedTick, () => { if (policyId.value !== null) void loadDir(false); else void loadHome(false, true) })
 
 const policyId = ref<number | null>(props.props?.policyId && props.props.policyId > 0 ? props.props.policyId : null)
 const path = ref<string>(props.props?.policyId && props.props.policyId > 0 ? (props.props.path || '/') : '/')
@@ -477,10 +480,10 @@ function storageMeta(p: Policy): string {
   if (p.totalBytes && p.totalBytes > 0) return `${formatBytes(p.usageBytes)} 已用 / ${formatBytes(p.totalBytes)}`
   return `${formatBytes(p.usageBytes)} 已用 · 不限量`
 }
-async function loadHome(showLoading = true) {
+async function loadHome(showLoading = true, refreshUsage = false) {
   if (showLoading) loadingHome.value = true
   homeError.value = ''
-  const [pr, rr, sr] = await Promise.allSettled([fsApi.policies(), fsApi.recentList(), fsApi.starList()])
+  const [pr, rr, sr] = await Promise.allSettled([fsApi.policies(refreshUsage), fsApi.recentList(), fsApi.starList()])
   if (pr.status === 'fulfilled') policies.value = pr.value || []
   else homeError.value = (pr.reason as any)?.message || '读取存储列表失败'
   if (rr.status === 'fulfilled') recent.value = rr.value || []
@@ -489,7 +492,7 @@ async function loadHome(showLoading = true) {
 }
 function refreshHome() {
   if (homeQuery.value.trim()) runHomeSearch()
-  void loadHome(false)
+  void loadHome(false, true)
 }
 function runHomeSearch() {
   const q = homeQuery.value.trim()
@@ -872,18 +875,19 @@ async function execDest() {
   if (!s || s.busy) return
   s.busy = true; s.error = ''
   try {
-    if (s.destPolicyId === s.sourcePolicyId) {
-      const paths = s.items.map(x => x.path)
-      if (s.mode === 'move') await fsApi.move(s.sourcePolicyId, paths, s.destPath)
-      else await fsApi.copy(s.sourcePolicyId, paths, s.destPath)
+    const payload = s.items.map(x => ({ policyId: s.sourcePolicyId, path: x.path }))
+    if (s.destPolicyId === s.sourcePolicyId && s.mode === 'move') {
+      await fsApi.move(s.sourcePolicyId, payload.map(x => x.path), s.destPath)
+      destState.value = null
+      toast('已移动到目标位置')
+      if (policyId.value !== null) { selected.value = []; await loadDir(false) }
     } else {
-      const payload = s.items.map(x => ({ policyId: s.sourcePolicyId, path: x.path }))
-      if (s.mode === 'move') await fsApi.crossMove(s.destPolicyId, s.destPath, payload)
-      else await fsApi.crossCopy(s.destPolicyId, s.destPath, payload)
+      // 复制/跨盘剪切走后台任务：有进度对话框、可取消，完成后自动刷新
+      await fileOps.start(s.mode === 'move' ? 'move' : 'copy', s.destPolicyId, s.destPath, payload, false)
+      destState.value = null
+      if (policyId.value !== null) selected.value = []
+      toast(s.mode === 'move' ? '已开始剪切任务' : '已开始复制任务')
     }
-    destState.value = null
-    toast(s.mode === 'move' ? '已移动到目标位置' : '已复制到目标位置')
-    if (policyId.value !== null) { selected.value = []; await loadDir(false) }
   } catch (e: any) { s.error = e?.message || (s.mode === 'move' ? '移动失败' : '复制失败'); s.busy = false }
 }
 

@@ -145,7 +145,7 @@ onMounted(async () => {
     try { sshs.value = (await termApi.conns()) || [] } catch { /* 无权限/离线 */ }
   }
   try {
-    const pols = await fsApi.policies()
+    const pols = await fsApi.policies(true)
     const max = Math.max(1, ...pols.map(p => p.usageBytes || 0))
     drives.value = pols.map(p => ({ ...p, _pct: Math.max(3, Math.round((p.usageBytes || 0) / max * 100)) }))
   } catch { /* 忽略 */ }

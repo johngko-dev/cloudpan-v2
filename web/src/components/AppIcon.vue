@@ -26,9 +26,7 @@ const WIN12_ICONS: Record<string, string> = {
   appstore: 'msstore.svg',
   admin: 'defender.svg',
   office: 'office.png',
-  media: 'files/music.png',
   video: 'files/vidio.png',
-  music: 'files/music.png',
   user: 'user.svg',
   cloud: 'logo.svg',
   baidu: 'apps/explorer/baidu.svg',
@@ -65,6 +63,7 @@ const WIN12_ICONS: Record<string, string> = {
   // fileIcon(win12) 对未知扩展名的兜底名，对应 Windows 的通用文档图标
   file: 'files/none.png',
   // 刻意不登记（仓库内没有合适的 Windows 原生素材，保留自绘 tile）：
+  //   media / music（两者必须用不同图标，不能共用 files/music.png）
   //   book / cad / mail / ps / share / share2 / speedtest / vector / wallpapers / link / star / starFill
   //   image / gallery / imageedit 已使用 appCustomIcons 重绘的高质感矢量图标，所有主题统一显示。
   //   —— Windows 11 的应用图标本身就是彩色圆角方块，tile 与原生素材混排不违和；

@@ -501,13 +501,30 @@ type SiteSetting struct {
 }
 
 type AuditLog struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	UserID    uint      `json:"userId"`
-	Username  string    `gorm:"size:64" json:"username"`
-	Action    string    `gorm:"size:32;index" json:"action"`
-	Detail    string    `gorm:"size:512" json:"detail"`
-	IP        string    `gorm:"size:64" json:"ip"`
-	CreatedAt time.Time `gorm:"index" json:"createdAt"` // 保留期清理按 created_at 删（sweepUploads 每小时）
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	UserID         uint      `gorm:"index:idx_audit_user_time" json:"userId"`
+	Username       string    `gorm:"size:64" json:"username"`
+	Category       string    `gorm:"size:24;index" json:"category"` // file/open/app/plugin/share/auth/settings/admin/system
+	Action         string    `gorm:"size:48;index" json:"action"`   // 标准动作码，如 file.open_dir / file.copy / file.delete / app.open
+	Detail         string    `gorm:"size:1024" json:"detail"`
+	TargetType     string    `gorm:"size:24" json:"targetType"`
+	PolicyID       uint      `gorm:"index" json:"policyId"`
+	PolicyName     string    `gorm:"size:128" json:"policyName"`
+	Path           string    `gorm:"size:1024" json:"path"`
+	DestPolicyID   uint      `json:"destPolicyId"`
+	DestPolicyName string    `gorm:"size:128" json:"destPolicyName"`
+	DestPath       string    `gorm:"size:1024" json:"destPath"`
+	ItemCount      int       `json:"itemCount"`
+	SizeBytes      int64     `json:"sizeBytes"`
+	Status         string    `gorm:"size:16;index;default:success" json:"status"` // success|failed|cancelled|running
+	Error          string    `gorm:"size:1024" json:"error"`
+	DurationMs     int64     `json:"durationMs"`
+	TaskID         string    `gorm:"size:64;index" json:"taskId"`
+	TaskKind       string    `gorm:"size:24" json:"taskKind"`
+	Source         string    `gorm:"size:16" json:"source"` // desktop|mobile|plugin|web|server
+	Meta           string    `gorm:"type:text" json:"meta"`
+	IP             string    `gorm:"size:64" json:"ip"`
+	CreatedAt      time.Time `gorm:"index:idx_audit_user_time" json:"createdAt"`
 }
 
 // SystemApp 站点级功能开关（应用中心）。管理员可启停，前端入口与路由门控随之联动

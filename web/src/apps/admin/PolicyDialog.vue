@@ -8,7 +8,7 @@
         <select class="input" v-model="editPolicy.type" style="width: 100%">
           <option value="local">本地磁盘目录</option>
           <option value="pan123">123云盘（官方开放平台）</option>
-          <option value="aliyun">阿里云盘（开放平台）</option>
+          <option value="aliyun">阿里云盘（公共授权 / 自建应用）</option>
           <option value="baidu">百度网盘（官方 API，默认只读）</option>
         </select>
       </div>
@@ -29,12 +29,27 @@
         <div class="row"><label>ClientSecret</label><input class="input" v-model="pOpts.client_secret" :placeholder="secretPh('client_secret')" autocomplete="new-password" style="width: 100%" /></div>
       </template>
       <template v-else-if="editPolicy.type === 'aliyun'">
-        <div class="row"><label>ClientID（开放平台应用 ID）</label><input class="input" v-model="pOpts.client_id" style="width: 100%" /></div>
-        <div class="row"><label>ClientSecret</label><input class="input" v-model="pOpts.client_secret" :placeholder="secretPh('client_secret')" autocomplete="new-password" style="width: 100%" /></div>
         <div class="row">
-          <label>refresh_token</label>
-          <div style="display: flex; gap: 8px"><input class="input" v-model="pOpts.refresh_token" :placeholder="secretPh('refresh_token', '扫码授权后自动保存，也可手动粘贴')" autocomplete="off" style="flex: 1" /><button class="btn" @click="startAuth()">扫码授权</button></div>
+          <label>授权方式</label>
+          <select class="input" :value="aliyunMode()" @change="pOpts.auth_mode = ($event.target as HTMLSelectElement).value" style="width: 100%">
+            <option value="public">公共授权（推荐，无需申请开放平台应用）</option>
+            <option value="direct">自建应用直连（仅已获批开发者）</option>
+          </select>
         </div>
+        <template v-if="aliyunMode() === 'public'">
+          <div class="row">
+            <label>refresh_token</label>
+            <input class="input" v-model="pOpts.refresh_token" :placeholder="secretPh('refresh_token', '粘贴 AList/OpenList 扫码授权取得的 refresh_token')" autocomplete="off" style="width: 100%" />
+          </div>
+        </template>
+        <template v-else>
+          <div class="row"><label>ClientID（开放平台应用 ID）</label><input class="input" v-model="pOpts.client_id" style="width: 100%" /></div>
+          <div class="row"><label>ClientSecret</label><input class="input" v-model="pOpts.client_secret" :placeholder="secretPh('client_secret')" autocomplete="new-password" style="width: 100%" /></div>
+          <div class="row">
+            <label>refresh_token</label>
+            <div style="display: flex; gap: 8px"><input class="input" v-model="pOpts.refresh_token" :placeholder="secretPh('refresh_token', '扫码授权后自动保存，也可手动粘贴')" autocomplete="off" style="flex: 1" /><button class="btn" @click="startAuth()">扫码授权</button></div>
+          </div>
+        </template>
       </template>
       <template v-else-if="editPolicy.type === 'baidu'">
         <div class="row"><label>AppKey</label><input class="input" v-model="pOpts.client_id" style="width: 100%" /></div>
@@ -60,7 +75,7 @@
           <a :href="qrUrl" target="_blank" rel="noopener">手机不便？点此在电脑浏览器打开授权页</a>
           <button class="btn" style="padding: 2px 10px" @click="stopQr">取消</button>
         </div>
-        <div class="qr-actions" style="justify-content: center">
+        <div class="qr-actions" style="justify-content: center" v-if="editPolicy.type !== 'aliyun' || aliyunMode() === 'direct'">
           <a href="#" @click.prevent="startAuth(true)">手机无法访问本站？改用「粘贴授权码」模式</a>
         </div>
       </div>
@@ -73,11 +88,19 @@
           ③ 挂载后点「测通」验证连通
         </template>
         <template v-else-if="editPolicy.type === 'aliyun'">
-          <b>阿里云盘挂载教程：</b>
-          ① 前往 <a href="https://open.alipan.com" target="_blank">阿里云盘开放平台</a> 注册开发者并创建应用，获得 ClientID / ClientSecret 填入上方
-          ② 确认「站点设置 → 公开地址」为手机可访问的地址（纯内网部署填内网地址即可，手机需与服务器同网段）
-          ③ 点「扫码授权」→ 用阿里云盘 App / 手机浏览器扫二维码 → 登录并确认授权 → 手机显示绑定成功，本页 token 自动填入
-          ④ 保存后点列表「测通」验证连通
+          <template v-if="aliyunMode() === 'public'">
+            <b>阿里云盘公共授权（推荐）：</b>
+            ① 阿里云盘开放平台个人开发者已暂停申请，此模式<strong>无需 ClientID / ClientSecret</strong>
+            ② 打开 AList / OpenList 的「阿里云盘开放平台」授权页，用阿里云盘 App 扫码登录并确认授权，复制得到的 refresh_token（通常以 eyJ 开头）
+            ③ 粘贴到上方 refresh_token 输入框 → 点「挂载 / 保存」→ 在列表点「测通」验证连通。令牌若刷新轮换会自动回写保存
+          </template>
+          <template v-else>
+            <b>阿里云盘自建应用直连（仅已获批开发者）：</b>
+            ① 前往 <a href="https://open.alipan.com" target="_blank">阿里云盘开放平台</a>，使用已获批应用填写 ClientID / ClientSecret
+            ② 在应用安全设置中添加回调地址：<code>本站公开地址 + /api/cloud/callback</code>（站点设置 → 公开地址须手机可访问）
+            ③ 点「扫码授权」→ 用阿里云盘 App / 手机浏览器扫码并确认授权 → 自动回填 refresh_token
+            ④ 保存后点列表「测通」验证连通
+          </template>
         </template>
         <template v-else-if="editPolicy.type === 'baidu'">
           <b>百度网盘挂载教程：</b>
@@ -100,5 +123,12 @@
 import { policyShow, editPolicy, pOpts, policySecretSet, authMsg, qrImg, qrUrl, startAuth, stopQr, closePolicy, createPolicy } from './state'
 function secretPh(key: string, fallback = '未设置') {
   return policySecretSet.value.includes(key) ? '已保存，留空保持原值' : fallback
+}
+function aliyunMode() {
+  const explicit = (pOpts.value.auth_mode || '').trim()
+  if (explicit) return explicit
+  // 兼容旧数据：填过自建应用凭据的按 direct 展示，其余默认 public
+  if (pOpts.value.client_id && policySecretSet.value.includes('client_secret')) return 'direct'
+  return 'public'
 }
 </script>

@@ -15,6 +15,7 @@ import (
 	"cloudpan/internal/dto"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
+	"cloudpan/internal/oplog"
 )
 
 type AuthHandler struct{ Secret []byte }
@@ -188,7 +189,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		dto.Fail(c, 500, "签发令牌失败")
 		return
 	}
-	model.DB.Create(&model.AuditLog{UserID: u.ID, Username: u.Username, Action: "login", Detail: "用户登录", IP: c.ClientIP()})
+	oplog.Record(model.AuditLog{UserID: u.ID, Username: u.Username, Category: "auth", Action: "auth.login", TargetType: "user", Detail: "用户登录", Status: "success", Source: "web", IP: c.ClientIP()})
 	dto.OK(c, gin.H{"token": token, "refreshToken": rt, "user": u, "isGuest": model.IsGuestUser(&u)})
 }
 
@@ -313,7 +314,7 @@ func (h *AuthHandler) GuestLogin(c *gin.Context) {
 		dto.Fail(c, 500, "签发令牌失败")
 		return
 	}
-	model.DB.Create(&model.AuditLog{UserID: u.ID, Username: u.Username, Action: "guest-login", Detail: "游客登录", IP: c.ClientIP()})
+	oplog.Record(model.AuditLog{UserID: u.ID, Username: u.Username, Category: "auth", Action: "auth.login", TargetType: "user", Detail: "游客登录", Status: "success", Source: "web", IP: c.ClientIP()})
 	dto.OK(c, gin.H{"token": token, "refreshToken": rt, "user": u, "isGuest": true})
 }
 
@@ -479,22 +480,6 @@ func (h *AuthHandler) MyLogs(c *gin.Context) {
 		dto.Fail(c, 401, "未登录")
 		return
 	}
-	var in dto.PageIn
-	_ = c.ShouldBindQuery(&in)
-	offset, limit := in.Normalize()
-	q := model.DB.Model(&model.AuditLog{}).Where("user_id = ?", u.ID)
-	if in.Keyword != "" {
-		q = q.Where("action LIKE ? OR detail LIKE ?", "%"+in.Keyword+"%", "%"+in.Keyword+"%")
-	}
-	var total int64
-	if err := q.Count(&total).Error; err != nil {
-		dto.Fail(c, 500, "查询失败")
-		return
-	}
-	var items []model.AuditLog
-	if err := q.Order("id DESC").Offset(offset).Limit(limit).Find(&items).Error; err != nil {
-		dto.Fail(c, 500, "查询失败")
-		return
-	}
+	total, items := queryAuditLogs(c, &u.ID)
 	dto.OK(c, dto.PageOut{Total: total, Items: items})
 }

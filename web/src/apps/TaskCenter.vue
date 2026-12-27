@@ -4,16 +4,33 @@
     <div class="app-toolbar">
       <AppIcon name="tasks" :size="18" />
       <b>任务中心</b>
-      <span class="tc-sub">进行中 {{ runningCount }} · 已完成 {{ finishedCount }}</span>
+      <div class="tc-tabs">
+        <button class="tc-tab" :class="{ on: tab === 'running' }" @click="switchTab('running')">
+          进行中任务 <span class="tc-tab-n">{{ runningCount }}</span>
+        </button>
+        <button class="tc-tab" :class="{ on: tab === 'history' }" @click="switchTab('history')">
+          操作记录 <span class="tc-tab-n">{{ histTotal }}</span>
+        </button>
+      </div>
+      <span class="tc-sub" v-if="tab === 'running'">进行中 {{ runningCount }} · 已完成 {{ finishedCount }}</span>
+      <span class="tc-sub" v-else>全部操作留痕 · 共 {{ histTotal }} 条</span>
       <div style="flex: 1"></div>
-      <button class="tool-btn" :disabled="refreshing" @click="() => { loadOffline(); loadTasks() }" title="刷新任务">
-        <AppIcon name="refresh" :size="15" />
-      </button>
-      <button class="tool-btn" :disabled="!tc.tasks.some(t => t.status === 'done' || t.status === 'instant')"
-        @click="tc.clearFinished()">清除已完成</button>
+      <template v-if="tab === 'running'">
+        <button class="tool-btn" :disabled="refreshing" @click="() => { loadOffline(); loadTasks() }" title="刷新任务">
+          <AppIcon name="refresh" :size="15" />
+        </button>
+        <button class="tool-btn" :disabled="!tc.tasks.some(t => t.status === 'done' || t.status === 'instant')"
+          @click="tc.clearFinished()">清除已完成</button>
+      </template>
+      <template v-else>
+        <button class="tool-btn" :disabled="histLoading" @click="loadHistory(true)" title="刷新操作记录">
+          <AppIcon name="refresh" :size="15" />
+        </button>
+        <button class="tool-btn" @click="exportHistory">导出 CSV</button>
+      </template>
     </div>
 
-    <div class="tc-body">
+    <div class="tc-body" v-show="tab === 'running'">
       <!-- 上传 / 秒传：本机队列（实时响应）+ 服务端任务行（跨刷新可见，5s 轮询） -->
       <div class="tc-sec">
         <div class="tc-sec-title">
@@ -128,6 +145,69 @@
         </div>
       </div>
     </div>
+
+    <!-- 操作记录：全量用户可见动作（打开/复制/剪切/移动/删除/应用/插件/分享/设置/登录等），成功与失败都留痕 -->
+    <div v-if="tab === 'history'" class="tc-body tc-history">
+      <div class="tc-filters">
+        <input class="input tc-search" v-model="histKeyword" placeholder="搜索文件名 / 路径 / 动作 / 错误…" @keyup.enter="loadHistory(true)" />
+        <select class="input" v-model="histCategory" @change="loadHistory(true)">
+          <option value="all">全部分类</option>
+          <option value="file">文件操作</option>
+          <option value="open">打开与查看</option>
+          <option value="app">应用与插件</option>
+          <option value="share">分享与协作</option>
+          <option value="auth">登录与账户</option>
+          <option value="settings">设置</option>
+          <option value="admin">管理操作</option>
+          <option value="system">系统</option>
+        </select>
+        <select class="input" v-model="histStatus" @change="loadHistory(true)">
+          <option value="all">全部状态</option>
+          <option value="success">成功</option>
+          <option value="failed">失败</option>
+          <option value="running">进行中</option>
+          <option value="cancelled">已取消</option>
+        </select>
+        <button class="btn" @click="loadHistory(true)">筛选</button>
+      </div>
+      <div v-if="histLoading && !histItems.length" class="tc-empty">正在加载操作记录…</div>
+      <div v-else-if="!histItems.length" class="tc-empty">暂无符合条件的操作记录</div>
+      <template v-for="grp in histGroups" :key="grp.date">
+        <div class="tc-date"><span>{{ grp.date }}</span><span class="tc-date-n">{{ grp.items.length }} 条</span></div>
+        <div v-for="it in grp.items" :key="it.id" class="tc-hist-row" :class="[it.status || 'success', { open: expandedId === it.id }]" @click="toggleHist(it.id)">
+          <div class="tc-hist-ico" :class="it.status || 'success'">
+            <AppIcon :name="histIcon(it)" :size="17" />
+          </div>
+          <div class="tc-hist-main">
+            <div class="tc-hist-line">
+              <span class="tc-hist-act">{{ actionLabel(it) }}</span>
+              <span v-if="it.status === 'failed'" class="tc-badge fail">失败</span>
+              <span v-else-if="it.status === 'running'" class="tc-badge run">进行中</span>
+              <span v-else-if="it.status === 'cancelled'" class="tc-badge idle">已取消</span>
+              <span v-else class="tc-badge ok">成功</span>
+              <span class="tc-hist-time" :title="fmtFullTime(it.createdAt)">{{ timeAgo(it.createdAt) }}</span>
+            </div>
+            <div class="tc-hist-target" :title="histTarget(it)">{{ it.detail || histTarget(it) }}</div>
+            <div v-if="it.error" class="tc-hist-err">原因：{{ it.error }}</div>
+            <div v-if="expandedId === it.id" class="tc-hist-detail">
+              <div><b>动作：</b>{{ it.action }}（{{ actionLabel(it) }}）</div>
+              <div v-if="it.policyName || it.policyId"><b>源位置：</b>{{ it.policyName || ('策略#' + it.policyId) }}:{{ it.path || '/' }}</div>
+              <div v-else-if="it.path"><b>路径：</b>{{ it.path }}</div>
+              <div v-if="it.destPolicyName || it.destPolicyId"><b>目标位置：</b>{{ it.destPolicyName || ('策略#' + it.destPolicyId) }}:{{ it.destPath || '/' }}</div>
+              <div v-if="it.itemCount"><b>项目数：</b>{{ it.itemCount }}<template v-if="it.sizeBytes"> · {{ fmtSize(it.sizeBytes) }}</template></div>
+              <div v-if="it.durationMs != null && it.durationMs > 0"><b>耗时：</b>{{ fmtDuration(it.durationMs) }}</div>
+              <div v-if="it.source"><b>来源：</b>{{ sourceLabel(it.source) }}</div>
+              <div v-if="it.taskId"><b>任务 ID：</b>{{ it.taskId }}</div>
+              <div><b>时间：</b>{{ fmtFullTime(it.createdAt) }}<template v-if="it.ip"> · IP {{ it.ip }}</template></div>
+              <div v-if="it.meta"><b>附加信息：</b><code>{{ it.meta }}</code></div>
+            </div>
+          </div>
+        </div>
+      </template>
+      <div v-if="histItems.length < histTotal" class="tc-more">
+        <button class="btn" :disabled="histLoading" @click="loadHistory(false)">{{ histLoading ? '加载中…' : `加载更多（已显示 ${histItems.length}/${histTotal}）` }}</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -137,8 +217,9 @@ import AppIcon from '../components/AppIcon.vue'
 import { get, post, del } from '../api/http'
 import { useTransfer } from '../stores/transfer'
 import { canUseOffline } from '../stores/apps'
+import { auditApi, type AuditItem } from '../api/modules'
 
-const hostProps = defineProps<{ props?: { focusTaskId?: number } }>()
+const hostProps = defineProps<{ props?: { focusTaskId?: number; tab?: string } }>()
 const focusTaskId = computed(() => Number(hostProps.props?.focusTaskId || 0))
 function isFocused(id: string | number) { return focusTaskId.value > 0 && Number(id) === focusTaskId.value }
 
@@ -331,14 +412,153 @@ watch([focusTaskId, serverUploads, offline, fileTasks], async () => {
   }
 }, { flush: 'post' })
 
+// ---- 操作记录（任务中心时间线）----
+const tab = ref<'running' | 'history'>('running')
+const histItems = ref<AuditItem[]>([])
+const histTotal = ref(0)
+const histPage = ref(1)
+const histLoading = ref(false)
+const histKeyword = ref('')
+const histCategory = ref('all')
+const histStatus = ref('all')
+const expandedId = ref<number | null>(null)
+const HIST_PAGE_SIZE = 50
+let histTimer: number | undefined
+
+const ACTION_LABELS: Record<string, string> = {
+  'file.open_dir': '打开文件夹', 'file.open': '打开文件', 'file.preview': '预览文件', 'file.download': '下载文件',
+  'file.copy': '复制', 'file.move': '移动 / 剪切', 'file.clipboard_copy': '复制', 'file.clipboard_cut': '剪切',
+  'file.delete': '删除', 'file.rename': '重命名', 'file.mkdir': '新建文件夹', 'file.upload': '上传',
+  'file.upload_cancel': '取消上传', 'file.edit': '编辑保存', 'file.archive': '压缩', 'file.extract': '解压',
+  'file.recycle_restore': '恢复回收站文件', 'file.recycle_purge': '清空回收站', 'file.purge': '清理重复文件',
+  'file.version_restore': '恢复历史版本', 'file.pdf': 'PDF 工具', 'file.star': '收藏', 'file.tag': '设置标签',
+  'file.copy_job': '复制任务', 'file.move_job': '剪切任务', 'file.task_cancel': '取消任务', 'file.offline': '离线下载', 'file.offline_cancel': '取消离线下载',
+  'app.open': '打开应用', 'app.close': '关闭应用', 'app.install': '安装应用', 'app.toggle': '启停应用',
+  'plugin.open': '插件打开文件', 'plugin.save': '插件保存文件', 'plugin.export': '插件导出文件',
+  'share.create': '创建分享', 'share.cancel': '取消分享', 'share.save': '转存分享', 'share.open': '打开分享',
+  'auth.login': '登录', 'auth.logout': '退出登录', 'auth.password': '修改密码',
+  'settings.update': '修改设置', 'settings.open': '打开设置', 'user.update': '修改个人资料',
+  'admin.settings': '修改站点设置', 'admin.policy': '管理存储策略', 'admin.user': '管理用户', 'admin.group': '管理用户组',
+  'admin.cloud': '云盘授权', 'admin.app': '管理应用', 'admin.update': '系统更新', 'task.open': '打开任务中心'
+}
+function actionLabel(it: AuditItem) { return ACTION_LABELS[it.action] || it.detail?.split(' ')[0] || it.action }
+function histTarget(it: AuditItem) {
+  const src = it.policyName ? `${it.policyName}:${it.path || '/'}` : (it.path || '')
+  const dst = it.destPolicyName ? `${it.destPolicyName}:${it.destPath || '/'}` : (it.destPath || '')
+  if (src && dst) return `${src} → ${dst}`
+  return src || dst || it.detail || '—'
+}
+function histIcon(it: AuditItem): string {
+  const a = it.action || ''
+  if (a.includes('delete') || a.includes('purge')) return 'trash'
+  if (a.includes('download') || a.includes('offline')) return 'download'
+  if (a.includes('upload')) return 'upload'
+  if (a.includes('copy') || a.includes('move') || a.includes('clipboard')) return 'copy'
+  if (a.includes('archive')) return 'archive'
+  if (a.startsWith('app.') || a.startsWith('plugin.')) return 'apps'
+  if (a.startsWith('share')) return 'share2'
+  if (a.startsWith('auth')) return 'user'
+  if (a.startsWith('settings') || a.startsWith('admin')) return 'settings'
+  if (it.targetType === 'folder' || a.includes('open_dir') || a.includes('mkdir')) return 'folder'
+  return 'file'
+}
+function sourceLabel(s?: string) { return ({ desktop: '桌面端', mobile: '移动端', plugin: '插件', web: '网页', server: '服务端' } as Record<string, string>)[s || ''] || s || '—' }
+function fmtFullTime(s: string) { const d = new Date(s); return isNaN(d.getTime()) ? s : d.toLocaleString('zh-CN', { hour12: false }) }
+function timeAgo(s: string) {
+  const d = new Date(s); const diff = Date.now() - d.getTime()
+  if (isNaN(d.getTime())) return s
+  if (diff < 60_000) return '刚刚'
+  if (diff < 3600_000) return `${Math.floor(diff / 60_000)} 分钟前`
+  if (diff < 86400_000) return `${Math.floor(diff / 3600_000)} 小时前`
+  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+function fmtDuration(ms: number) {
+  if (ms < 1000) return `${ms} ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} 秒`
+  return `${Math.floor(ms / 60_000)} 分 ${Math.round((ms % 60_000) / 1000)} 秒`
+}
+function toggleHist(id: number) { expandedId.value = expandedId.value === id ? null : id }
+const histGroups = computed(() => {
+  const out: { date: string; items: AuditItem[] }[] = []
+  const today = new Date(); const yest = new Date(Date.now() - 86400_000)
+  const dkey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const tk = dkey(today), yk = dkey(yest)
+  for (const it of histItems.value) {
+    const d = new Date(it.createdAt); const k = dkey(d)
+    let label = k
+    if (k === tk) label = '今天'
+    else if (k === yk) label = '昨天'
+    else if (k !== 'NaN-NaN-NaN') label = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+    let g = out.find(x => x.date === label)
+    if (!g) { g = { date: label, items: [] }; out.push(g) }
+    g.items.push(it)
+  }
+  return out
+})
+async function loadHistory(reset = true) {
+  if (histLoading.value) return
+  histLoading.value = true
+  try {
+    if (reset) { histPage.value = 1 }
+    const extra: Record<string, string | number> = {
+      category: histCategory.value, status: histStatus.value
+    }
+    const r = await auditApi.mine(histPage.value, HIST_PAGE_SIZE, histKeyword.value.trim(), extra)
+    histTotal.value = r.total || 0
+    if (reset) histItems.value = r.items || []
+    else {
+      const seen = new Set(histItems.value.map(x => x.id))
+      histItems.value = [...histItems.value, ...(r.items || []).filter((x: AuditItem) => !seen.has(x.id))]
+    }
+    if (reset && histItems.value.length < histTotal.value) histPage.value = 2
+    else if (!reset) histPage.value += 1
+  } catch { /* 保留已加载记录 */ }
+  finally { histLoading.value = false }
+}
+function switchTab(t: 'running' | 'history') {
+  tab.value = t
+  if (t === 'history') {
+    void loadHistory(true)
+    if (histTimer == null) histTimer = window.setInterval(() => { if (tab.value === 'history' && !histLoading.value) void loadHistory(true) }, 8000)
+  } else if (histTimer != null) { window.clearInterval(histTimer); histTimer = undefined }
+}
+function csvCell(v: any) { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }
+async function exportHistory() {
+  try {
+    const all: AuditItem[] = []
+    for (let page = 1; page <= 50; page++) {
+      const r = await auditApi.mine(page, 200, histKeyword.value.trim(), { category: histCategory.value, status: histStatus.value })
+      all.push(...(r.items || []))
+      if (all.length >= (r.total || 0) || (r.items || []).length < 200) break
+    }
+    const head = ['时间', '用户', '分类', '动作', '状态', '源位置', '目标位置', '项目数', '字节数', '耗时(ms)', '来源', '错误', '详情', '任务ID', 'IP']
+    const lines = [head.map(csvCell).join(',')]
+    for (const it of all) {
+      lines.push([
+        fmtFullTime(it.createdAt), it.username, it.category || '', actionLabel(it) + '(' + it.action + ')', it.status || 'success',
+        (it.policyName ? it.policyName + ':' : '') + (it.path || ''), (it.destPolicyName ? it.destPolicyName + ':' : '') + (it.destPath || ''),
+        it.itemCount || '', it.sizeBytes || '', it.durationMs || '', sourceLabel(it.source), it.error || '', it.detail || '', it.taskId || '', it.ip || ''
+      ].map(csvCell).join(','))
+    }
+    const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `operation-records-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  } catch (e: any) { toastFile(e?.message || '导出失败') }
+}
+
 onMounted(() => {
   loadOffline()
   loadTasks()
   loadPolicies()
+  if (hostProps.props?.tab === 'history') switchTab('history')
   timer = window.setInterval(() => { loadOffline(); loadTasks() }, 5000)
 })
 onBeforeUnmount(() => {
   if (timer) window.clearInterval(timer)
+  if (histTimer != null) window.clearInterval(histTimer)
 })
 </script>
 
@@ -393,4 +613,32 @@ onBeforeUnmount(() => {
   padding: 10px 4px; border-bottom: 1px solid var(--stroke);
 }
 .tc-errmsg { width: 100%; font-size: 12px; color: var(--danger) }
+.tc-tabs { display: flex; gap: 2px; margin-left: 12px; background: rgba(127,127,127,.12); border-radius: 8px; padding: 2px; }
+.tc-tab { border: 0; background: transparent; color: var(--text-2); font-size: 12.5px; padding: 4px 10px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.tc-tab.on { background: var(--bg1, #fff); color: var(--text-1); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.tc-tab-n { font-size: 10.5px; background: rgba(127,127,127,.18); border-radius: 999px; padding: 0 6px; }
+.tc-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 2px 12px; position: sticky; top: 0; background: var(--bg1); z-index: 2; }
+.tc-search { flex: 1; min-width: 180px; }
+.tc-date { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-2); padding: 12px 4px 4px; }
+.tc-date-n { font-weight: 400; font-size: 11px; color: var(--text-3); }
+.tc-hist-row { display: flex; gap: 10px; padding: 9px 8px; border-radius: 9px; cursor: pointer; border-bottom: 1px solid var(--stroke); transition: background .15s; }
+.tc-hist-row:hover { background: rgba(127,127,127,.08); }
+.tc-hist-row.open { background: var(--accent-weak, rgba(76,141,255,.08)); }
+.tc-hist-ico { width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex: none; background: rgba(76,141,255,.12); color: var(--theme-1, #3b91d8); }
+.tc-hist-ico.failed { background: rgba(229,62,62,.12); color: var(--danger, #e53e3e); }
+.tc-hist-ico.running { background: rgba(56,161,105,.15); color: var(--success, #38a169); }
+.tc-hist-main { flex: 1; min-width: 0; }
+.tc-hist-line { display: flex; align-items: center; gap: 6px; }
+.tc-hist-act { font-size: 13px; font-weight: 600; }
+.tc-hist-time { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.tc-badge { font-size: 10px; border-radius: 999px; padding: 1px 6px; }
+.tc-badge.ok { background: rgba(56,161,105,.13); color: var(--success, #38a169); }
+.tc-badge.fail { background: rgba(229,62,62,.13); color: var(--danger, #e53e3e); }
+.tc-badge.run { background: rgba(76,141,255,.15); color: var(--theme-1, #3b91d8); }
+.tc-badge.idle { background: rgba(127,127,127,.15); color: var(--text-3); }
+.tc-hist-target { font-size: 12px; color: var(--text-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-hist-err { font-size: 12px; color: var(--danger, #e53e3e); margin-top: 2px; }
+.tc-hist-detail { margin-top: 8px; padding: 8px 10px; border-radius: 7px; background: rgba(127,127,127,.08); font-size: 12px; color: var(--text-2); line-height: 1.7; word-break: break-all; }
+.tc-hist-detail code { font-size: 11px; white-space: pre-wrap; }
+.tc-more { display: flex; justify-content: center; padding: 14px; }
 </style>

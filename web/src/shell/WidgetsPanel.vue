@@ -111,7 +111,7 @@ function onKey(e: KeyboardEvent) { if (e.key === 'Escape') emit('close') }
 onMounted(async () => {
   window.addEventListener('keydown', onKey)
   try {
-    const pols = await fsApi.policies()
+    const pols = await fsApi.policies(true)
     const max = Math.max(1, ...pols.map(p => p.usageBytes || 0))
     drives.value = pols.map(p => ({ ...p, _pct: Math.max(3, Math.round((p.usageBytes || 0) / max * 100)) }))
   } catch { /* 离线忽略 */ }

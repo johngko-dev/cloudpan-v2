@@ -92,10 +92,11 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 
 	// 需登录（GuestReadOnly：游客共享账号只读兜底，见 middleware/guest.go）
 	ug := api.Group("", middleware.Auth(cfg.Secret), middleware.GuestReadOnly())
-	ug.Use(enforceTotpWrite) // A3：站点开启强制 2FA 后，未绑定用户的写操作 428
+	ug.Use(enforceTotpWrite, middleware.OperationLog()) // A3：站点开启强制 2FA 后，未绑定用户的写操作 428
 	{
 		ug.GET("/auth/me", auth.Me)
-		ug.GET("/audit/mine", auth.MyLogs) // 只读：本人操作记录（按 user_id 严格过滤）
+		ug.GET("/audit/mine", auth.MyLogs)                // 只读：本人操作记录（按 user_id 严格过滤）
+		ug.POST("/operations/event", auth.OperationEvent) // 前端 UI 动作上报（打开/剪切板/应用启动/插件保存导出）
 		ug.PUT("/users/me", auth.UpdateMe)
 		ug.PUT("/users/me/password", auth.ChangePassword)
 		ug.PUT("/users/me/webdav-password", auth.SetWebdavPassword)
@@ -123,6 +124,10 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ug.POST("/fs/copy", site.Copy)
 		ug.POST("/fs/cross-copy", site.CrossCopy)
 		ug.POST("/fs/cross-move", site.CrossMove)
+		ug.POST("/fs/jobs", site.CreateFsJob)
+		ug.GET("/fs/jobs", site.ListFsJobs)
+		ug.GET("/fs/jobs/:id", site.GetFsJob)
+		ug.POST("/fs/jobs/:id/cancel", site.CancelFsJob)
 		ug.POST("/fs/delete", site.Delete)
 		ug.GET("/fs/text", site.ReadText)
 		ug.POST("/fs/text", site.WriteText)
@@ -257,6 +262,7 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ug.GET("/cloud/auth-url", middleware.AdminOnly(), ca.AuthURL)
 		ug.POST("/cloud/exchange", middleware.AdminOnly(), ca.Exchange)
 		ug.GET("/cloud/status", middleware.AdminOnly(), ca.Status)
+		ug.GET("/cloud/auth-status", middleware.AdminOnly(), ca.AuthStatus)
 
 		// 离线下载（HTTP 或 BT 任一启用即放行）
 		off := &OfflineHandler{}
@@ -355,7 +361,7 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 	api.GET("/dl", dlh.Serve)
 
 	// 管理端
-	ag := api.Group("/admin", middleware.Auth(cfg.Secret), middleware.AdminOnly())
+	ag := api.Group("/admin", middleware.Auth(cfg.Secret), middleware.AdminOnly(), middleware.OperationLog())
 	{
 		ad := &AdminHandler{Site: site}
 		ag.GET("/dashboard", ad.Dashboard)

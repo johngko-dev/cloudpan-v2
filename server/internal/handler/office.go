@@ -968,6 +968,18 @@ func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fsc
 // CloudAuth 云盘 OAuth 授权辅助
 type CloudAuth struct{ Site *SiteHandler }
 
+type cloudAuthSession struct {
+	PolicyID uint
+	Type     string
+	Exp      int64
+	Done     bool
+	Err      string
+}
+
+// 授权会话状态：用于前端轮询“本次授权是否完成”，避免编辑已有旧 token 的策略时
+// 复用 /cloud/status 被旧 token 误判为成功。按 state 键控（回调/管理端点共用）。
+var cloudAuthSessions sync.Map
+
 // AuthURL 返回指定策略类型的授权页地址。
 // aliyun/baidu 走扫码绑定：授权页 redirect_uri 指向本系统 /api/cloud/callback（带签名 state），
 // 用户手机扫码→厂商授权→厂商重定向回回调接口自动完成 token 交换，全程无需人工复制粘贴。
@@ -982,11 +994,26 @@ func (h *CloudAuth) AuthURL(c *gin.Context) {
 	o := p.Opts()
 	switch p.Type {
 	case "aliyun", "baidu":
+		if p.Type == "aliyun" {
+			mode := strings.ToLower(strings.TrimSpace(o["auth_mode"]))
+			if mode == "" && o["client_id"] != "" && o["client_secret"] != "" {
+				mode = "direct"
+			}
+			if mode != "direct" {
+				dto.Fail(c, 400, "阿里云盘「公共授权」模式无需扫码，请粘贴 AList/OpenList 获取的 refresh_token；只有已获批的自建应用才使用直连扫码")
+				return
+			}
+		}
 		// ?mode=code → 授权码粘贴回退（手机完全不可达本站时用：oob 地址页面上直接显示授权码）
 		if c.Query("mode") == "code" {
 			var u string
 			if p.Type == "aliyun" {
-				u = driver.AliyunAuthURL(o["client_id"], "oob", "")
+				uu, err := driver.AliyunAuthURL(o["client_id"], "oob", "")
+				if err != nil {
+					dto.Fail(c, 400, err.Error())
+					return
+				}
+				u = uu
 			} else {
 				u = driver.BaiduAuthURL(o["client_id"], "oob", "")
 			}
@@ -997,11 +1024,17 @@ func (h *CloudAuth) AuthURL(c *gin.Context) {
 		st := h.signState(cloudAuthState{PolicyID: p.ID, Type: p.Type, Redirect: redirect})
 		var u string
 		if p.Type == "aliyun" {
-			u = driver.AliyunAuthURL(o["client_id"], redirect, st)
+			uu, err := driver.AliyunAuthURL(o["client_id"], redirect, st)
+			if err != nil {
+				dto.Fail(c, 400, err.Error())
+				return
+			}
+			u = uu
 		} else {
 			u = driver.BaiduAuthURL(o["client_id"], redirect, st)
 		}
-		dto.OK(c, gin.H{"url": u, "mode": "qr", "redirect": redirect})
+		cloudAuthSessions.Store(st, &cloudAuthSession{PolicyID: p.ID, Type: p.Type, Exp: time.Now().Add(30 * time.Minute).Unix()})
+		dto.OK(c, gin.H{"url": u, "mode": "qr", "redirect": redirect, "state": st})
 	case "pan123":
 		dto.OK(c, gin.H{"url": "", "mode": "keys"}) // 123 直接用 clientID/secret，无需跳转
 	case "tianyi":
@@ -1058,12 +1091,13 @@ func (h *CloudAuth) Callback(c *gin.Context) {
 		msg, cls, icon = m, "err", "✕"
 	}
 	st := cloudAuthState{}
-	if err := h.verifyState(c.Query("state"), &st); err != nil {
+	stateTok := c.Query("state")
+	if err := h.verifyState(stateTok, &st); err != nil {
 		fail("授权状态校验失败：" + err.Error())
+	} else if c.Query("error") != "" {
+		fail("厂商返回错误：" + c.Query("error") + " " + c.Query("error_description"))
 	} else if code := c.Query("code"); code == "" {
 		fail("未收到授权码（用户可能取消了授权，或厂商应用未配置回调地址）")
-	} else if c.Query("error") != "" {
-		fail("厂商返回错误：" + c.Query("error"))
 	} else {
 		var p model.Policy
 		if err := model.DB.First(&p, st.PolicyID).Error; err != nil {
@@ -1079,6 +1113,7 @@ func (h *CloudAuth) Callback(c *gin.Context) {
 					fail("授权码换取 token 失败：" + err.Error())
 				} else {
 					o["refresh_token"] = refresh
+					o["auth_mode"] = "direct"
 				}
 			case "baidu":
 				access, refresh, err := driver.BaiduExchangeCode(o["client_id"], o["client_secret"], code, st.Redirect)
@@ -1097,9 +1132,17 @@ func (h *CloudAuth) Callback(c *gin.Context) {
 				b, _ := json.Marshal(o)
 				model.DB.Model(&p).UpdateColumn("options", string(b))
 				h.Site.Fs.Invalidate(p.ID)
+				markCloudAuthDone(p.ID, "")
 				model.DB.Create(&model.AuditLog{UserID: 0, Username: "cloud-callback", Action: "cloud-bind",
 					Detail: "云盘授权成功 " + p.Name + " (" + p.Type + ")"})
 				msg, cls, icon = "云盘绑定成功，可以关闭此窗口返回 CloudPan 管理台。", "ok", "✓"
+			}
+		}
+	}
+	if msg != "" && cls == "err" && stateTok != "" {
+		if v, ok := cloudAuthSessions.Load(stateTok); ok {
+			if ss, ok2 := v.(*cloudAuthSession); ok2 {
+				ss.Err = msg
 			}
 		}
 	}
@@ -1143,6 +1186,7 @@ func (h *CloudAuth) Exchange(c *gin.Context) {
 			return
 		}
 		o["refresh_token"] = refresh
+		o["auth_mode"] = "direct"
 	case "baidu":
 		acc, refresh, err := driver.BaiduExchangeCode(o["client_id"], o["client_secret"], in.Code, "oob")
 		if err != nil {
@@ -1160,6 +1204,7 @@ func (h *CloudAuth) Exchange(c *gin.Context) {
 	b, _ := json.Marshal(o)
 	model.DB.Model(&p).UpdateColumn("options", string(b))
 	h.Site.Fs.Invalidate(p.ID)
+	markCloudAuthDone(p.ID, "")
 	middleware.Audit(c, "admin", "云盘授权成功 "+p.Name)
 	dto.OK(c, gin.H{"ok": true})
 }
@@ -1181,10 +1226,63 @@ func (h *CloudAuth) Status(c *gin.Context) {
 		dto.OK(c, gin.H{"ok": false, "msg": err.Error()})
 		return
 	}
+	// 阿里云盘开放平台没有可靠配额接口：用根目录列表实际探活
+	if ping, ok := d.(interface{ Ping() error }); ok {
+		if err := ping.Ping(); err != nil {
+			dto.OK(c, gin.H{"ok": false, "msg": err.Error()})
+			return
+		}
+	}
 	used, total, err := d.Quota()
 	if err != nil {
 		dto.OK(c, gin.H{"ok": false, "msg": err.Error()})
 		return
 	}
 	dto.OK(c, gin.H{"ok": true, "used": used, "total": total})
+}
+
+// AuthStatus 是一次授权会话的完成状态（避免编辑已有旧 token 的策略被 /cloud/status 误判成功）。
+func (h *CloudAuth) AuthStatus(c *gin.Context) {
+	policyID := parseUintQuery(c, "policyId")
+	state := c.Query("state")
+	v, ok := cloudAuthSessions.Load(state)
+	if !ok {
+		dto.OK(c, gin.H{"ok": false, "pending": false, "msg": "授权会话不存在或已过期，请重新发起"})
+		return
+	}
+	ss, _ := v.(*cloudAuthSession)
+	if ss == nil || ss.PolicyID != policyID {
+		dto.OK(c, gin.H{"ok": false, "pending": false, "msg": "授权会话与策略不匹配"})
+		return
+	}
+	if time.Now().Unix() > ss.Exp {
+		cloudAuthSessions.Delete(state)
+		dto.OK(c, gin.H{"ok": false, "pending": false, "msg": "授权会话已过期，请重新发起"})
+		return
+	}
+	if ss.Err != "" {
+		dto.OK(c, gin.H{"ok": false, "pending": false, "msg": ss.Err})
+		return
+	}
+	if ss.Done {
+		cloudAuthSessions.Delete(state)
+		dto.OK(c, gin.H{"ok": true, "pending": false})
+		return
+	}
+	dto.OK(c, gin.H{"ok": false, "pending": true})
+}
+
+func markCloudAuthDone(policyID uint, errMsg string) {
+	cloudAuthSessions.Range(func(k, v interface{}) bool {
+		ss, ok := v.(*cloudAuthSession)
+		if !ok || ss.PolicyID != policyID {
+			return true
+		}
+		if errMsg != "" {
+			ss.Err = errMsg
+		} else {
+			ss.Done = true
+		}
+		return true
+	})
 }

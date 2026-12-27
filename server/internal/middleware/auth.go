@@ -13,6 +13,7 @@ import (
 
 	"cloudpan/internal/dto"
 	"cloudpan/internal/model"
+	"cloudpan/internal/oplog"
 )
 
 type Claims struct {
@@ -366,5 +367,44 @@ func Audit(c *gin.Context, action, detail string) {
 	if u == nil {
 		return
 	}
-	model.DB.Create(&model.AuditLog{UserID: u.ID, Username: u.Username, Action: action, Detail: detail, IP: c.ClientIP()})
+	// 统一操作记录中间件已接管：避免同一请求重复记两条
+	if c.GetBool("op_mw_active") {
+		return
+	}
+	code := mapLegacyAuditAction(action)
+	oplog.Record(model.AuditLog{UserID: u.ID, Username: u.Username, Action: code, Detail: detail,
+		Category: oplog.CategoryOf(code), Status: "success", Source: "server", IP: c.ClientIP()})
+}
+
+func mapLegacyAuditAction(action string) string {
+	switch action {
+	case "mkdir":
+		return "file.mkdir"
+	case "rename":
+		return "file.rename"
+	case "move":
+		return "file.move"
+	case "copy":
+		return "file.copy"
+	case "cross-copy":
+		return "file.copy"
+	case "cross-move":
+		return "file.move"
+	case "delete":
+		return "file.delete"
+	case "logout":
+		return "auth.logout"
+	case "password":
+		return "auth.password"
+	case "login":
+		return "auth.login"
+	case "guest-login":
+		return "auth.login"
+	case "admin":
+		return "admin.action"
+	}
+	if strings.Contains(action, ".") {
+		return action
+	}
+	return "system." + action
 }

@@ -340,39 +340,45 @@ func uniqueName(d fscore.Driver, dir, name string) (string, error) {
 // crossCopyEntry 将 src（位于 sd）递归复制到 dd 的 dstDir 下；目标同名自动加 (1)
 // 台账（覆盖前摘旧行 + 落地登记）由 LocalDriver.CreateFile 统一负责，此处不再重复处理
 func crossCopyEntry(sd, dd fscore.Driver, src, dstDir string) error {
+	_, err := crossCopyEntryOut(sd, dd, src, dstDir)
+	return err
+}
+
+// crossCopyEntryOut 同 crossCopyEntry，并返回本次创建的目标顶层路径（用于失败回滚）。
+func crossCopyEntryOut(sd, dd fscore.Driver, src, dstDir string) (string, error) {
 	e, err := sd.Stat(src)
 	if err != nil {
-		return fmt.Errorf("读取源失败 %s: %w", src, err)
+		return "", fmt.Errorf("读取源失败 %s: %w", src, err)
 	}
 	dst, err := uniqueName(dd, dstDir, path.Base(src))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if e.IsDir {
 		if err := dd.Mkdir(dst); err != nil {
-			return fmt.Errorf("创建目录失败 %s: %w", dst, err)
+			return "", fmt.Errorf("创建目录失败 %s: %w", dst, err)
 		}
 		children, err := sd.List(src)
 		if err != nil {
-			return fmt.Errorf("列目录失败 %s: %w", src, err)
+			return dst, fmt.Errorf("列目录失败 %s: %w", src, err)
 		}
 		for _, ch := range children {
 			childPath, _ := fscore.Join(src, ch.Name)
-			if err := crossCopyEntry(sd, dd, childPath, dst); err != nil {
-				return err
+			if _, err := crossCopyEntryOut(sd, dd, childPath, dst); err != nil {
+				return dst, err
 			}
 		}
-		return nil
+		return dst, nil
 	}
 	rc, err := sd.Open(src)
 	if err != nil {
-		return fmt.Errorf("打开文件失败 %s: %w", src, err)
+		return "", fmt.Errorf("打开文件失败 %s: %w", src, err)
 	}
 	defer rc.Close()
 	if err := dd.CreateFile(dst, rc); err != nil {
-		return fmt.Errorf("写入目标失败 %s: %w", dst, err)
+		return dst, fmt.Errorf("写入目标失败 %s: %w", dst, err)
 	}
-	return nil
+	return dst, nil
 }
 
 // removeSource 删除源：本地策略送入回收站（与其它删除一致），否则物理删除
@@ -572,28 +578,32 @@ func (h *SiteHandler) CrossMove(c *gin.Context) {
 	if !checkQuota(c, x, add) {
 		return
 	}
+	// 剪切=移动：逐项复制到目标并落位后，永久删除源（不进回收站）；源删除失败回滚该项目标副本。
 	for _, s := range srcs {
-		if err := crossCopyEntry(s.sd, dd, s.src, dstDir); err != nil {
+		if s.src == "/" {
+			dto.Fail(c, 400, "不能剪切根目录")
+			return
+		}
+		dstPath, err := crossCopyEntryOut(s.sd, dd, s.src, dstDir)
+		if err != nil {
+			if dstPath != "" {
+				_ = dd.Delete(dstPath)
+			}
+			dto.Fail(c, 400, err.Error())
+			return
+		}
+		if err := permanentDeleteSource(s.sd, s.sp, s.src); err != nil {
+			_ = dd.Delete(dstPath)
 			dto.Fail(c, 400, err.Error())
 			return
 		}
 	}
-	addQuota(x.user.ID, add)
-	for _, s := range srcs {
-		if err := h.removeSource(s.sd, s.sp, s.src, x); err != nil {
-			dto.Fail(c, 400, fmt.Sprintf("源删除失败 %s: %s", s.src, err.Error()))
-			return
-		}
-		if s.sp.Type != "local" {
-			// 云盘源被物理删除，占用退回（本地源进回收站，仍占用空间）
-			addQuota(x.user.ID, -s.size)
-		}
-	}
+	// 用户配额净变化为 0（源移出、目标写入）；本地源真正删盘，空间立即释放。
 	moveIDs := []uint{dp.ID}
 	for _, s := range srcs {
 		moveIDs = append(moveIDs, s.sp.ID)
 	}
-	touchPolicyUsage(moveIDs...) // 目标盘增加、本地源盘进回收站减少
+	touchPolicyUsage(moveIDs...)
 	middleware.Audit(c, "cross-move", fmt.Sprintf("%s <- %v", dp.Name, in.Items))
 	for _, s := range srcs {
 		nm := webhookBase(s.src)

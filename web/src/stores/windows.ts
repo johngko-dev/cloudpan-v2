@@ -129,6 +129,18 @@ export const useWindows = defineStore('windows', {
       }
       this.wins.push(win)
       this.activeId = win.id
+      // 全量操作记录：任意应用窗口打开都上报（桌面/开始菜单/文件打开/插件调用统一入口）
+      try {
+        const name = def?.name || win.title || app
+        const meta: Record<string, any> = { appId: app }
+        const pid = Number(props?.policyId || 0)
+        const fp = typeof props?.path === 'string' ? props.path : ''
+        if (pid > 0) meta.policyId = pid
+        if (fp) meta.path = fp
+        void import('./oplog').then(m => m.trackOp('app.open', {
+          targetType: 'app', policyId: pid, path: fp, detail: `打开应用 ${name}${fp ? '：' + fp : ''}`, meta: { ...meta, appName: name }
+        }))
+      } catch { /* 忽略上报异常 */ }
       return win.id
     },
     /** 插件上报脏状态；未上报过的旧插件不会进入关闭拦截 */
