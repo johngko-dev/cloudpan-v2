@@ -127,7 +127,7 @@ func (b *s3Backend) CreateBucket(name string) error {
 	return gofakes3.ErrNotImplemented
 }
 
-func (b *s3Backend) DeleteBucket(name string) error { return gofakes3.ErrNotImplemented }
+func (b *s3Backend) DeleteBucket(name string) error      { return gofakes3.ErrNotImplemented }
 func (b *s3Backend) ForceDeleteBucket(name string) error { return gofakes3.ErrNotImplemented }
 
 // ListBucket 前缀+分隔符语义交给 gofakes3.Prefix.Match；递归下降按前缀目录剪枝。
@@ -212,9 +212,9 @@ func (b *s3Backend) head(bucket, key string) (*gofakes3.Object, error) {
 		return nil, gofakes3.KeyNotFound(key)
 	}
 	return &gofakes3.Object{
-		Name:       key,
-		Size:       e.Size,
-		Contents:   io.NopCloser(strings.NewReader("")),
+		Name:     key,
+		Size:     e.Size,
+		Contents: io.NopCloser(strings.NewReader("")),
 	}, nil
 }
 

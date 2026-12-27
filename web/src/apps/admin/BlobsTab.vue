@@ -3,7 +3,7 @@
   <div class="blob-head">
     <div class="blob-head-text">
       <h2 class="blob-h2">存储内核 · Blob 管理</h2>
-      <div class="blob-sub">本地策略采用「元数据文件树 + 不可变 SHA-256 对象」：同内容全站只存一份物理副本，各用户/版本按引用台账独立计逻辑占用。云盘策略不适用本页。</div>
+      <div class="blob-sub">本地策略采用「元数据文件树 + 不可变 SHA-256 对象」：同内容全站只存一份物理副本，同一内容再次上传（含同盘其他用户）会直接秒传并只新增逻辑引用，各用户/版本仍按引用台账独立计逻辑配额。云盘策略不适用本页。</div>
     </div>
     <button class="btn blob-refresh" :disabled="loading" @click="refreshAll"><AppIcon name="refresh" :size="14" />刷新</button>
   </div>

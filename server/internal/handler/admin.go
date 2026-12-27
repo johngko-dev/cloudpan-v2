@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -242,9 +241,10 @@ func (h *AdminHandler) UserDelete(c *gin.Context) {
 // groupOut 用户组管理输出：权限来自显式授权表（core/plugins/policyIds）。
 type groupOut struct {
 	model.UserGroup
-	Core      []string `json:"core"`
-	Plugins   []string `json:"plugins"`
-	PolicyIDs []uint   `json:"policyIds"`
+	Core         []string                 `json:"core"`
+	Plugins      []string                 `json:"plugins"`
+	PolicyIDs    []uint                   `json:"policyIds"`
+	PolicyQuotas []model.GroupPolicyQuota `json:"policyQuotas"`
 }
 
 func wrapGroupOut(g model.UserGroup) groupOut {
@@ -253,7 +253,7 @@ func wrapGroupOut(g model.UserGroup) groupOut {
 	for _, k := range snap.Core {
 		core = append(core, strings.TrimPrefix(k, "core:"))
 	}
-	return groupOut{UserGroup: g, Core: core, Plugins: snap.Plugins, PolicyIDs: snap.PolicyIDs}
+	return groupOut{UserGroup: g, Core: core, Plugins: snap.Plugins, PolicyIDs: snap.PolicyIDs, PolicyQuotas: model.GroupPolicyQuotasOf(g.ID)}
 }
 
 func (h *AdminHandler) GroupList(c *gin.Context) {
@@ -500,29 +500,21 @@ func (h *AdminHandler) PolicyCreate(c *gin.Context) {
 		dto.Fail(c, 400, err.Error())
 		return
 	}
-	p := model.Policy{Name: in.Name, Letter: in.Letter, Type: in.Type, RootPath: in.RootPath, Options: opts, CreatedBy: u.ID, QuotaBytes: quotaBytesFromGB(in.QuotaGB)}
+	rootPath := strings.TrimSpace(in.RootPath)
 	if in.Type == "local" {
-		if in.RootPath == "" {
-			dto.Fail(c, 400, "本地存储必须填写根目录")
+		dataDir := h.adminDataDir()
+		if rootPath == "" {
+			// 不填写时自动抓取当前程序实际数据目录下的默认绝对路径
+			rootPath = filepath.Join(dataDir, "storage", strings.ToLower(sanitizeStorageLetter(in.Letter)))
+		}
+		cleaned, verr := validateLocalRootPath(rootPath, dataDir, 0)
+		if verr != nil {
+			dto.Fail(c, 400, verr.Error())
 			return
 		}
-		// 跨平台校验：必须为本机绝对路径；非 Windows 主机拒绝反斜杠，
-		// 防止 Linux 上粘贴 E:\x 这类路径被当作相对目录名静默建到 CWD 下
-		if runtime.GOOS != "windows" && strings.Contains(in.RootPath, "\\") {
-			dto.Fail(c, 400, "根目录路径不合法：Linux/macOS 请使用 / 分隔的绝对路径")
-			return
-		}
-		if !filepath.IsAbs(in.RootPath) {
-			if runtime.GOOS != "windows" || !filepath.IsAbs(filepath.FromSlash(in.RootPath)) {
-				dto.Fail(c, 400, "根目录必须是绝对路径（如 /data/storage）")
-				return
-			}
-		}
-		if err := fscore.InitBlobStore(in.RootPath); err != nil {
-			dto.Fail(c, 400, "根目录不可用："+err.Error())
-			return
-		}
+		rootPath = cleaned
 	}
+	p := model.Policy{Name: in.Name, Letter: in.Letter, Type: in.Type, RootPath: rootPath, Options: opts, CreatedBy: u.ID, QuotaBytes: quotaBytesFromGB(in.QuotaGB)}
 	if err := model.DB.Create(&p).Error; err != nil {
 		// 唯一约束冲突（盘符重复）给出友好提示，避免把原始 SQLite 报错直接抛给前端
 		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "constraint") {
@@ -563,11 +555,38 @@ func (h *AdminHandler) PolicyUpdate(c *gin.Context) {
 		dto.Fail(c, 400, err.Error())
 		return
 	}
-	model.DB.Model(&p).Updates(map[string]interface{}{
-		"name": in.Name, "letter": in.Letter, "root_path": in.RootPath, "options": opts,
+	updates := map[string]interface{}{
+		"name": in.Name, "letter": in.Letter, "options": opts,
 		"status":      orDefault(c.Query("status"), p.Status),
 		"quota_bytes": quotaBytesFromGB(in.QuotaGB),
-	})
+	}
+	if p.Type == "local" {
+		dataDir := h.adminDataDir()
+		newRoot := strings.TrimSpace(in.RootPath)
+		if newRoot == "" {
+			newRoot = p.RootPath
+		}
+		cleaned, verr := validateLocalRootPath(newRoot, dataDir, p.ID)
+		if verr != nil {
+			dto.Fail(c, 400, verr.Error())
+			return
+		}
+		oldRoot := filepath.Clean(p.RootPath)
+		if rv, e := resolveStoragePath(oldRoot); e == nil {
+			oldRoot = rv
+		}
+		if !sameStoragePath(oldRoot, cleaned) {
+			var nodeCnt, blobCnt int64
+			model.DB.Model(&model.FsNode{}).Where("policy_id = ?", p.ID).Count(&nodeCnt)
+			model.DB.Model(&model.BlobObject{}).Where("policy_id = ?", p.ID).Count(&blobCnt)
+			if nodeCnt > 0 || blobCnt > 0 {
+				dto.Fail(c, 400, "该本地存储已有数据，不能直接修改根目录；请新建存储策略并迁移数据，避免原有文件失联")
+				return
+			}
+			updates["root_path"] = cleaned
+		}
+	}
+	model.DB.Model(&p).Updates(updates)
 	h.Site.Fs.Invalidate(p.ID)
 	_ = model.DB.First(&p, c.Param("id")).Error
 	dto.OK(c, p)
@@ -624,8 +643,12 @@ func (h *AdminHandler) PolicyDelete(c *gin.Context) {
 		dto.Fail(c, 400, "存在关联的用户共享，请先取消")
 		return
 	}
+	model.DB.Where("policy_id = ?", p.ID).Delete(&model.PolicyUsage{})
+	model.DB.Where("policy_id = ?", p.ID).Delete(&model.GroupPolicyAccess{})
 	model.DB.Delete(&p)
-	h.Site.Fs.Invalidate(p.ID)
+	if h.Site != nil && h.Site.Fs != nil {
+		h.Site.Fs.Invalidate(p.ID)
+	}
 	middleware.Audit(c, "admin", "卸载存储 "+p.Name)
 	dto.OK(c, nil)
 }

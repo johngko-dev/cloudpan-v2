@@ -10,7 +10,11 @@
       <div class="dialog-body" style="max-height: 62vh; overflow: auto">
         <template v-if="groupTab === 'basic'">
           <div class="row"><label>名称</label><input class="input" v-model="editGroup.name" style="width: 100%" /></div>
-          <div class="row"><label>配额 MB（-1 不限）</label><input class="input" type="number" v-model.number="editGroup.quotaMB" style="width: 100%" /></div>
+          <div class="row">
+            <label>默认单盘配额 MB（0 = 不限）</label>
+            <input class="input" type="number" min="0" v-model.number="editGroup.quotaMB" style="width: 100%" />
+            <div class="ac-guide" style="margin-top: 4px">该额度对组内已授权的<strong>每个存储盘分别生效</strong>（例如本地盘 10240MB、百度网盘 102400MB 可在下方「权限授权 → 存储盘」逐个单独设置；这里是不单独设置时的默认值）。</div>
+          </div>
           <div class="row" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <div><label>下载速度 KB/s（0 不限速）</label><input class="input" type="number" v-model.number="editGroup.downloadSpeedKB" style="width: 100%" /></div>
             <div><label>回收站保留天数（0 永久）</label><input class="input" type="number" v-model.number="editGroup.recycleRetentionDays" style="width: 100%" /></div>
@@ -50,15 +54,34 @@
             <div style="color: var(--text-3); font-size: 12px; margin-bottom: 6px">
               默认不勾选任何存储。管理员挂载的云盘（百度/阿里等）授权后，每位普通用户只能看到并操作自己网盘内自动创建的个人目录，管理员始终看全盘。
             </div>
-            <div class="perm-grid">
-              <label v-for="p in accessMatrix.policies" :key="p.id" class="perm-item"
-                     :style="{ opacity: p.status === 'disabled' ? 0.5 : 1, display: 'flex', gap: '6px', alignItems: 'center', fontWeight: 'normal' }">
-                <input type="checkbox" :checked="(editGroup.policyIds || []).includes(p.id)" :disabled="p.status === 'disabled'"
-                       @change="toggleGroupPolicy(p.id, ($event.target as HTMLInputElement).checked)" />
-                <span>{{ p.name }}（{{ p.letter }}: {{ p.type }}）</span>
-                <span v-if="p.status === 'disabled'" style="font-size: 11px; color: var(--text-3)">已停用</span>
-                <span v-else-if="p.isolated" style="font-size: 11px; color: #2f7ddf" title="普通用户仅可访问自己的个人子目录">个人目录隔离</span>
-              </label>
+            <div class="perm-grid" style="grid-template-columns: 1fr; gap: 8px">
+              <div v-for="p in accessMatrix.policies" :key="p.id" class="perm-item"
+                     :style="{ opacity: p.status === 'disabled' ? 0.5 : 1, padding: '8px 10px' }">
+                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
+                  <label style="display: flex; gap: 6px; align-items: center; cursor: pointer; flex: 1; min-width: 180px">
+                    <input type="checkbox" :checked="(editGroup.policyIds || []).includes(p.id)" :disabled="p.status === 'disabled'"
+                           @change="toggleGroupPolicy(p.id, ($event.target as HTMLInputElement).checked)" />
+                    <span>{{ p.name }}（{{ p.letter }}: {{ p.type }}）</span>
+                  </label>
+                  <span v-if="p.status === 'disabled'" style="font-size: 11px; color: var(--text-3)">已停用</span>
+                  <span v-else-if="p.isolated" style="font-size: 11px; color: #2f7ddf" title="普通用户仅可访问自己的个人子目录">个人目录隔离</span>
+                </div>
+                <div v-if="(editGroup.policyIds || []).includes(p.id)" style="display: flex; gap: 8px; align-items: center; margin-top: 8px; padding-left: 22px; flex-wrap: wrap; font-size: 12px">
+                  <span style="color: var(--text-3)">本盘配额</span>
+                  <select class="input" style="width: auto; padding: 3px 6px"
+                          :value="groupPolicyQuotaMode(p.id)" @change="setGroupPolicyQuotaMode(p.id, ($event.target as HTMLSelectElement).value)">
+                    <option value="default">跟随组默认（{{ editGroup.quotaMB > 0 ? editGroup.quotaMB + ' MB' : '不限' }}）</option>
+                    <option value="unlimited">本盘不限</option>
+                    <option value="limited">本盘自定义上限</option>
+                  </select>
+                  <template v-if="groupPolicyQuotaMode(p.id) === 'limited'">
+                    <input class="input" type="number" min="0.01" step="0.5" style="width: 110px; padding: 3px 6px"
+                           :value="groupPolicyQuotaGB(p.id)"
+                           @input="setGroupPolicyQuotaGB(p.id, Number(($event.target as HTMLInputElement).value))" />
+                    <span>GB</span>
+                  </template>
+                </div>
+              </div>
               <span v-if="!accessMatrix.policies.length" style="color: var(--text-3)">暂无存储策略</span>
             </div>
           </div>
@@ -114,7 +137,8 @@
 import { computed, ref, watch } from 'vue'
 import {
   groupShow, editGroup, groupTab, accessMatrix, bulkGroupAccess, toggleGroupCore, toggleGroupPlugin,
-  toggleGroupPolicy, saveGroup, savingGroup
+  toggleGroupPolicy, saveGroup, savingGroup,
+  groupPolicyQuotaMode, setGroupPolicyQuotaMode, groupPolicyQuotaGB, setGroupPolicyQuotaGB
 } from './state'
 const accessCount = computed(() => (editGroup.value.core?.length || 0) + (editGroup.value.plugins?.length || 0) + (editGroup.value.policyIds?.length || 0))
 const accessTab = ref<'policy' | 'core' | 'plugin'>('policy')

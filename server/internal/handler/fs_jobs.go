@@ -413,7 +413,7 @@ func (h *SiteHandler) CreateFsJob(c *gin.Context) {
 		totalBytes += sz
 		totalFiles += fc
 	}
-	if in.Op == "copy" && !checkQuota(c, x, totalBytes) {
+	if (in.Op == "copy" || in.Op == "move") && !checkQuota(c, x, dp.ID, totalBytes) {
 		return
 	}
 	if in.Op == "move" && dp.ReadOnly {
@@ -557,18 +557,11 @@ func (h *SiteHandler) runFsJob(j *fsJob, items []jobItem, dd fscore.Driver, dp *
 		if j.Op == "copy" {
 			addQuotaForPolicy(dp.ID, userID, it.size-overwrittenOldSize)
 		} else if j.Op == "move" {
-			if overwrittenOldSize > 0 {
-				// 覆盖掉目标旧文件：总配额退旧文件大小；云盘分量另按源/目标策略等量转移。
-				addQuota(userID, -overwrittenOldSize)
+			// 分盘台账：源盘 -size，目标盘 +（新文件 - 被覆盖旧文件）。
+			if it.sp != nil {
+				adjustPolicyUsage(userID, it.sp.ID, -it.size)
 			}
-			var cloudDelta int64
-			if dp.Type != "local" {
-				cloudDelta += it.size - overwrittenOldSize
-			}
-			if it.sp != nil && it.sp.Type != "local" {
-				cloudDelta -= it.size
-			}
-			adjustCloudUsedOnly(userID, cloudDelta)
+			adjustPolicyUsage(userID, dp.ID, it.size-overwrittenOldSize)
 		}
 		// 3) 剪切：永久删除源（进删除阶段；删除某个源过程中不打断）
 		if j.Op == "move" {

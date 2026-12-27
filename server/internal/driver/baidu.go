@@ -839,6 +839,73 @@ func (d *Baidu) chunkedUploadStream(filePath string, br *bufio.Reader, t string)
 	return d.chunkedUpload(filePath, tmp, size, blockMD5s, 0, t)
 }
 
+// RapidUpload 云端秒传预检：把浏览器算好的 4MB 分片 MD5 列表提交给百度 precreate。
+// return_type=2 表示百度云端已有完全相同的内容，直接把应用目录里的临时路径移动到目标路径并返回 true；
+// 未命中返回 false（调用方继续走普通上传，百度仍会按 block_list 跳过已存在的分片）。
+func (d *Baidu) RapidUpload(filePath string, size int64, blockMD5s []string) (bool, error) {
+	if d.readOnly {
+		return false, fmt.Errorf("百度网盘当前为只读模式（需在存储策略中开启「允许上传」）")
+	}
+	c, err := fscore.Clean(filePath)
+	if err != nil {
+		return false, err
+	}
+	if size <= 0 || len(blockMD5s) == 0 {
+		return false, nil
+	}
+	want := int((size + baiduChunkSize - 1) / baiduChunkSize)
+	if len(blockMD5s) != want {
+		return false, fmt.Errorf("分片 MD5 数量不符：%d/%d", len(blockMD5s), want)
+	}
+	for _, h := range blockMD5s {
+		if len(h) != 32 {
+			return false, fmt.Errorf("分片 MD5 格式非法")
+		}
+		for _, ch := range strings.ToLower(h) {
+			if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+				return false, fmt.Errorf("分片 MD5 格式非法")
+			}
+		}
+	}
+	t, err := d.token()
+	if err != nil {
+		return false, err
+	}
+	parent := path.Dir(c)
+	if parent != "/" {
+		if err := d.ensureDir(parent, t); err != nil {
+			return false, err
+		}
+	}
+	appPath := uploadTempAppPath(c)
+	blockListJSON, _ := json.Marshal(blockMD5s)
+	preForm := url.Values{
+		"path":       {appPath},
+		"size":       {strconv.FormatInt(size, 10)},
+		"isdir":      {"0"},
+		"autoinit":   {"1"},
+		"rtype":      {"3"},
+		"block_list": {string(blockListJSON)},
+	}
+	preURL := fmt.Sprintf("%s/file?method=precreate&access_token=%s", apiBaidu, t)
+	m, err := jreq("POST", preURL,
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded"},
+		[]byte(preForm.Encode()))
+	if err != nil {
+		return false, err
+	}
+	if err := baiduCheck(m); err != nil {
+		return false, err
+	}
+	if int(jnum(m, "return_type")) != 2 {
+		return false, nil
+	}
+	if err := d.moveUploadedToTarget(appPath, c); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // chunkedUpload 分片上传（>4MB，xpan precreate → locateupload → superfile2 → create）。
 // 所有请求参数按百度开放平台现行协议传：superfile2 必须带 type=tmpfile、path、uploadid、partseq，
 // 文件字段名为 file；create 必须带完整 block_list/size/uploadid/rtype。

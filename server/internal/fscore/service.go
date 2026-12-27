@@ -80,24 +80,28 @@ func (s *Service) Resolve(user *model.User, group *model.UserGroup, policyID uin
 	return &p, d, nil
 }
 
-// ---- 本地对象存储秒传（仅同用户已持有内容可秒传） ----
-// 安全约束：不按全站 hash 查找跨用户源，必须当前属主自己已有同内容节点，
-// 且物理对象存在且大小一致；其他用户上传同一文件仍走正常上传，由服务端落盘去重。
+// ---- 本地对象存储内容秒传（同策略 Blob 池内跨用户命中） ----
+// 文件身份 = 完整内容 SHA-256 + 精确字节数；只要该策略对象存储中存在活跃且被引用的
+// 同内容 Blob，已登录且有写权限的用户可直接建自己的节点/引用，无需重复上传。
+// 命中不暴露原文件属主或路径；每个用户仍独立计逻辑配额。
 
-func LocalHashOwned(p *model.Policy, ownerID uint, hash string, size int64) bool {
-	if p == nil || p.Type != "local" || ownerID == 0 || hash == "" {
+func LocalHashReady(p *model.Policy, hash string, size int64) bool {
+	if p == nil || p.Type != "local" || size < 0 || !ValidateBlobHash(hash) {
 		return false
 	}
-	if !BlobExists(p.RootPath, hash, size) {
+	var obj model.BlobObject
+	if err := model.DB.Where("policy_id = ? AND hash = ?", p.ID, hash).First(&obj).Error; err != nil {
 		return false
 	}
-	var cnt int64
-	if err := model.DB.Model(&model.FsNode{}).
-		Where("policy_id = ? AND owner_id = ? AND is_dir = ? AND blob_hash = ? AND size = ?", p.ID, ownerID, false, hash, size).
-		Count(&cnt).Error; err != nil {
+	if obj.Size != size || obj.State != "active" || obj.RefCount <= 0 {
 		return false
 	}
-	return cnt > 0
+	return BlobExists(p.RootPath, hash, size)
+}
+
+// LocalHashOwned 保留旧名字兼容测试/调用：现在语义是“本地策略 Blob 池可秒传”。
+func LocalHashOwned(p *model.Policy, _ uint, hash string, size int64) bool {
+	return LocalHashReady(p, hash, size)
 }
 
 // ---- 分块上传（断点续传） ----
@@ -114,14 +118,12 @@ func (s *Service) InitUpload(uid, ownerID uint, policyID uint, parent, name stri
 	if total < 1 {
 		total = 1
 	}
-	// 秒传判定：仅本地元数据盘且同一属主已持有同内容时允许；不跨用户泄露/复用 hash
-	if hash != "" && size >= 0 {
-		effectiveOwner := ownerID
-		if effectiveOwner == 0 {
-			effectiveOwner = uid
-		}
+	// 秒传判定：本地对象存储同一策略池内按完整内容 SHA-256 + 大小全局命中（跨用户可复用）。
+	// 调用方已校验登录/写权限；匿名收集入口传空 hash，不会进入此分支。
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if hash != "" && size >= 0 && ValidateBlobHash(hash) {
 		var pol model.Policy
-		if model.DB.First(&pol, policyID).Error == nil && LocalHashOwned(&pol, effectiveOwner, hash, size) {
+		if model.DB.First(&pol, policyID).Error == nil && LocalHashReady(&pol, hash, size) {
 			return nil, nil, true, nil
 		}
 	}

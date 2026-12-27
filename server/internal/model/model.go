@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 
 	"cloudpan/internal/apps"
@@ -611,11 +612,17 @@ func InitDB(dataDir string) {
 	// quota_mb 列首次新增时，SQLite 会把存量行填 0（=不限量），必须回填 -1（=随组）
 	quotaColNew := !DB.Migrator().HasColumn(&User{}, "quota_mb")
 	cloudUsedColNew := !DB.Migrator().HasColumn(&User{}, "cloud_used_bytes")
+	policyUsageNew := !DB.Migrator().HasTable(&PolicyUsage{})
+	groupPolicyQuotaNew := !DB.Migrator().HasColumn(&GroupPolicyAccess{}, "quota_mode")
 	if err := DB.AutoMigrate(&User{}, &UserGroup{}, &Policy{}, &FsNode{}, &BlobObject{}, &BlobRef{}, &UploadSession{}, &Share{}, &RecycleItem{}, &UserStar{}, &UserShare{}, &FileVersion{}, &Task{}, &UpdateLog{}, &Notification{}, &UserSetting{}, &SiteSetting{}, &AuditLog{}, &SystemApp{},
 		&FileTag{}, &FileTagging{}, &RecentOpen{}, &ApiToken{}, &FileText{},
 		&Webhook{}, &WebhookDelivery{}, &PhotoExif{}, &PushSub{}, &RefreshToken{},
-		&AppRelease{}, &AppInstallation{}, &AppSession{}, &PluginConfig{}, &GroupPolicyAccess{}, &GroupAppAccess{}, &UserAppException{}); err != nil {
+		&AppRelease{}, &AppInstallation{}, &AppSession{}, &PluginConfig{}, &GroupPolicyAccess{}, &GroupAppAccess{}, &UserAppException{}, &PolicyUsage{}); err != nil {
 		log.Fatalf("建表失败: %v", err)
+	}
+	if groupPolicyQuotaNew {
+		// GORM 给 SQLite 新增非空字符串列时默认可能为空串，统一回填 default。
+		DB.Model(&GroupPolicyAccess{}).Where("quota_mode IS NULL OR quota_mode = ''").UpdateColumn("quota_mode", "default")
 	}
 	cleanupLegacySchema()
 	if cloudUsedColNew {
@@ -626,6 +633,68 @@ func InitDB(dataDir string) {
 	}
 	seed(dataDir)
 	MigrateAccess(dataDir)
+	if policyUsageNew {
+		backfillPolicyUsageOnMigration()
+	}
+}
+
+// backfillPolicyUsageOnMigration 首次建立分盘用量台账时，从 FsNode 精确回填本地策略，
+// 并对只有一个外挂云盘策略的账号归集旧 cloud_used_bytes；多外挂盘由启动后的远端目录对账补齐。
+func backfillPolicyUsageOnMigration() {
+	type aggRow struct {
+		PolicyID uint
+		OwnerID  uint
+		Used     int64
+	}
+	var rows []aggRow
+	if err := DB.Model(&FsNode{}).
+		Select("policy_id, owner_id, COALESCE(SUM(size),0) AS used").
+		Where("is_dir = ? AND owner_id > 0", false).
+		Group("policy_id, owner_id").Scan(&rows).Error; err != nil {
+		log.Printf("[quota] 回填本地分盘台账失败: %v", err)
+		return
+	}
+	for _, r := range rows {
+		DB.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}, {Name: "policy_id"}},
+			DoUpdates: clause.Assignments(map[string]interface{}{"used_bytes": r.Used, "updated_at": time.Now()}),
+		}).Create(&PolicyUsage{UserID: r.OwnerID, PolicyID: r.PolicyID, UsedBytes: r.Used, UpdatedAt: time.Now()})
+	}
+	var remotePols []Policy
+	DB.Where("type NOT IN ?", []string{"local", "builtin"}).Find(&remotePols)
+	if len(remotePols) == 1 {
+		var users []User
+		DB.Where("cloud_used_bytes > 0").Find(&users)
+		for _, u := range users {
+			DB.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "user_id"}, {Name: "policy_id"}},
+				DoUpdates: clause.Assignments(map[string]interface{}{"used_bytes": u.CloudUsedBytes, "updated_at": time.Now()}),
+			}).Create(&PolicyUsage{UserID: u.ID, PolicyID: remotePols[0].ID, UsedBytes: u.CloudUsedBytes, UpdatedAt: time.Now()})
+		}
+	} else if len(remotePols) > 1 {
+		log.Printf("[quota] 检测到 %d 个外挂云盘策略，存量云盘用量将在启动对账时按用户目录重新归集", len(remotePols))
+	}
+	// 重新汇总 users.used_bytes 与 cloud_used_bytes，保证台账是唯一权威口径。
+	var users []User
+	DB.Find(&users)
+	localSet := map[uint]bool{}
+	var localPols []Policy
+	DB.Where("type IN ?", []string{"local", "builtin"}).Find(&localPols)
+	for _, p := range localPols {
+		localSet[p.ID] = true
+	}
+	for _, u := range users {
+		var us []PolicyUsage
+		DB.Where("user_id = ?", u.ID).Find(&us)
+		var total, cloud int64
+		for _, r := range us {
+			total += r.UsedBytes
+			if !localSet[r.PolicyID] {
+				cloud += r.UsedBytes
+			}
+		}
+		DB.Model(&User{}).Where("id = ?", u.ID).UpdateColumns(map[string]interface{}{"used_bytes": total, "cloud_used_bytes": cloud})
+	}
 }
 
 // cleanupLegacySchema 删除旧本地存储（POSIX 目录树 + 硬链接秒传）遗留的无用表与列。

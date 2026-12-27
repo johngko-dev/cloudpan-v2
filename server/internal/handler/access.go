@@ -144,7 +144,7 @@ func (h *AdminHandler) AccessMatrix(c *gin.Context) {
 			coreKeys = append(coreKeys, strings.TrimPrefix(k, "core:"))
 		}
 		grpOut = append(grpOut, gin.H{"id": g.ID, "name": g.Name, "isDefault": g.IsDefault, "remark": g.Remark,
-			"core": coreKeys, "plugins": snap.Plugins, "policyIds": snap.PolicyIDs})
+			"core": coreKeys, "plugins": snap.Plugins, "policyIds": snap.PolicyIDs, "policyQuotas": model.GroupPolicyQuotasOf(g.ID)})
 	}
 	var users []model.User
 	model.DB.Order("id").Find(&users)
@@ -156,9 +156,10 @@ func (h *AdminHandler) AccessMatrix(c *gin.Context) {
 }
 
 type groupAccessIn struct {
-	Core      []string `json:"core"`
-	Plugins   []string `json:"plugins"`
-	PolicyIDs []uint   `json:"policyIds"`
+	Core         []string                 `json:"core"`
+	Plugins      []string                 `json:"plugins"`
+	PolicyIDs    []uint                   `json:"policyIds"`
+	PolicyQuotas []model.GroupPolicyQuota `json:"policyQuotas"`
 }
 
 func (h *AdminHandler) GroupAccessSave(c *gin.Context) {
@@ -219,7 +220,38 @@ func (h *AdminHandler) GroupAccessSave(c *gin.Context) {
 		polSeen[pid] = true
 		polList = append(polList, pid)
 	}
-	if err := model.SaveGroupAccess(g.ID, coreList, pluginList, polList); err != nil {
+	// 分盘额度：兼容旧客户端（未传 policyQuotas 时保留该盘原有配置）；新客户端显式提交则校验并覆盖。
+	oldQuotas := model.GroupPolicyQuotasOf(g.ID)
+	oldMap := map[uint]model.GroupPolicyQuota{}
+	for _, q := range oldQuotas {
+		oldMap[q.PolicyID] = q
+	}
+	newMap := map[uint]model.GroupPolicyQuota{}
+	if in.PolicyQuotas != nil {
+		for _, q := range in.PolicyQuotas {
+			if !polSeen[q.PolicyID] {
+				dto.Fail(c, 400, "分盘额度对应的存储策略未授权")
+				return
+			}
+			mode, bytes, ok := model.NormalizeGroupQuotaMode(q.Mode, q.Bytes)
+			if !ok {
+				dto.Fail(c, 400, "分盘额度无效（自定义上限必须大于 0）")
+				return
+			}
+			newMap[q.PolicyID] = model.GroupPolicyQuota{PolicyID: q.PolicyID, Mode: mode, Bytes: bytes}
+		}
+	}
+	quotaList := make([]model.GroupPolicyQuota, 0, len(polList))
+	for _, pid := range polList {
+		if q, ok := newMap[pid]; ok {
+			quotaList = append(quotaList, q)
+		} else if q, ok := oldMap[pid]; ok {
+			quotaList = append(quotaList, q)
+		} else {
+			quotaList = append(quotaList, model.GroupPolicyQuota{PolicyID: pid, Mode: "default"})
+		}
+	}
+	if err := model.SaveGroupAccessWithQuotas(g.ID, coreList, pluginList, quotaList); err != nil {
 		dto.Fail(c, 500, "保存权限失败")
 		return
 	}
@@ -227,7 +259,7 @@ func (h *AdminHandler) GroupAccessSave(c *gin.Context) {
 	model.BumpAccessVersion()
 	middleware.InvalidateGroupCache()
 	middleware.Audit(c, "group_access", g.Name)
-	dto.OK(c, gin.H{"groupId": g.ID, "core": coreList, "plugins": pluginList, "policyIds": polList, "permVersion": model.AccessPermVersion(nil)})
+	dto.OK(c, gin.H{"groupId": g.ID, "core": coreList, "plugins": pluginList, "policyIds": polList, "policyQuotas": quotaList, "permVersion": model.AccessPermVersion(nil)})
 }
 
 func validateAccessAppID(aid string) (kind string, ok bool) {

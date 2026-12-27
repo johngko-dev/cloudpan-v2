@@ -99,8 +99,8 @@ func TestCommercialSharedBlobAcrossUsersLogicalQuota(t *testing.T) {
 	if LocalHashOwned(e.policy, e.alice.ID, hash, size) != true {
 		t.Fatal("Alice 上传后应拥有该 hash 的秒传资格")
 	}
-	if LocalHashOwned(e.policy, e.bob.ID, hash, size) != false {
-		t.Fatal("Bob 不能仅凭 Alice 的 hash 与大小越过上传直接秒传")
+	if LocalHashOwned(e.policy, e.bob.ID, hash, size) != true {
+		t.Fatal("同策略本地 Blob 池应按内容 SHA-256 允许 Bob 秒传")
 	}
 	if err := e.bDrv.CreateFile("/b.txt", bytes.NewBufferString(content)); err != nil {
 		t.Fatal(err)
@@ -540,5 +540,38 @@ func TestLegacyImportDeduplicatesAndVerifies(t *testing.T) {
 	model.DB.Model(&model.FsNode{}).Where("policy_id = ?", e.policy.ID).Count(&after)
 	if after != before {
 		t.Fatalf("dry-run 不应写入元数据: %d -> %d", before, after)
+	}
+}
+
+// 跨用户秒传判定 + InstantPut：Bob 不传任何字节即可在自己的命名空间建立同内容节点，
+// 物理对象仍只有一份，双方逻辑配额分别计费。
+func TestCommercialCrossUserInstantInitAndPut(t *testing.T) {
+	e := newCommercialEnv(t)
+	const content = "cross-user-instant-upload-content"
+	const size = int64(len(content))
+	// 先由 Alice 真实上传建立 Blob
+	if err := e.aDrv.CreateFile("/alice.txt", bytes.NewBufferString(content)); err != nil {
+		t.Fatal(err)
+	}
+	realHash := shaBytes([]byte(content))
+	svc := &Service{TmpDir: filepath.Join(t.TempDir(), "tmp")}
+	sess, _, instant, err := svc.InitUpload(e.bob.ID, 0, e.policy.ID, "/", "bob.txt", size, 8<<20, realHash)
+	if err != nil || sess != nil || !instant {
+		t.Fatalf("Bob 对同内容 InitUpload 应直接秒传: sess=%v instant=%v err=%v", sess, instant, err)
+	}
+	if err := e.bDrv.InstantPut("/bob.txt", realHash, size, e.bob.ID); err != nil {
+		t.Fatalf("Bob InstantPut 失败: %v", err)
+	}
+	if got := e.read(t, e.bDrv, "/bob.txt"); got != content {
+		t.Fatalf("Bob 秒传文件内容异常: %q", got)
+	}
+	if len(e.objectFiles(t)) != 1 {
+		t.Fatalf("同内容应只有 1 个物理对象，实际 %d", len(e.objectFiles(t)))
+	}
+	if got := OwnerLogicalUsage(e.policy.ID, e.bob.ID); got != size {
+		t.Fatalf("Bob 逻辑配额应为 %d，实际 %d", size, got)
+	}
+	if got := OwnerLogicalUsage(e.policy.ID, e.alice.ID); got != size {
+		t.Fatalf("Alice 逻辑配额应为 %d，实际 %d", size, got)
 	}
 }

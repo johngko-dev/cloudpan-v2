@@ -86,8 +86,9 @@ func (h *SiteHandler) Policies(c *gin.Context) {
 				}
 			}
 		} else {
-			p.UsageBytes = x.user.UsedBytes
-			if q, limited := effectiveQuotaBytes(x.user, x.group); limited {
+			// 普通用户按当前存储盘自己的逻辑用量与分盘上限展示，不再整账复用总用量。
+			p.UsageBytes = policyUsedBytes(x.user.ID, p.ID)
+			if q, limited := effectivePolicyQuota(x.user, x.group, p.ID); limited {
 				p.TotalBytes = q
 			}
 		}
@@ -243,9 +244,12 @@ func entryBytes(d fscore.Driver, vp string) (int64, error) {
 	return total, nil
 }
 
-// effectiveQuotaBytes 用户生效配额（字节, 是否受限）
-// 优先级：用户个人覆盖（User.QuotaMB，<0=随组 / 0=不限量 / >0=专属上限）> 用户组配额
-func effectiveQuotaBytes(u *model.User, g *model.UserGroup) (int64, bool) {
+// effectiveDefaultQuotaBytes 用户未对具体盘单独配置时的默认单盘配额（每个存储独立计算）。
+func effectiveDefaultQuotaBytes(u *model.User, g *model.UserGroup) (int64, bool) {
+	if u != nil && u.Role == "admin" {
+		return 0, false
+	}
+	// 个人覆盖保持最高优先级：<0 跟随组；0 不限；>0 该用户每个存储的默认上限。
 	if u != nil && u.QuotaMB >= 0 {
 		if u.QuotaMB == 0 {
 			return 0, false
@@ -258,44 +262,178 @@ func effectiveQuotaBytes(u *model.User, g *model.UserGroup) (int64, bool) {
 	return 0, false
 }
 
-// quotaExceeded 配额判定的**唯一判定式**：无增量（或负增量）直接放行；
-// 受配额限制且「已用 + 本次增量 > 上限」才算超限。
-// 单独抽出来的原因：同一判定原本在 checkQuota、上传预检、离线/BT 下载、压缩、解压等处各抄一份，
-// 改一处就漏一处。各调用点现在只保留自己的文案/通知，判定统一走这里。
-func quotaExceeded(u *model.User, g *model.UserGroup, add int64) bool {
-	if add <= 0 {
-		return false
+// effectivePolicyQuota 用户在某存储盘上的生效上限（字节, 是否受限）。
+// 优先级：个人覆盖 > 用户组-该存储盘显式模式 > 用户组默认单盘配额 > 不限。
+// 管理员不限制；每个存储策略独立计量，不做跨盘总额封顶。
+func effectivePolicyQuota(u *model.User, g *model.UserGroup, policyID uint) (int64, bool) {
+	if u != nil && u.Role == "admin" {
+		return 0, false
 	}
-	limit, limited := effectiveQuotaBytes(u, g)
-	return limited && u.UsedBytes+add > limit
-}
-
-// quotaOwnerState 配额判定的共享加载底座：重读属主最新用量并解析配额组——
-// 属主即操作者本人时用操作者当前组（x.group），否则一律用属主自己的组
-// （属主无组则为 nil，不以操作者的组顶替，避免审计/管理与写入者的组配额错配）。
-// 组记录加载失败按 nil 处理（个人配额仍生效）；属主加载失败时 ok=false，由调用方决定放行语义。
-// 判定式仍统一走 quotaExceeded /「used+delta<=limit」语义，调用点只保留各自文案与通知。
-func quotaOwnerState(ownerID uint, x ctx3) (u *model.User, limit int64, limited, ok bool) {
-	var uu model.User
-	if model.DB.Select("id", "quota_mb", "group_id", "used_bytes").First(&uu, ownerID).Error != nil {
-		return nil, 0, false, false
+	if u != nil && u.QuotaMB >= 0 {
+		if u.QuotaMB == 0 {
+			return 0, false
+		}
+		return u.QuotaMB << 20, true
 	}
-	group := x.group
-	if ownerID != x.user.ID {
-		group = nil
-		if uu.GroupID > 0 {
-			var og model.UserGroup
-			if model.DB.First(&og, uu.GroupID).Error == nil {
-				group = &og
+	gid := uint(0)
+	if g != nil {
+		gid = g.ID
+	} else if u != nil {
+		gid = u.GroupID
+	}
+	if gid > 0 && policyID > 0 && model.DB != nil {
+		var row model.GroupPolicyAccess
+		if err := model.DB.Where("group_id = ? AND policy_id = ?", gid, policyID).First(&row).Error; err == nil {
+			mode, qb, ok := model.NormalizeGroupQuotaMode(row.QuotaMode, row.QuotaBytes)
+			if ok {
+				switch mode {
+				case "unlimited":
+					return 0, false
+				case "limited":
+					return qb, true
+				}
 			}
 		}
 	}
-	limit, limited = effectiveQuotaBytes(&uu, group)
+	return effectiveDefaultQuotaBytes(u, g)
+}
+
+// accountQuotaSummary 账号页/桌面小组件显示用的总额度摘要：
+// 各授权盘全部受限时返回限额合计；任一盘不限（或管理员）则不显示固定总上限。
+func accountQuotaSummary(u *model.User, g *model.UserGroup) (int64, bool) {
+	if u == nil || u.Role == "admin" || model.DB == nil {
+		return 0, false
+	}
+	var list []model.Policy
+	model.DB.Where("status != ? AND type != ?", "disabled", "builtin").Find(&list)
+	var sum int64
+	count := 0
+	for i := range list {
+		p := &list[i]
+		if !policyUsable(u, g, p) {
+			continue
+		}
+		limit, limited := effectivePolicyQuota(u, g, p.ID)
+		if !limited {
+			return 0, false
+		}
+		sum += limit
+		count++
+	}
+	if count == 0 {
+		return 0, false
+	}
+	return sum, true
+}
+
+// policyUsedBytes 读取用户在指定存储盘上的逻辑用量（台账缺行时本地盘可按元数据懒初始化）。
+func policyUsedBytes(userID, policyID uint) int64 {
+	if userID == 0 || policyID == 0 || model.DB == nil {
+		return 0
+	}
+	var row model.PolicyUsage
+	if err := model.DB.Where("user_id = ? AND policy_id = ?", userID, policyID).First(&row).Error; err == nil {
+		return row.UsedBytes
+	}
+	// 新用户/新授权盘没有台账行 = 0；历史本地盘数据由启动对账建立。
+	return 0
+}
+
+// ensurePolicyUsageRow 保证台账行存在（并发安全）。
+func ensurePolicyUsageRow(tx *gorm.DB, userID, policyID uint) error {
+	if tx == nil || userID == 0 || policyID == 0 {
+		return fmt.Errorf("无效的配额台账键")
+	}
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&model.PolicyUsage{UserID: userID, PolicyID: policyID, UsedBytes: 0, UpdatedAt: time.Now()}).Error
+}
+
+// adjustPolicyUsage 增减用户在指定存储盘的逻辑用量，并同步 users 汇总字段。
+// 本地盘同时由元数据对账修正；云盘分量 cloud_used_bytes 同步维护，避免旧页面/迁移统计漂移。
+func adjustPolicyUsage(userID, policyID uint, delta int64) {
+	if userID == 0 || policyID == 0 || delta == 0 || model.DB == nil {
+		return
+	}
+	var p model.Policy
+	isCloud := model.DB.Select("id", "type").First(&p, policyID).Error == nil && p.Type != "local" && p.Type != "builtin"
+	_ = model.DB.Transaction(func(tx *gorm.DB) error {
+		if err := ensurePolicyUsageRow(tx, userID, policyID); err != nil {
+			return err
+		}
+		if err := tx.Model(&model.PolicyUsage{}).
+			Where("user_id = ? AND policy_id = ?", userID, policyID).
+			UpdateColumn("used_bytes", quotaExpr(delta)).Error; err != nil {
+			return err
+		}
+		updates := map[string]interface{}{"used_bytes": quotaExpr(delta)}
+		if isCloud {
+			updates["cloud_used_bytes"] = gorm.Expr("CASE WHEN cloud_used_bytes + ? < 0 THEN 0 ELSE cloud_used_bytes + ? END", delta, delta)
+		}
+		return tx.Model(&model.User{}).Where("id = ?", userID).UpdateColumns(updates).Error
+	})
+}
+
+// addQuota 兼容旧记账入口（仅用于没有策略维度的极端兜底，不用于正常文件配额）。
+func addQuota(userID uint, delta int64) {
+	if delta == 0 || model.DB == nil {
+		return
+	}
+	model.DB.Model(&model.User{}).Where("id = ?", userID).UpdateColumn("used_bytes", quotaExpr(delta))
+}
+
+// adjustCloudUsedOnly 仅维护旧云盘汇总分量；分盘台账的增减由调用方用 adjustPolicyUsage 完成。
+func adjustCloudUsedOnly(userID uint, delta int64) {
+	if delta == 0 || model.DB == nil {
+		return
+	}
+	model.DB.Model(&model.User{}).Where("id = ?", userID).
+		UpdateColumn("cloud_used_bytes", gorm.Expr("CASE WHEN cloud_used_bytes + ? < 0 THEN 0 ELSE cloud_used_bytes + ? END", delta, delta))
+}
+
+// addQuotaForPolicy 按存储盘记账（唯一正常记账入口）。
+func addQuotaForPolicy(policyID, userID uint, delta int64) {
+	adjustPolicyUsage(userID, policyID, delta)
+}
+
+// refundRecycleQuota 回收站永久删除后按原所属存储盘退回配额。
+func refundRecycleQuota(item *model.RecycleItem, size int64) {
+	if item == nil || size <= 0 {
+		return
+	}
+	adjustPolicyUsage(recycleRefundID(item), item.PolicyID, -size)
+}
+
+// quotaExceeded 分盘配额唯一判定式：受上限限制且「该盘已用 + 本次增量 > 上限」才算超限。
+func quotaExceeded(u *model.User, g *model.UserGroup, policyID uint, add int64) bool {
+	if add <= 0 || u == nil {
+		return false
+	}
+	limit, limited := effectivePolicyQuota(u, g, policyID)
+	if !limited {
+		return false
+	}
+	return policyUsedBytes(u.ID, policyID)+add > limit
+}
+
+// quotaOwnerStateForPolicy 加载属主最新状态与分盘上限：属主无组不借用操作者组。
+func quotaOwnerStateForPolicy(ownerID, policyID uint) (u *model.User, limit int64, limited, ok bool) {
+	var uu model.User
+	if model.DB.First(&uu, ownerID).Error != nil {
+		return nil, 0, false, false
+	}
+	var group *model.UserGroup
+	if uu.GroupID > 0 {
+		var g model.UserGroup
+		if model.DB.First(&g, uu.GroupID).Error == nil {
+			group = &g
+		}
+	}
+	limit, limited = effectivePolicyQuota(&uu, group, policyID)
 	return &uu, limit, limited, true
 }
 
-// checkQuota 增容操作前的配额预检（未限制配额时直接放行），不通过时已写入 403 响应
-func checkQuota(c *gin.Context, x ctx3, add int64) bool {
+// checkQuota 增容操作前的分盘配额预检（未限制配额时直接放行），不通过时写 403 响应。
+func checkQuota(c *gin.Context, x ctx3, policyID uint, add int64) bool {
 	if add <= 0 {
 		return true
 	}
@@ -303,80 +441,37 @@ func checkQuota(c *gin.Context, x ctx3, add int64) bool {
 	if err := model.DB.First(&u, x.user.ID).Error; err != nil {
 		return true
 	}
-	if !quotaExceeded(&u, x.group, add) {
+	if !quotaExceeded(&u, x.group, policyID, add) {
 		return true
 	}
-	limit, _ := effectiveQuotaBytes(&u, x.group)
-	dto.Fail(c, 403, fmt.Sprintf("超出配额：已用 %dMB / 上限 %dMB", u.UsedBytes>>20, limit>>20))
+	limit, _ := effectivePolicyQuota(&u, x.group, policyID)
+	used := policyUsedBytes(u.ID, policyID)
+	dto.Fail(c, 403, fmt.Sprintf("超出该存储配额：已用 %dMB / 上限 %dMB", used>>20, limit>>20))
 	return false
 }
 
+// quotaWouldExceed 配额 dry-run（上传预检），与 commitQuotaCore 同口径。
+func quotaWouldExceed(x ctx3, owner *model.User, policyID uint, add int64) (bool, int64, int64) {
+	if add <= 0 {
+		return false, 0, 0
+	}
+	if owner == nil {
+		owner = x.user
+	}
+	_, limit, limited, ok := quotaOwnerStateForPolicy(owner.ID, policyID)
+	if !ok || !limited {
+		return false, 0, 0
+	}
+	used := policyUsedBytes(owner.ID, policyID)
+	return used+add > limit, used, limit
+}
+
 // quotaExpr 用量增减表达式（跨方言）：`used_bytes + delta`，下限钳到 0。
-// 不可用 MySQL 专有的 GREATEST()——SQLite（内置默认库）没有该函数，
-// 会让「清空回收站退款 / 归档等落盘记账」整条 UPDATE 报错，用量只增不减。
 func quotaExpr(delta int64) clause.Expr {
 	return gorm.Expr("CASE WHEN used_bytes + ? < 0 THEN 0 ELSE used_bytes + ? END", delta, delta)
 }
 
-// addQuota 记录用量增减（负值下限为 0，与既有记账惯用法一致）
-func addQuota(userID uint, delta int64) {
-	if delta == 0 {
-		return
-	}
-	model.DB.Model(&model.User{}).Where("id = ?", userID).
-		UpdateColumn("used_bytes", quotaExpr(delta))
-}
-
-// adjustCloudQuota 同步调整用户总用量与云盘分量（云盘删除/覆盖/回收站退配额必须同时更新两者，
-// 否则启动对账按“本地逻辑 + cloud_used_bytes”重算时会把已退的云盘占用又加回来）。
-func adjustCloudQuota(userID uint, delta int64) {
-	if delta == 0 {
-		return
-	}
-	model.DB.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]interface{}{
-		"used_bytes":       quotaExpr(delta),
-		"cloud_used_bytes": gorm.Expr("CASE WHEN cloud_used_bytes + ? < 0 THEN 0 ELSE cloud_used_bytes + ? END", delta, delta),
-	})
-}
-
-// adjustCloudUsedOnly 只调整云盘分量（跨盘移动时总配额净变化由调用方另行记账）。
-func adjustCloudUsedOnly(userID uint, delta int64) {
-	if delta == 0 {
-		return
-	}
-	model.DB.Model(&model.User{}).Where("id = ?", userID).
-		UpdateColumn("cloud_used_bytes", gorm.Expr("CASE WHEN cloud_used_bytes + ? < 0 THEN 0 ELSE cloud_used_bytes + ? END", delta, delta))
-}
-
-// addQuotaForPolicy 按策略类型记账：本地盘记 used_bytes（启动对账按元数据重建），云盘同时记 cloud_used_bytes。
-func addQuotaForPolicy(policyID, userID uint, delta int64) {
-	if delta == 0 {
-		return
-	}
-	var p model.Policy
-	if model.DB.Select("id", "type").First(&p, policyID).Error == nil && p.Type != "local" {
-		adjustCloudQuota(userID, delta)
-		return
-	}
-	addQuota(userID, delta)
-}
-
-// refundRecycleQuota 回收站永久删除后按策略类型退回配额。
-func refundRecycleQuota(item *model.RecycleItem, size int64) {
-	if item == nil || size <= 0 {
-		return
-	}
-	uid := recycleRefundID(item)
-	var p model.Policy
-	if model.DB.Select("id", "type").First(&p, item.PolicyID).Error == nil && p.Type != "local" {
-		adjustCloudQuota(uid, -size)
-		return
-	}
-	model.DB.Model(&model.User{}).Where("id = ?", uid).UpdateColumn("used_bytes", quotaExpr(-size))
-}
-
-// quotaAccountOwner 上传落盘文件的配额属主：本地盘按物理路径一级目录定位
-// （管理员经管理视图写入他人目录时计入属主配额）；无法定位/非本地盘返回 nil=按操作者计。
+// quotaAccountOwner 上传落盘文件的配额属主：本地盘按物理路径一级目录定位。
 func quotaAccountOwner(x ctx3, p *model.Policy, d fscore.Driver, vp string) *model.User {
 	if p == nil || p.Type != "local" || d == nil {
 		return nil
@@ -394,40 +489,72 @@ func quotaAccountOwner(x ctx3, p *model.Policy, d fscore.Driver, vp string) *mod
 	return fscore.OwnerOfPhys(p.RootPath, phys)
 }
 
-// commitQuotaCore 上传净增量的原子配额提交（借鉴 Cloudreve 的条件 UPDATE 原子配额）：
-// 正增量用单条 SQL 原子校验「used + delta <= limit」——并发上传时后到者直接失败，
-// 消除两个请求各自读请求头 UsedBytes 再写绝对值造成的超配额与丢失更新窗口；
-// 非正增量（小文件覆盖大文件）直接走 addQuota 扣减。
-// owner=配额记账对象（nil=操作者本人，见 quotaAccountOwner）。
-// 返回 (是否成功, 失败文案)。不写 HTTP 响应——同步接口用包装 commitQuotaUpload，
-// 异步合并（无请求上下文）直接调本函数。超限返回 false，调用方须回滚落盘文件。
-func commitQuotaCore(x ctx3, owner *model.User, delta int64) (bool, string) {
+// commitQuotaCore 原子提交分盘配额：
+// 正增量用条件 UPDATE 校验「该盘台账 used + delta <= limit」，并发下后到者失败；
+// 不限量/管理员也写入台账（仅不做上限拒绝），保证用量展示与对账一致。
+func commitQuotaCore(x ctx3, owner *model.User, policyID uint, delta int64) (bool, string) {
 	if owner == nil {
 		owner = x.user
 	}
+	if owner == nil || policyID == 0 {
+		return false, "无效的配额提交参数"
+	}
 	if delta <= 0 {
-		addQuota(owner.ID, delta)
+		adjustPolicyUsage(owner.ID, policyID, delta)
 		return true, ""
 	}
-	u, limit, limited, ok := quotaOwnerState(owner.ID, x)
-	if !ok || !limited {
-		// 属主加载失败或不限量：直接放行（维持原行为，quotaExpr 下限钳到 0 防负数）
-		addQuota(owner.ID, delta)
-		return true, ""
+	_, limit, limited, ok := quotaOwnerStateForPolicy(owner.ID, policyID)
+	if !ok {
+		return false, "用户不存在"
 	}
-	res := model.DB.Model(&model.User{}).
-		Where("id = ? AND used_bytes + ? <= ?", owner.ID, delta, limit).
-		UpdateColumn("used_bytes", gorm.Expr("used_bytes + ?", delta))
-	if res.Error != nil || res.RowsAffected == 0 {
-		NotifyQuotaExceeded(owner.ID, limit>>20, u.UsedBytes)
-		return false, fmt.Sprintf("超出配额：已用 %dMB / 上限 %dMB", u.UsedBytes>>20, limit>>20)
+	var p model.Policy
+	isCloud := model.DB.Select("id", "type").First(&p, policyID).Error == nil && p.Type != "local" && p.Type != "builtin"
+	var usedBefore int64
+	err := model.DB.Transaction(func(tx *gorm.DB) error {
+		if err := ensurePolicyUsageRow(tx, owner.ID, policyID); err != nil {
+			return err
+		}
+		if limited {
+			_ = tx.Model(&model.PolicyUsage{}).Select("used_bytes").
+				Where("user_id = ? AND policy_id = ?", owner.ID, policyID).Scan(&usedBefore)
+			res := tx.Model(&model.PolicyUsage{}).
+				Where("user_id = ? AND policy_id = ? AND used_bytes + ? <= ?", owner.ID, policyID, delta, limit).
+				UpdateColumn("used_bytes", gorm.Expr("used_bytes + ?", delta))
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return errQuotaExceeded
+			}
+		} else {
+			if err := tx.Model(&model.PolicyUsage{}).
+				Where("user_id = ? AND policy_id = ?", owner.ID, policyID).
+				UpdateColumn("used_bytes", gorm.Expr("used_bytes + ?", delta)).Error; err != nil {
+				return err
+			}
+		}
+		updates := map[string]interface{}{"used_bytes": gorm.Expr("used_bytes + ?", delta)}
+		if isCloud {
+			updates["cloud_used_bytes"] = gorm.Expr("cloud_used_bytes + ?", delta)
+		}
+		return tx.Model(&model.User{}).Where("id = ?", owner.ID).UpdateColumns(updates).Error
+	})
+	if err == errQuotaExceeded {
+		NotifyQuotaExceeded(owner.ID, limit>>20, usedBefore)
+		return false, fmt.Sprintf("超出该存储配额：已用 %dMB / 上限 %dMB", usedBefore>>20, limit>>20)
+	}
+	if err != nil {
+		// 数据库错误 fail-closed，避免元数据落盘后配额没记上。
+		return false, "配额记账失败，请稍后重试"
 	}
 	return true, ""
 }
 
-// commitQuotaUpload 同步上传接口的配额提交包装：超限写 403 响应并返回 false
-func commitQuotaUpload(c *gin.Context, x ctx3, owner *model.User, delta int64) bool {
-	ok, msg := commitQuotaCore(x, owner, delta)
+var errQuotaExceeded = fmt.Errorf("quota exceeded")
+
+// commitQuotaUpload 同步上传接口的配额提交包装：超限写 403 响应并返回 false。
+func commitQuotaUpload(c *gin.Context, x ctx3, owner *model.User, policyID uint, delta int64) bool {
+	ok, msg := commitQuotaCore(x, owner, policyID, delta)
 	if !ok {
 		dto.Fail(c, 403, msg)
 		return false

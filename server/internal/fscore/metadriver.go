@@ -886,6 +886,9 @@ func (d *MetaDriver) InstantPut(p, hash string, size int64, operatorID uint) err
 	if err := d.checkWritable(); err != nil {
 		return err
 	}
+	if size < 0 || !ValidateBlobHash(hash) {
+		return errors.New("内容指纹非法")
+	}
 	if !BlobExists(d.Root, hash, size) {
 		return errors.New("秒传源丢失")
 	}
@@ -902,7 +905,18 @@ func (d *MetaDriver) InstantPut(p, hash string, size int64, operatorID uint) err
 	lock := PolicyLock(d.PolicyID)
 	lock.Lock()
 	defer lock.Unlock()
+	// 策略锁内二次核对对象记录与物理文件，避免与延迟 GC/其他清理并发时复活已删除对象。
+	if !BlobExists(d.Root, hash, size) {
+		return errors.New("秒传源丢失")
+	}
 	return model.DB.Transaction(func(tx *gorm.DB) error {
+		var obj model.BlobObject
+		if err := tx.Where("policy_id = ? AND hash = ?", d.PolicyID, hash).First(&obj).Error; err != nil {
+			return errors.New("秒传源不存在")
+		}
+		if obj.Size != size {
+			return errors.New("秒传源大小不一致")
+		}
 		parentID, err := ensureParentsTx(tx, d.PolicyID, owner, path.Dir(inner), owner)
 		if err != nil {
 			return err
@@ -1425,33 +1439,9 @@ func ReconcileLocalPolicyUsage(policy *model.Policy) (totalLogical, physical int
 	return totalLogical, physical, perUser, nil
 }
 
-// ReconcileAllUserQuotas 同步本地策略用户 used_bytes（只更新本地盘用户，不重复叠加云盘；由任务周期调用）。
+// ReconcileAllUserQuotas 同步本地策略台账与用户 used_bytes（由任务周期/旧数据导入调用）。
 func ReconcileAllUserQuotas() error {
-	var policies []model.Policy
-	if err := model.DB.Where("type = ?", "local").Find(&policies).Error; err != nil {
-		return err
-	}
-	all := map[uint]int64{}
-	for i := range policies {
-		_, _, perUser, err := ReconcileLocalPolicyUsage(&policies[i])
-		if err != nil {
-			return err
-		}
-		for uid, used := range perUser {
-			all[uid] += used
-		}
-	}
-	var users []model.User
-	model.DB.Select("id", "role").Find(&users)
-	for _, u := range users {
-		if u.Role == "admin" {
-			continue
-		}
-		if err := model.DB.Model(&model.User{}).Where("id = ?", u.ID).UpdateColumn("used_bytes", all[u.ID]).Error; err != nil {
-			return err
-		}
-	}
-	return nil
+	return ReconcileLocalPoliciesAndUsers()
 }
 
 // PurgeUserLocalData 删除某用户在本地策略上的全部元数据节点、版本、回收站记录并释放 Blob 引用。

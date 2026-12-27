@@ -215,3 +215,42 @@ func (o *oneByteReader) Read(p []byte) (int, error) {
 	}
 	return o.r.Read(p)
 }
+
+func TestBaiduRapidUploadPrecheck(t *testing.T) {
+	data, md5s := makeChunkTestData()
+	mock := &baiduMockTransport{t: t, filePath: "/dest/big.bin", size: int64(len(data)), wantMD5s: md5s, gotParts: map[int][]byte{}, rapid: true}
+	oldClient := client
+	client = &http.Client{Transport: mock, Timeout: 30 * time.Second}
+	defer func() { client = oldClient }()
+	d := &Baidu{AccessToken: "tok", tokenExpire: time.Now().Add(time.Hour), http: &http.Client{Transport: mock, Timeout: 30 * time.Second}}
+	ok, err := d.RapidUpload("/dest/big.bin", int64(len(data)), md5s)
+	if err != nil || !ok {
+		t.Fatalf("RapidUpload 命中失败: ok=%v err=%v", ok, err)
+	}
+	if mock.createSeen || len(mock.gotParts) != 0 {
+		t.Fatalf("预检命中不应上传分片或 create: create=%v parts=%d", mock.createSeen, len(mock.gotParts))
+	}
+	if !mock.moved || mock.moveDest != "/dest" || mock.moveName != "big.bin" {
+		t.Fatalf("预检命中后未移动到目标: moved=%v dest=%s name=%s", mock.moved, mock.moveDest, mock.moveName)
+	}
+	// 分片数量不符直接拒绝，不发起任何网络请求
+	if ok, err := d.RapidUpload("/dest/big.bin", int64(len(data)), md5s[:1]); err == nil || ok {
+		t.Fatalf("分片数量不符应报错: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestBaiduRapidUploadNotHit(t *testing.T) {
+	data, md5s := makeChunkTestData()
+	mock := &baiduMockTransport{t: t, filePath: "/dest/big.bin", size: int64(len(data)), wantMD5s: md5s, gotParts: map[int][]byte{}}
+	oldClient := client
+	client = &http.Client{Transport: mock, Timeout: 30 * time.Second}
+	defer func() { client = oldClient }()
+	d := &Baidu{AccessToken: "tok", tokenExpire: time.Now().Add(time.Hour), http: &http.Client{Transport: mock, Timeout: 30 * time.Second}}
+	ok, err := d.RapidUpload("/dest/big.bin", int64(len(data)), md5s)
+	if err != nil || ok {
+		t.Fatalf("未命中应返回 false,nil: ok=%v err=%v", ok, err)
+	}
+	if mock.moved {
+		t.Fatal("未命中不应移动文件")
+	}
+}

@@ -11,7 +11,8 @@
         <div style="font-weight: 600; flex: 1">{{ g.name }}</div>
         <span v-if="g.isDefault" class="ac-tag">默认</span>
       </div>
-      <div class="ac-kv"><span>配额</span><b>{{ g.quotaMB > 0 ? g.quotaMB + ' MB' : '不限' }}</b></div>
+      <div class="ac-kv"><span>默认单盘配额</span><b>{{ g.quotaMB > 0 ? g.quotaMB + ' MB / 每盘' : '不限' }}</b></div>
+      <div class="ac-kv" v-if="groupPolicyQuotaSummary(g)"><span>分盘配额</span><b style="text-align: right">{{ groupPolicyQuotaSummary(g) }}</b></div>
       <div class="ac-kv"><span>分享 / WebDAV / 压缩 / 离线</span><b>{{ yn(g.allowShare) }} {{ yn(g.allowWebdav) }} {{ yn(g.allowArchive) }} {{ yn(g.allowOffline) }}</b></div>
       <div class="ac-kv"><span>分享可下载</span><b>{{ yn(g.shareAllowDownload) }}</b></div>
       <div class="ac-kv" title="显式授权：核心功能 / 应用中心插件 / 存储盘（点「编辑 → 权限授权」查看）"><span>权限授权</span><b>{{ permSummary(g) }}</b></div>
@@ -26,6 +27,6 @@
 
 <script setup lang="ts">
 import AppIcon from '../../components/AppIcon.vue'
-import { groups, openNewGroup, openEditGroup, delGroup } from './state'
+import { groups, openNewGroup, openEditGroup, delGroup, groupPolicyQuotaSummary } from './state'
 import { yn, permSummary } from './format'
 </script>

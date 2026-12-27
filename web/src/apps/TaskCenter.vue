@@ -48,7 +48,7 @@
             </div>
           </div>
           <div class="tc-meta">{{ fmtSize(t.size) }}</div>
-          <div class="tc-st" :class="tCls(t.status)">{{ tStatusText(t.status, t.errMsg) }}</div>
+          <div class="tc-st" :class="tCls(t.status)" :title="t.status === 'instant' ? '服务器已有相同内容，直接秒存，本次上传 0 字节' : ''">{{ tStatusText(t.status, t.errMsg, t.hashProgress) }}</div>
           <div class="tc-ops">
             <button v-if="t.status === 'error'" class="tool-btn" title="重试（自动续传已上传分片）" @click="tc.retry(t.id)">
               <AppIcon name="refresh" :size="14" />
@@ -250,14 +250,14 @@ function tCls(s: string) {
   if (s === 'paused' || s === 'canceled') return 'idle'
   return 'run'
 }
-function tStatusText(s: string, errMsg?: string) {
+function tStatusText(s: string, errMsg?: string, hashProgress?: number) {
   switch (s) {
-    case 'hashing': return '计算哈希…'
+    case 'hashing': return `本机校验中${typeof hashProgress === 'number' && hashProgress > 0 ? ' ' + hashProgress + '%' : ''}（不上传）`
     case 'uploading': return '上传中'
     case 'merging': return '合并中…'
     case 'paused': return '已暂停'
     case 'done': return '已完成'
-    case 'instant': return '秒传'
+    case 'instant': return '秒传完成 · 0 字节上传'
     case 'error': return errMsg ? '失败：' + errMsg.slice(0, 40) : '失败'
     default: return s
   }

@@ -144,6 +144,7 @@ func (h *AdminHandler) purgeUserAccountData(u *model.User) error {
 			}
 		}
 		for _, m := range []interface{}{
+			&model.PolicyUsage{},
 			&model.AppSession{},
 			&model.UserAppException{},
 			&model.UserStar{},

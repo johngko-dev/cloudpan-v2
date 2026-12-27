@@ -109,11 +109,9 @@ func (p *TaskPool) runBT(t *model.Task) error {
 	// 配额预检：已知总大小且将超限时不开始下载
 	if u := userOfID(t.UserID); u != nil {
 		var g model.UserGroup
-		if model.DB.First(&g, u.GroupID).Error == nil {
-			if quotaExceeded(u, &g, total) {
-				limit, _ := effectiveQuotaBytes(u, &g)
-				return fmt.Errorf("超出配额（已用 %dMB / 上限 %dMB），未开始下载", u.UsedBytes>>20, limit>>20)
-			}
+		if model.DB.First(&g, u.GroupID).Error == nil && quotaExceeded(u, &g, props.PolicyID, total) {
+			limit, _ := effectivePolicyQuota(u, &g, props.PolicyID)
+			return fmt.Errorf("超出该存储配额（已用 %dMB / 上限 %dMB），未开始下载", policyUsedBytes(u.ID, props.PolicyID)>>20, limit>>20)
 		}
 	}
 	tr.DownloadAll()
@@ -141,7 +139,7 @@ func (p *TaskPool) runBT(t *model.Task) error {
 	// 文件存储物理布局 = dataDir/<info.Name>/<相对路径>（单文件时 = dataDir/<info.Name>）
 	files := tr.Files()
 	var imported int64 // 已导入字节数（配额记账）
-	defer p.accountQuota(t, &imported)
+	defer p.accountQuota(t, props.PolicyID, &imported)
 	importOne := func(vp string, phys string) error {
 		src, oerr := os.Open(phys)
 		if oerr != nil {

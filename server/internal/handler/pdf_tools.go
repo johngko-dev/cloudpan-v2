@@ -139,7 +139,7 @@ func uniquePdfName(d fscore.Driver, dir, fullName string) string {
 }
 
 // pdfTransform 读取源 PDF，用 fn 处理到临时文件，再把产物保存到同目录的新文件。
-func pdfTransform(c *gin.Context, pName string, d fscore.Driver, vp, dir, outName string, fn func(rs io.ReadSeeker, w io.Writer) error, audit string, extra gin.H) {
+func pdfTransform(c *gin.Context, policyID uint, pName string, d fscore.Driver, vp, dir, outName string, fn func(rs io.ReadSeeker, w io.Writer) error, audit string, extra gin.H) {
 	if _, err := checkPdfEntry(d, vp); err != nil {
 		dto.Fail(c, 400, err.Error())
 		return
@@ -166,11 +166,16 @@ func pdfTransform(c *gin.Context, pName string, d fscore.Driver, vp, dir, outNam
 	}
 	out := uniquePdfName(d, dir, outName)
 	outVP, _ := fscore.Join(dir, out)
+	st, _ := tmp.Stat()
+	if !checkQuota(c, ctxOf(c), policyID, st.Size()) {
+		return
+	}
 	if err := d.CreateFile(outVP, tmp); err != nil {
 		dto.Fail(c, 500, "写入失败："+err.Error())
 		return
 	}
-	st, _ := tmp.Stat()
+	adjustPolicyUsage(ctxOf(c).user.ID, policyID, st.Size())
+	touchPolicyUsage(policyID)
 	auditText := fmt.Sprintf("%s: %s → %s", pName, vp, outVP)
 	middleware.Audit(c, audit, auditText)
 	resp := gin.H{"path": outVP, "name": out, "size": st.Size()}
@@ -246,7 +251,7 @@ func (h *SiteHandler) PdfRotate(c *gin.Context) {
 		sel = pdfPagesStrings(pages)
 	}
 	out := pdfOutputName(e, "-旋转.pdf", in.Name)
-	pdfTransform(c, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
+	pdfTransform(c, p.ID, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
 		_, _ = rs.Seek(0, 0)
 		return api.Rotate(context.Background(), rs, w, rot, sel, pdfConf())
 	}, "pdf_rotate", gin.H{"rotation": rot, "pages": in.Pages})
@@ -317,7 +322,7 @@ func (h *SiteHandler) PdfExtractPages(c *gin.Context) {
 		}
 	}
 	out := pdfOutputName(e, "-提取页.pdf", in.Name)
-	pdfTransform(c, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
+	pdfTransform(c, p.ID, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
 		_, _ = rs.Seek(0, 0)
 		return api.RemovePages(context.Background(), rs, w, drop, pdfConf())
 	}, "pdf_extract", gin.H{"pages": pdfPagesStrings(sel), "count": len(sel)})
@@ -374,7 +379,7 @@ func (h *SiteHandler) PdfDeletePages(c *gin.Context) {
 		return
 	}
 	out := pdfOutputName(e, "-删除页.pdf", in.Name)
-	pdfTransform(c, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
+	pdfTransform(c, p.ID, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
 		_, _ = rs.Seek(0, 0)
 		return api.RemovePages(context.Background(), rs, w, pdfPagesStrings(sel), pdfConf())
 	}, "pdf_delete_pages", gin.H{"pages": pdfPagesStrings(sel), "remaining": total - len(sel)})
@@ -410,7 +415,7 @@ func (h *SiteHandler) PdfCompress(c *gin.Context) {
 		return
 	}
 	out := pdfOutputName(e, "-压缩.pdf", in.Name)
-	pdfTransform(c, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
+	pdfTransform(c, p.ID, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
 		_, _ = rs.Seek(0, 0)
 		return api.Optimize(context.Background(), rs, w, pdfConf(), nil)
 	}, "pdf_compress", gin.H{"beforeSize": e.Size})
@@ -456,7 +461,7 @@ func (h *SiteHandler) PdfEncrypt(c *gin.Context) {
 		return
 	}
 	out := pdfOutputName(e, "-加密.pdf", in.Name)
-	pdfTransform(c, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
+	pdfTransform(c, p.ID, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
 		_, _ = rs.Seek(0, 0)
 		conf := pdfConf()
 		// pdfcpu API.Encrypt 直接使用当前 UserPW/OwnerPW 作为加密密码；
@@ -501,7 +506,7 @@ func (h *SiteHandler) PdfDecrypt(c *gin.Context) {
 		return
 	}
 	out := pdfOutputName(e, "-解密.pdf", in.Name)
-	pdfTransform(c, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
+	pdfTransform(c, p.ID, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
 		_, _ = rs.Seek(0, 0)
 		conf := pdfConf()
 		// pdfcpu 解密需要所有者密码（未单独设置时加密默认与打开密码相同）；
@@ -610,7 +615,7 @@ func (h *SiteHandler) PdfWatermark(c *gin.Context) {
 	}
 	desc := fmt.Sprintf("points:%d, scalefactor:0.9, rotation:%.0f, opacity:%.2f, color:%s, position:c", fontSize, rotation, opacity, color)
 	out := pdfOutputName(e, "-水印.pdf", in.Name)
-	pdfTransform(c, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
+	pdfTransform(c, p.ID, p.Name, d, vp, filepath.Dir(vp), out, func(rs io.ReadSeeker, w io.Writer) error {
 		_, _ = rs.Seek(0, 0)
 		conf := pdfConf()
 		wm, err := api.TextWatermark(context.Background(), in.Text, desc, true, false, 0, conf)
@@ -714,10 +719,14 @@ func (h *SiteHandler) PdfImagesToPDF(c *gin.Context) {
 	}
 	out := uniquePdfName(d, dir, base)
 	outVP, _ := fscore.Join(dir, out)
+	if !checkQuota(c, ctxOf(c), p.ID, int64(buf.Len())) {
+		return
+	}
 	if err := d.CreateFile(outVP, bytes.NewReader(buf.Bytes())); err != nil {
 		dto.Fail(c, 500, "写入失败："+err.Error())
 		return
 	}
+	adjustPolicyUsage(ctxOf(c).user.ID, p.ID, int64(buf.Len()))
 	touchPolicyUsage(p.ID)
 	middleware.Audit(c, "pdf_images_to_pdf", fmt.Sprintf("%d 张图片 → %s", len(in.Images), outVP))
 	dto.OK(c, gin.H{"path": outVP, "name": out, "count": len(in.Images), "size": buf.Len()})

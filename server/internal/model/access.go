@@ -2,6 +2,7 @@ package model
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -17,6 +18,25 @@ import (
 type GroupPolicyAccess struct {
 	GroupID  uint `gorm:"primaryKey" json:"groupId"`
 	PolicyID uint `gorm:"primaryKey" json:"policyId"`
+	// 分盘额度覆盖：default=跟随用户组默认单盘配额；unlimited=该盘不限；limited=使用 QuotaBytes。
+	QuotaMode  string `gorm:"size:16;default:default" json:"quotaMode"`
+	QuotaBytes int64  `gorm:"default:0" json:"quotaBytes"`
+}
+
+// PolicyUsage 用户分盘用量台账（逻辑字节数）。主键 (user_id, policy_id)；
+// 秒传/物理去重不影响这里的逻辑计量，每个用户分别计入各自配额。
+type PolicyUsage struct {
+	UserID    uint      `gorm:"primaryKey;autoIncrement:false" json:"userId"`
+	PolicyID  uint      `gorm:"primaryKey;autoIncrement:false;index" json:"policyId"`
+	UsedBytes int64     `gorm:"default:0" json:"usedBytes"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// GroupPolicyQuota 用户组某个存储盘的额度配置（随 GroupPolicyAccess 一起保存）。
+type GroupPolicyQuota struct {
+	PolicyID uint   `json:"policyId"`
+	Mode     string `json:"mode"` // default | unlimited | limited
+	Bytes    int64  `json:"bytes"`
 }
 
 type GroupAppAccess struct {
@@ -103,19 +123,58 @@ func BumpGroupUsersPermVersion(gid uint) {
 	}
 }
 
-// SaveGroupAccess 原子保存用户组权限（存储策略 + 核心功能 + 应用中心插件），并立即失效成员缓存/会话。
+// SaveGroupAccess 兼容旧调用：不设置分盘覆盖（全部跟随用户组默认单盘配额）。
 func SaveGroupAccess(gid uint, coreKeys []string, pluginIDs []string, policyIDs []uint) error {
+	old := map[uint]GroupPolicyQuota{}
+	for _, q := range GroupPolicyQuotasOf(gid) {
+		old[q.PolicyID] = q
+	}
+	quotas := make([]GroupPolicyQuota, 0, len(policyIDs))
+	for _, pid := range policyIDs {
+		if prev, ok := old[pid]; ok {
+			quotas = append(quotas, prev)
+		} else {
+			quotas = append(quotas, GroupPolicyQuota{PolicyID: pid, Mode: "default"})
+		}
+	}
+	return SaveGroupAccessWithQuotas(gid, coreKeys, pluginIDs, quotas)
+}
+
+// NormalizeGroupQuotaMode 规范分盘额度模式并校验范围。
+func NormalizeGroupQuotaMode(mode string, quotaBytes int64) (string, int64, bool) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "default":
+		return "default", 0, true
+	case "unlimited":
+		return "unlimited", 0, true
+	case "limited":
+		if quotaBytes <= 0 {
+			return "", 0, false
+		}
+		return "limited", quotaBytes, true
+	default:
+		return "", 0, false
+	}
+}
+
+// SaveGroupAccessWithQuotas 原子保存用户组权限（存储策略及分盘额度 + 核心功能 + 应用中心插件）。
+func SaveGroupAccessWithQuotas(gid uint, coreKeys []string, pluginIDs []string, quotas []GroupPolicyQuota) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("group_id = ?", gid).Delete(&GroupPolicyAccess{}).Error; err != nil {
 			return err
 		}
 		seenP := map[uint]bool{}
-		for _, pid := range policyIDs {
+		for _, q := range quotas {
+			pid := q.PolicyID
 			if pid == 0 || seenP[pid] {
 				continue
 			}
+			mode, bytes, ok := NormalizeGroupQuotaMode(q.Mode, q.Bytes)
+			if !ok {
+				mode, bytes = "default", 0
+			}
 			seenP[pid] = true
-			if err := tx.Create(&GroupPolicyAccess{GroupID: gid, PolicyID: pid}).Error; err != nil {
+			if err := tx.Create(&GroupPolicyAccess{GroupID: gid, PolicyID: pid, QuotaMode: mode, QuotaBytes: bytes}).Error; err != nil {
 				return err
 			}
 		}
@@ -210,6 +269,23 @@ type AccessSnapshot struct {
 	Plugins    []string `json:"plugins"`
 	PolicyIDs  []uint   `json:"policyIds"`
 	UserDenies []string `json:"userDenies,omitempty"`
+}
+
+// GroupPolicyQuotasOf 返回某用户组显式保存的分盘额度配置。
+func GroupPolicyQuotasOf(gid uint) []GroupPolicyQuota {
+	out := []GroupPolicyQuota{}
+	var rows []GroupPolicyAccess
+	if DB != nil {
+		DB.Where("group_id = ?", gid).Order("policy_id").Find(&rows)
+	}
+	for _, r := range rows {
+		mode, bytes, ok := NormalizeGroupQuotaMode(r.QuotaMode, r.QuotaBytes)
+		if !ok {
+			mode, bytes = "default", 0
+		}
+		out = append(out, GroupPolicyQuota{PolicyID: r.PolicyID, Mode: mode, Bytes: bytes})
+	}
+	return out
 }
 
 func AccessSnapshotOfGroup(gid uint) AccessSnapshot {

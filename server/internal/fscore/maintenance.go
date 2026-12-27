@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"cloudpan/internal/model"
 )
@@ -60,26 +61,44 @@ func SweepGuestPolicyData(policyID, ownerID uint, cutoff time.Time) (freed int64
 	return
 }
 
-// ReconcileLocalPoliciesAndUsers 从元数据重建本地策略逻辑用量与用户本地配额，再叠加云盘分量。
+// ReconcileLocalPoliciesAndUsers 从元数据重建本地策略分盘台账（PolicyUsage）与用户汇总字段。
+// 外挂云盘的分盘台账由正常记账及远端目录对账维护，这里不覆盖。
 func ReconcileLocalPoliciesAndUsers() error {
 	var pols []model.Policy
 	if err := model.DB.Where("type = ?", "local").Find(&pols).Error; err != nil {
 		return err
 	}
-	localByUser := map[uint]int64{}
+	now := time.Now()
 	for i := range pols {
 		total, physical, perUser, err := ReconcileLocalPolicyUsage(&pols[i])
 		if err != nil {
 			return err
 		}
-		for uid, used := range perUser {
-			localByUser[uid] += used
+		// 先归零该本地策略下本次未出现的旧台账行，再 upsert 最新值。
+		userIDs := make([]uint, 0, len(perUser))
+		for uid := range perUser {
+			if uid == 0 {
+				continue
+			}
+			userIDs = append(userIDs, uid)
 		}
-		updates := map[string]interface{}{"usage_bytes": total}
-		if physical != pols[i].UsageBytes {
-			// UsageBytes 保持逻辑占用口径；物理去重占用由仪表盘实时统计 BlobObject
+		q := model.DB.Model(&model.PolicyUsage{}).Where("policy_id = ?", pols[i].ID)
+		if len(userIDs) > 0 {
+			q = q.Where("user_id NOT IN ?", userIDs)
 		}
-		if err := model.DB.Model(&model.Policy{}).Where("id = ?", pols[i].ID).Updates(updates).Error; err != nil {
+		if err := q.UpdateColumn("used_bytes", 0).Error; err != nil {
+			return err
+		}
+		for _, uid := range userIDs {
+			used := perUser[uid]
+			if err := model.DB.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "user_id"}, {Name: "policy_id"}},
+				DoUpdates: clause.Assignments(map[string]interface{}{"used_bytes": used, "updated_at": now}),
+			}).Create(&model.PolicyUsage{UserID: uid, PolicyID: pols[i].ID, UsedBytes: used, UpdatedAt: now}).Error; err != nil {
+				return err
+			}
+		}
+		if err := model.DB.Model(&model.Policy{}).Where("id = ?", pols[i].ID).UpdateColumn("usage_bytes", total).Error; err != nil {
 			return err
 		}
 		if total != pols[i].UsageBytes {
@@ -87,21 +106,33 @@ func ReconcileLocalPoliciesAndUsers() error {
 				pols[i].Name, pols[i].ID, pols[i].UsageBytes, total, physical)
 		}
 	}
+	localSet := map[uint]bool{}
+	for _, p := range pols {
+		localSet[p.ID] = true
+	}
 	var users []model.User
 	model.DB.Find(&users)
 	for i := range users {
 		u := &users[i]
-		if u.Role == "admin" {
-			// 管理员仍是普通配额对象；但保留其原有额度限制逻辑，只更新本地+云盘实测
+		var rows []model.PolicyUsage
+		if err := model.DB.Where("user_id = ?", u.ID).Find(&rows).Error; err != nil {
+			return err
 		}
-		target := localByUser[u.ID] + u.CloudUsedBytes
-		if target != u.UsedBytes {
-			if err := model.DB.Model(&model.User{}).Where("id = ?", u.ID).UpdateColumn("used_bytes", target).Error; err != nil {
+		var target, cloud int64
+		for _, r := range rows {
+			target += r.UsedBytes
+			if !localSet[r.PolicyID] {
+				cloud += r.UsedBytes
+			}
+		}
+		if target != u.UsedBytes || cloud != u.CloudUsedBytes {
+			if err := model.DB.Model(&model.User{}).Where("id = ?", u.ID).
+				UpdateColumns(map[string]interface{}{"used_bytes": target, "cloud_used_bytes": cloud}).Error; err != nil {
 				return err
 			}
 			if target != u.UsedBytes {
-				log.Printf("[quota] 对账校正 user=%s(%d): %d -> %d（本地 %d + 云盘 %d）",
-					u.Username, u.ID, u.UsedBytes, target, localByUser[u.ID], u.CloudUsedBytes)
+				log.Printf("[quota] 对账校正 user=%s(%d): %d -> %d（分盘台账合计，云盘 %d）",
+					u.Username, u.ID, u.UsedBytes, target, cloud)
 			}
 		}
 	}

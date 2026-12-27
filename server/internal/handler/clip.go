@@ -23,8 +23,8 @@ import (
 )
 
 const (
-	clipMaxBody     = 6 << 20 // 抓取响应体上限 6MB
-	clipTimeout     = 20 * time.Second
+	clipMaxBody      = 6 << 20 // 抓取响应体上限 6MB
+	clipTimeout      = 20 * time.Second
 	clipTextMinRunes = 200 // 正文少于该字数视为抽取失败（退回快照/原始文本）
 )
 

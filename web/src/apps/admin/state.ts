@@ -9,7 +9,7 @@ import { useAppState } from '../../stores/appstate'
 import { useUiDialog, useToast } from '../../stores/dialog'
 import {
   adminApi, appsApi,
-  type AdminUser, type AdminPolicyRow, type AdminShare, type AdminUserShare,
+  type AdminUser, type AdminPolicyRow, type AdminShare, type AdminUserShare, type GroupPolicyQuota, type StoragePathInfo,
   type UserGroup, type SysApp, type TaskItem, type AuditItem, type AdminActivity,
   type AccessMatrix, type AccessUserDetail
 } from '../../api/modules'
@@ -280,6 +280,8 @@ export async function savePerms() {
 export const policyShow = ref(false)
 export const editPolicy = ref<any>({})
 export const emptyPolicy = { type: 'local', name: '', letter: '', rootPath: '', quotaGB: 0 }
+export const storageInfo = ref<StoragePathInfo | null>(null)
+export const policyPathTouched = ref(false)
 export const pOpts = ref<Record<string, string>>({})
 export const policySecretSet = ref<string[]>([])
 export const authMsg = ref('')
@@ -382,7 +384,7 @@ export async function delUser(u: AdminUser) {
 export const groupShow = ref(false)
 export const editGroup = ref<any>({})
 export const groupTab = ref<'basic' | 'access'>('basic')
-export const emptyGroup = { name: '', quotaMB: 10240, allowShare: true, allowWebdav: true, allowArchive: true, allowOffline: false, shareAllowDownload: true, readOnly: false, downloadSpeedKB: 0, recycleRetentionDays: 0, keepVersions: 10, versionRetentionDays: 0, isDefault: false, remark: '', core: [], plugins: [], policyIds: [] }
+export const emptyGroup = { name: '', quotaMB: 10240, allowShare: true, allowWebdav: true, allowArchive: true, allowOffline: false, shareAllowDownload: true, readOnly: false, downloadSpeedKB: 0, recycleRetentionDays: 0, keepVersions: 10, versionRetentionDays: 0, isDefault: false, remark: '', core: [], plugins: [], policyIds: [], policyQuotas: [] }
 export const savingGroup = ref(false)
 export async function saveGroup() {
   if (savingGroup.value) return
@@ -392,10 +394,15 @@ export async function saveGroup() {
     const saved: any = await adminApi.groupSave(payload)
     const gid = saved?.id || payload.id
     if (gid) {
+      const ids = [...(editGroup.value.policyIds || [])].map(Number)
+      const quotas: GroupPolicyQuota[] = (editGroup.value.policyQuotas || [])
+        .map((q: any) => ({ policyId: Number(q.policyId), mode: q.mode || 'default', bytes: Math.max(0, Math.floor(Number(q.bytes) || 0)) }))
+        .filter((q: GroupPolicyQuota) => ids.includes(q.policyId))
       await adminApi.groupAccessSave(gid, {
         core: [...(editGroup.value.core || [])],
         plugins: [...(editGroup.value.plugins || [])],
-        policyIds: [...(editGroup.value.policyIds || [])].map(Number)
+        policyIds: ids,
+        policyQuotas: quotas
       })
     }
     groupShow.value = false
@@ -411,7 +418,7 @@ export function openNewUser() {
   userShow.value = true
 }
 export function openNewGroup() {
-  editGroup.value = JSON.parse(JSON.stringify({ ...emptyGroup, core: [], plugins: [], policyIds: [] }))
+  editGroup.value = JSON.parse(JSON.stringify({ ...emptyGroup, core: [], plugins: [], policyIds: [], policyQuotas: [] }))
   groupTab.value = 'basic'
   groupShow.value = true
 }
@@ -428,7 +435,8 @@ export async function openEditGroup(g: UserGroup) {
     ...g,
     core: mg?.core ? [...mg.core] : [],
     plugins: mg?.plugins ? [...mg.plugins] : [],
-    policyIds: mg?.policyIds ? [...mg.policyIds] : []
+    policyIds: mg?.policyIds ? [...mg.policyIds] : [],
+    policyQuotas: mg?.policyQuotas ? JSON.parse(JSON.stringify(mg.policyQuotas)) : (g.policyQuotas ? JSON.parse(JSON.stringify(g.policyQuotas)) : [])
   }))
   groupTab.value = 'basic'
   groupShow.value = true
@@ -457,6 +465,49 @@ export function bulkGroupAccess(kind: 'core' | 'plugin' | 'policy', action: 'all
     editGroup.value.policyIds = action === 'all' ? accessMatrix.value.policies.filter(x => x.status !== 'disabled').map(x => x.id) : []
   }
 }
+// 用户组按存储盘配额：inherit=跟随组默认单盘配额 / unlimited=该盘不限 / limited=该盘自定义 GB
+export function groupPolicyQuotaOf(pid: number): GroupPolicyQuota {
+  const hit = (editGroup.value.policyQuotas || []).find((q: GroupPolicyQuota) => Number(q.policyId) === Number(pid))
+  return hit ? { policyId: Number(pid), mode: hit.mode || 'default', bytes: Number(hit.bytes) || 0 } : { policyId: Number(pid), mode: 'default', bytes: 0 }
+}
+function upsertGroupPolicyQuota(pid: number, patch: Partial<GroupPolicyQuota>) {
+  const cur: GroupPolicyQuota[] = Array.isArray(editGroup.value.policyQuotas) ? [...editGroup.value.policyQuotas] : []
+  const idx = cur.findIndex((q: GroupPolicyQuota) => Number(q.policyId) === Number(pid))
+  const base = idx >= 0 ? { ...cur[idx] } : { policyId: Number(pid), mode: 'default' as const, bytes: 0 }
+  const next = { ...base, ...patch, policyId: Number(pid) }
+  if (idx >= 0) cur[idx] = next; else cur.push(next)
+  editGroup.value.policyQuotas = cur
+}
+export function groupPolicyQuotaMode(pid: number): GroupPolicyQuota['mode'] { return groupPolicyQuotaOf(pid).mode }
+export function setGroupPolicyQuotaMode(pid: number, mode: string) {
+  const m = (mode === 'unlimited' || mode === 'limited') ? mode : 'default'
+  const cur = groupPolicyQuotaOf(pid)
+  // 切到「本盘自定义上限」时若尚未填过值，默认 1GB，避免界面显示 1 但提交 0 被后端拒绝
+  const bytes = m === 'limited' && !(cur.bytes > 0) ? (1 << 30) : cur.bytes
+  upsertGroupPolicyQuota(pid, { mode: m as GroupPolicyQuota['mode'], bytes })
+}
+export function groupPolicyQuotaGB(pid: number): number {
+  const q = groupPolicyQuotaOf(pid)
+  return q.bytes > 0 ? Number((q.bytes / (1 << 30)).toFixed(4)) : 1
+}
+export function setGroupPolicyQuotaGB(pid: number, value: number) {
+  const gb = Number(value)
+  upsertGroupPolicyQuota(pid, { mode: 'limited', bytes: gb > 0 ? Math.round(gb * (1 << 30)) : 0 })
+}
+export function groupPolicyQuotaSummary(g: { policyQuotas?: GroupPolicyQuota[] }): string {
+  const list = (g.policyQuotas || []).filter(q => q.mode !== 'default')
+  if (!list.length) return ''
+  return list.map(q => {
+    const p = policies.value.find((x: any) => Number(x.id) === Number(q.policyId))
+    const name = p ? `${p.letter}: ${p.name}` : `#${q.policyId}`
+    return `${name} ${q.mode === 'unlimited' ? '不限' : fmtGBOrMB(q.bytes)}`
+  }).join('；')
+}
+function fmtGBOrMB(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0'
+  if (bytes >= (1 << 30)) return `${Number((bytes / (1 << 30)).toFixed(2))} GB`
+  return `${Math.round(bytes / (1 << 20))} MB`
+}
 export async function delGroup(g: UserGroup) {
   if (!(await uiDlg.confirm('删除用户组', `删除用户组 ${g.name}？`, { danger: true, okText: '删除' }))) return
   try { await adminApi.groupDelete(g.id); loadAll() } catch (e: any) { toast.error(e.message) }
@@ -470,15 +521,52 @@ export async function editPolicyRow(p: AdminPolicyRow) {
   }
   pOpts.value = { ...(p.options || {}) }
   policySecretSet.value = [...(p.secretOptions || [])]
+  policyPathTouched.value = true
   stopQr()
   policyShow.value = true
+  if (p.type === 'local') loadPolicyStorageInfo(p.letter)
 }
-export function newPolicy() {
-  editPolicy.value = { ...emptyPolicy }
+function nextPolicyLetter(): string {
+  const used = new Set((policies.value || []).map((p: AdminPolicyRow) => String(p.letter || '').toUpperCase()))
+  for (const ch of 'CDEFGHIJKLMNOPQRSTUVWXYZAB') if (!used.has(ch)) return ch
+  return 'X'
+}
+export function policyDefaultRoot(letter: string): string {
+  const info = storageInfo.value
+  if (!info) return ''
+  const safe = String(letter || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 16) || 'c'
+  return info.storageRoot.replace(/[\\/]+$/, '') + info.separator + safe
+}
+export async function loadPolicyStorageInfo(letter: string): Promise<StoragePathInfo | null> {
+  try {
+    const info = await adminApi.storagePaths(letter || 'C')
+    storageInfo.value = info
+    if (!editPolicy.value.id && !policyPathTouched.value) editPolicy.value.rootPath = policyDefaultRoot(editPolicy.value.letter || letter)
+    return info
+  } catch (e: any) {
+    storageInfo.value = null
+    return null
+  }
+}
+export async function newPolicy() {
+  const letter = nextPolicyLetter()
+  storageInfo.value = null
+  policyPathTouched.value = false
+  editPolicy.value = { ...emptyPolicy, letter, rootPath: '' }
   pOpts.value = {}
   policySecretSet.value = []
   stopQr()
   policyShow.value = true
+  await loadPolicyStorageInfo(letter)
+}
+export function onPolicyLetterChange() {
+  if (!editPolicy.value.id && !policyPathTouched.value && storageInfo.value) {
+    editPolicy.value.rootPath = policyDefaultRoot(editPolicy.value.letter)
+  }
+}
+export function resetPolicyRootToDefault() {
+  policyPathTouched.value = false
+  if (storageInfo.value) editPolicy.value.rootPath = policyDefaultRoot(editPolicy.value.letter)
 }
 export async function checkPolicy(p: AdminPolicyRow) {
   try {

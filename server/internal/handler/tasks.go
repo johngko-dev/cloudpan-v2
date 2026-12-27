@@ -104,20 +104,20 @@ func (p *TaskPool) sweepGuestWorkspace() {
 		return
 	}
 	cutoff := time.Now().Add(-24 * time.Hour)
-	var freed int64
 
 	var pols []model.Policy
 	model.DB.Where("type = ? AND status = ?", "local", "active").Find(&pols)
 	for i := range pols {
-		f, _ := fscore.SweepGuestPolicyData(pols[i].ID, gu.ID, cutoff)
-		freed += f
+		if f, _ := fscore.SweepGuestPolicyData(pols[i].ID, gu.ID, cutoff); f > 0 {
+			adjustPolicyUsage(gu.ID, pols[i].ID, -f)
+		}
 	}
 	var items []model.RecycleItem
 	model.DB.Where("user_id = ?", gu.ID).Find(&items)
 	for i := range items {
 		it := items[i]
 		if err := fscore.PurgeRecycleItem(&it); err == nil {
-			freed += it.Size
+			adjustPolicyUsage(recycleRefundID(&it), it.PolicyID, -it.Size)
 		}
 	}
 	// 清理残留的游客历史版本（节点删除已释放大部分，这里仅做兜底行清理）
@@ -127,10 +127,6 @@ func (p *TaskPool) sweepGuestWorkspace() {
 		_ = fscore.PurgeVersionRow(v.ID)
 	}
 	model.DB.Where("user_id = ? AND type IN ? AND created_at < ?", gu.ID, []string{"offline", "bt"}, cutoff).Delete(&model.Task{})
-	if freed > 0 {
-		model.DB.Model(&model.User{}).Where("id = ?", gu.ID).
-			UpdateColumn("used_bytes", quotaExpr(-freed))
-	}
 }
 
 // sweepRecycle 按用户组的回收站保留天数永久删除超期项，并回补属主配额。
@@ -403,11 +399,9 @@ func (p *TaskPool) runOffline(t *model.Task) error {
 		var u model.User
 		if model.DB.First(&u, t.UserID).Error == nil {
 			var g model.UserGroup
-			if model.DB.First(&g, u.GroupID).Error == nil {
-				if quotaExceeded(&u, &g, total) {
-					limit, _ := effectiveQuotaBytes(&u, &g)
-					return fmt.Errorf("超出配额（已用 %dMB / 上限 %dMB），未开始下载", u.UsedBytes>>20, limit>>20)
-				}
+			if model.DB.First(&g, u.GroupID).Error == nil && quotaExceeded(&u, &g, policy.ID, total) {
+				limit, _ := effectivePolicyQuota(&u, &g, policy.ID)
+				return fmt.Errorf("超出该存储配额（已用 %dMB / 上限 %dMB），未开始下载", policyUsedBytes(u.ID, policy.ID)>>20, limit>>20)
 			}
 		}
 	}
@@ -555,11 +549,9 @@ func (p *TaskPool) runCompress(t *model.Task) error {
 	var u model.User
 	if model.DB.First(&u, t.UserID).Error == nil {
 		var g model.UserGroup
-		if model.DB.First(&g, u.GroupID).Error == nil {
-			if quotaExceeded(&u, &g, archSize) {
-				limit, _ := effectiveQuotaBytes(&u, &g)
-				return fmt.Errorf("超出配额（已用 %dMB / 上限 %dMB），压缩结果未保存", u.UsedBytes>>20, limit>>20)
-			}
+		if model.DB.First(&g, u.GroupID).Error == nil && quotaExceeded(&u, &g, props.PolicyID, archSize) {
+			limit, _ := effectivePolicyQuota(&u, &g, props.PolicyID)
+			return fmt.Errorf("超出该存储配额（已用 %dMB / 上限 %dMB），压缩结果未保存", policyUsedBytes(u.ID, props.PolicyID)>>20, limit>>20)
 		}
 	}
 	f, err := os.Open(tmpZip)
@@ -643,9 +635,9 @@ func (p *TaskPool) runDecompress(t *model.Task) error {
 		if model.DB.First(&g, u.GroupID).Error != nil {
 			return nil
 		}
-		if quotaExceeded(&u, &g, total) {
-			limit, _ := effectiveQuotaBytes(&u, &g)
-			return fmt.Errorf("超出配额（已用 %dMB / 上限 %dMB），解压未开始", u.UsedBytes>>20, limit>>20)
+		if quotaExceeded(&u, &g, props.PolicyID, total) {
+			limit, _ := effectivePolicyQuota(&u, &g, props.PolicyID)
+			return fmt.Errorf("超出该存储配额（已用 %dMB / 上限 %dMB），解压未开始", policyUsedBytes(u.ID, props.PolicyID)>>20, limit>>20)
 		}
 		return nil
 	}
@@ -727,10 +719,9 @@ func (p *TaskPool) uniqueArchiveName(d fscore.Driver, dir, name string) (string,
 }
 
 // accountQuota 任务下载内容计入用户配额（BT 多文件导入用，defer 调用）
-func (p *TaskPool) accountQuota(t *model.Task, bytes *int64) {
+func (p *TaskPool) accountQuota(t *model.Task, policyID uint, bytes *int64) {
 	if *bytes > 0 {
-		model.DB.Model(&model.User{}).Where("id = ?", t.UserID).
-			UpdateColumn("used_bytes", quotaExpr(*bytes))
+		adjustPolicyUsage(t.UserID, policyID, *bytes)
 	}
 }
 

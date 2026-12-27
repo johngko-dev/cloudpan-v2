@@ -135,5 +135,3 @@ func cleanLockPath(p string) (string, bool) {
 	}
 	return v, true
 }
-
-

@@ -4,11 +4,12 @@
 // http://IP 非安全上下文回退纯 JS；大文件逐块喂入增量实现，峰值内存 1 个读取块。
 // ≤16MB 时整块 buffer 以 transferable 回传（零拷贝）：上传分片循环直接复用，不再重读盘。
 import { Sha256, EMPTY_SHA256, sha256Hex } from '../utils/sha256'
+import { md5Hex } from '../utils/md5'
 
 const READ_CHUNK = 4 << 20
 const SMALL = 16 << 20
 
-interface HashReq { file: File; size: number }
+interface HashReq { file: File; size: number; reportProgress?: boolean; wantBlockMd5?: boolean }
 
 // 模块 Worker 全局：类型上借用 any 绕开 Window.postMessage 的重载签名（transfer 在第 2 参）
 const ctx = self as unknown as {
@@ -17,9 +18,9 @@ const ctx = self as unknown as {
 }
 
 ctx.onmessage = async (e) => {
-  const { file, size } = e.data
+  const { file, size, reportProgress, wantBlockMd5 } = e.data
   try {
-    if (size === 0) { ctx.postMessage({ hash: EMPTY_SHA256 }); return }
+    if (size === 0) { ctx.postMessage({ hash: EMPTY_SHA256, blockMd5s: wantBlockMd5 ? [] : undefined }); return }
     if (size <= SMALL) {
       const buf = await file.slice(0, size).arrayBuffer()
       let hash: string
@@ -29,16 +30,28 @@ ctx.onmessage = async (e) => {
       } else {
         hash = sha256Hex(buf)
       }
-      ctx.postMessage({ hash, buf }, [buf])
+      let blockMd5s: string[] | undefined
+      if (wantBlockMd5) {
+        const bytes = new Uint8Array(buf)
+        blockMd5s = []
+        for (let off = 0; off < bytes.length; off += READ_CHUNK) {
+          blockMd5s.push(md5Hex(bytes.subarray(off, Math.min(off + READ_CHUNK, bytes.length))))
+        }
+      }
+      ctx.postMessage({ hash, buf, blockMd5s }, [buf])
       return
     }
     const h = new Sha256()
+    const blockMd5s: string[] | undefined = wantBlockMd5 ? [] : undefined
     for (let off = 0; off < size; off += READ_CHUNK) {
       const end = Math.min(off + READ_CHUNK, size)
       const chunk = await file.slice(off, end).arrayBuffer()
-      h.update(new Uint8Array(chunk))
+      const bytes = new Uint8Array(chunk)
+      h.update(bytes)
+      if (blockMd5s) blockMd5s.push(md5Hex(bytes))
+      if (reportProgress) ctx.postMessage({ progress: end, size })
     }
-    ctx.postMessage({ hash: h.digest() })
+    ctx.postMessage({ hash: h.digest(), blockMd5s })
   } catch (err) {
     ctx.postMessage({ error: err instanceof Error ? err.message : String(err) })
   }

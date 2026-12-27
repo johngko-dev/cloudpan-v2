@@ -198,9 +198,16 @@ func (f *davFile) Close() error {
 		if e, err := f.drv.Stat(f.vp); err == nil && !e.IsDir {
 			oldSize = e.Size
 		}
-		if quotaExceeded(&u, &g, newSize-oldSize) {
-			limit, _ := effectiveQuotaBytes(&u, &g)
-			return fmt.Errorf("超出配额：已用 %dMB / 上限 %dMB", u.UsedBytes>>20, limit>>20)
+		pid := uint(0)
+		if f.pol != nil {
+			pid = f.pol.ID
+		}
+		if pid == 0 {
+			return fmt.Errorf("存储策略不存在")
+		}
+		if quotaExceeded(&u, &g, pid, newSize-oldSize) {
+			limit, _ := effectivePolicyQuota(&u, &g, pid)
+			return fmt.Errorf("超出该存储配额：已用 %dMB / 上限 %dMB", policyUsedBytes(u.ID, pid)>>20, limit>>20)
 		}
 		tf, err := os.Open(f.tempPath)
 		if err != nil {
@@ -213,7 +220,7 @@ func (f *davFile) Close() error {
 		}
 		delta := newSize - oldSize
 		if delta != 0 {
-			model.DB.Model(&model.User{}).Where("id = ?", u.ID).UpdateColumn("used_bytes", quotaExpr(delta))
+			adjustPolicyUsage(u.ID, pid, delta)
 		}
 	}
 	if f.pol != nil {

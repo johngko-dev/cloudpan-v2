@@ -75,9 +75,9 @@ func (h *ShareHandler) CollectInit(c *gin.Context) {
 	model.DB.Model(&model.UploadSession{}).
 		Where("user_id = ? AND status IN ?", owner.ID, []string{"uploading", "merging"}).
 		Select("COALESCE(SUM(size), 0)").Scan(&inflight)
-	if quotaExceeded(owner, &g, inflight+in.Size) {
-		limit, _ := effectiveQuotaBytes(owner, &g)
-		dto.Fail(c, 403, fmt.Sprintf("收集目标空间不足（创建者配额已满，上限 %dMB）", limit>>20))
+	if quotaExceeded(owner, &g, sh.PolicyID, inflight+in.Size) {
+		limit, _ := effectivePolicyQuota(owner, &g, sh.PolicyID)
+		dto.Fail(c, 403, fmt.Sprintf("收集目标空间不足（创建者该盘配额已满，上限 %dMB）", limit>>20))
 		return
 	}
 	var act int64

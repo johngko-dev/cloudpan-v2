@@ -390,6 +390,7 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ag.DELETE("/groups/:id", ad.GroupDelete)
 
 		ag.GET("/policies", ad.PolicyList)
+		ag.GET("/storage-paths", ad.StoragePaths)
 		ag.POST("/policies", ad.PolicyCreate)
 		ag.PUT("/policies/:id", ad.PolicyUpdate)
 		ag.PUT("/policies/:id/status", ad.PolicyToggle)

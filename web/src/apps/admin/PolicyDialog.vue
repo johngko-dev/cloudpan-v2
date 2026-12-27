@@ -14,10 +14,22 @@
         </select>
       </div>
       <div class="row"><label>显示名称</label><input class="input" v-model="editPolicy.name" placeholder="如：我的阿里云盘" style="width: 100%" /></div>
-      <div class="row"><label>虚拟盘符</label><input class="input" v-model="editPolicy.letter" placeholder="C / D / X / 阿里 ..." style="width: 100%" /></div>
+      <div class="row"><label>虚拟盘符</label><input class="input" v-model="editPolicy.letter" @input="onPolicyLetterChange" placeholder="C / D / X / 阿里 ..." style="width: 100%" /></div>
       <div class="row" v-if="editPolicy.type === 'local'">
-        <label>服务器上的物理目录</label>
-        <input class="input" v-model="editPolicy.rootPath" placeholder="如 E:\cloudpan\storage" style="width: 100%" />
+        <label>服务器上的物理目录（完整绝对路径）</label>
+        <div style="display: flex; gap: 8px">
+          <input class="input" v-model="editPolicy.rootPath" @input="policyPathTouched = true"
+            :placeholder="storageInfo ? '例如 ' + storageInfo.defaultRoot : '正在读取当前程序的默认绝对路径…'" style="flex: 1; min-width: 0" />
+          <button class="btn" type="button" title="复制完整绝对路径" @click="copyRootPath" :disabled="!editPolicy.rootPath">复制</button>
+        </div>
+        <div v-if="storageInfo" class="ac-guide" style="margin-top: 4px; line-height: 1.6">
+          已自动抓取当前程序默认目录：<code>{{ storageInfo.defaultRoot }}</code><br />
+          程序运行目录：<code>{{ storageInfo.programDir }}</code>；数据目录：<code>{{ storageInfo.dataDir }}</code><br />
+          如不想放在默认目录，可直接把上方路径改成服务器上其他真实绝对目录（例如 <code>{{ storageInfo.installDir }}{{ storageInfo.separator }}storage</code>）。
+          <button class="btn" type="button" style="padding: 2px 8px; margin-left: 6px" @click="resetPolicyRootToDefault">恢复默认路径</button>
+        </div>
+        <div v-else class="ac-guide" style="margin-top: 4px">正在自动读取程序当前运行目录与默认存储路径…</div>
+        <div v-if="editPolicy.id" class="ac-guide" style="margin-top: 4px">已有数据的本地存储不能直接修改根目录；如需更换位置，请新建存储并迁移数据，避免原文件失联。</div>
       </div>
       <div class="row" v-if="editPolicy.type === 'local'">
         <label>分区大小（GB）</label>
@@ -122,9 +134,12 @@
 </template>
 
 <script setup lang="ts">
-import { policyShow, editPolicy, pOpts, policySecretSet, authMsg, qrImg, qrUrl, startAuth, stopQr, closePolicy, createPolicy } from './state'
+import { policyShow, editPolicy, pOpts, policySecretSet, authMsg, qrImg, qrUrl, storageInfo, policyPathTouched, startAuth, stopQr, closePolicy, createPolicy, onPolicyLetterChange, resetPolicyRootToDefault } from './state'
 function secretPh(key: string, fallback = '未设置') {
   return policySecretSet.value.includes(key) ? '已保存，留空保持原值' : fallback
+}
+async function copyRootPath() {
+  try { await navigator.clipboard.writeText(String(editPolicy.value.rootPath || '')) } catch { /* 剪贴板不可用时用户仍可手动复制 */ }
 }
 function aliyunMode() {
   const explicit = (pOpts.value.auth_mode || '').trim()

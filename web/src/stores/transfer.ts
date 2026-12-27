@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
-import { uploadApi, settingsApi, userShareApi, type UploadStatus } from '../api/modules'
+import { uploadApi, settingsApi, userShareApi, fsApi, type UploadStatus } from '../api/modules'
 import { sha256, Sha256, EMPTY_SHA256 } from '../utils/sha256'
+import { md5Hex } from '../utils/md5'
 import { scheduleMediaSidecar } from '../utils/mediaPrep'
 import { scheduleOcr } from '../utils/ocrQueue'
 import { useWindows } from './windows'
@@ -17,6 +18,8 @@ export interface TransferTask {
   status: 'queued' | 'hashing' | 'uploading' | 'merging' | 'paused' | 'done' | 'error' | 'instant' | 'skipped'
   /** 实时速度（B/s，滑动平均）：仅上传阶段有效，合并/排队/暂停为 0 */
   speed: number
+  /** 本机读取文件计算内容指纹的进度 0-100（仅 hashing 阶段；该阶段不上传任何字节） */
+  hashProgress?: number
   /** 速度采样锚点（≤1s 内的字节增量先累计，满 1s 折算成瞬时速度做 EMA） */
   speedMark?: { at: number; bytes: number }
   errMsg?: string
@@ -28,6 +31,8 @@ export interface TransferTask {
   /** 小文件（≤16MB）整块 buffer；大文件不驻留，逐片读取 */
   buffer?: ArrayBuffer
   hash?: string
+  /** 百度网盘 4MB 分片 MD5 列表（用于服务端向百度云端做秒传预检） */
+  blockMd5s?: string[]
   pausedFlag?: boolean
   /** pump 已认领（防止 await 间隙被重复调度导致并发重复上传） */
   claimed?: boolean
@@ -54,7 +59,7 @@ interface UploadInitResult {
   received?: number[]
 }
 interface UploadEndpoints {
-  init: (d: { policyId: number; parent: string; name: string; size: number; chunkSize: number; hash: string; strategy?: string }) => Promise<UploadInitResult>
+  init: (d: { policyId: number; parent: string; name: string; size: number; chunkSize: number; hash: string; strategy?: string; blockMd5s?: string[] }) => Promise<UploadInitResult>
   chunk: typeof uploadApi.chunk
   complete: typeof uploadApi.complete
   status: typeof uploadApi.status
@@ -66,7 +71,7 @@ export function uploadEndpoints(t: TransferTask): UploadEndpoints {
   if (!t.shareId) return uploadApi
   const shareId = t.shareId
   return {
-    init: (d) => userShareApi.uploadInit(shareId, { rel: d.parent, name: d.name, size: d.size, chunkSize: d.chunkSize, hash: d.hash, strategy: d.strategy }),
+    init: (d) => userShareApi.uploadInit(shareId, { rel: d.parent, name: d.name, size: d.size, chunkSize: d.chunkSize, hash: d.hash, strategy: d.strategy, blockMd5s: d.blockMd5s }),
     chunk: uploadApi.chunk,
     complete: uploadApi.complete,
     status: uploadApi.status,
@@ -134,21 +139,43 @@ function saveHashCache(t: TransferTask): void {
 // B14：哈希全部移出主线程（worker 内 subtle 或纯 JS 增量），大文件哈希期间
 // UI 不再卡顿。创建失败（旧内核/沙箱 webview）标记降级，回退原主线程路径。
 let hashWorkerBroken = false
-function hashInWorker(file: File, size: number): Promise<{ hash: string; buf?: ArrayBuffer }> {
+function hashInWorker(file: File, size: number, onProgress?: (pct: number) => void, wantBlockMd5 = false): Promise<{ hash: string; buf?: ArrayBuffer; blockMd5s?: string[] }> {
   return new Promise((resolve, reject) => {
     let w: Worker
     try {
       w = new Worker(new URL('../workers/hash.worker.ts', import.meta.url), { type: 'module' })
     } catch (e) { reject(e); return }
-    w.onmessage = (e: MessageEvent<{ hash?: string; buf?: ArrayBuffer; error?: string }>) => {
-      w.terminate()
+    w.onmessage = (e: MessageEvent<{ hash?: string; buf?: ArrayBuffer; error?: string; progress?: number; size?: number; blockMd5s?: string[] }>) => {
       const d = e.data
-      if (d.hash) resolve({ hash: d.hash, buf: d.buf })
+      if (typeof d.progress === 'number' && d.size) {
+        onProgress?.(Math.min(99, Math.floor((d.progress / d.size) * 100)))
+        return
+      }
+      w.terminate()
+      if (d.hash) resolve({ hash: d.hash, buf: d.buf, blockMd5s: d.blockMd5s })
       else reject(new Error(d.error || '哈希计算失败'))
     }
     w.onerror = () => { w.terminate(); reject(new Error('哈希 Worker 异常')) }
-    w.postMessage({ file, size })
+    w.postMessage({ file, size, reportProgress: size > SMALL_FILE, wantBlockMd5 })
   })
+}
+
+// 当前用户可见的存储类型缓存：仅百度网盘需要在本地额外算 4MB 分片 MD5 做云端秒传预检
+let policyTypeCache: Record<number, string> = {}
+let policyTypeLoadedAt = 0
+async function policyTypeOf(id: number): Promise<string> {
+  if (policyTypeCache[id]) return policyTypeCache[id]
+  if (!id) return ''
+  if (Date.now() - policyTypeLoadedAt > 60_000) {
+    try {
+      const list = await fsApi.policies()
+      const m: Record<number, string> = {}
+      for (const p of list || []) m[p.id] = p.type
+      policyTypeCache = m
+      policyTypeLoadedAt = Date.now()
+    } catch { /* 查询失败按非百度处理，仍可普通上传 */ }
+  }
+  return policyTypeCache[id] || ''
 }
 
 // 虚拟路径拼接（slash 风格，parent 恒以 / 开头）
@@ -313,9 +340,11 @@ export const useTransfer = defineStore('transfer', {
     },
     async hashFile(t: TransferTask) {
       if (t.hash) return // 重试路径：复用首遍哈希，避免 6GB 文件重算
+      t.hashProgress = 0
       // B14：刷新后重选同一文件 → 指纹命中缓存，跳过整文件重算直接续传/秒传
+      const wantBlocks = !t.shareId && (await policyTypeOf(t.policyId)) === 'baidu'
       const hit = loadHashCache()[hashFingerprint(t, t.file)]
-      if (hit) { t.hash = hit; return }
+      if (hit && !wantBlocks) { t.hash = hit; return }
       if (t.size === 0) {
         // 0 字节不读文件本体：部分浏览器内核里来自文件夹拖拽的 File 占位项
         // （空文件夹退化成的 0 字节项）不可读，arrayBuffer() 会直接抛错
@@ -327,8 +356,10 @@ export const useTransfer = defineStore('transfer', {
       // ≤16MB 时整块 buffer transfer 回来，分片循环直接复用）
       if (!hashWorkerBroken) {
         try {
-          const r = await hashInWorker(t.file!, t.size)
+          const r = await hashInWorker(t.file!, t.size, (pct) => { t.hashProgress = pct }, wantBlocks)
+          t.hashProgress = 100
           t.hash = r.hash
+          if (wantBlocks) t.blockMd5s = r.blockMd5s
           if (r.buf && t.size <= SMALL_FILE) t.buffer = r.buf
           saveHashCache(t)
           return
@@ -352,6 +383,12 @@ export const useTransfer = defineStore('transfer', {
         // 注意：crypto.subtle 仅在安全上下文（HTTPS/localhost）存在，
         // 内网通过 http://IP 访问时需回退到纯 JS 实现（sha256 内部已处理）
         t.hash = await sha256(buf)
+        if (wantBlocks) {
+          const bytes = new Uint8Array(buf)
+          const blocks: string[] = []
+          for (let off = 0; off < bytes.length; off += READ_CHUNK) blocks.push(md5Hex(bytes.subarray(off, Math.min(off + READ_CHUNK, bytes.length))))
+          t.blockMd5s = blocks
+        }
         saveHashCache(t)
         return
       }
@@ -359,12 +396,18 @@ export const useTransfer = defineStore('transfer', {
       // 旧实现把整个文件读进 ArrayBuffer 且全程持有（http 下哈希还会整份拷贝），
       // 并发传几个 GB 级文件时浏览器进程被内核 OOM-killer 直接杀掉
       const h = new Sha256()
+      const blocks: string[] | undefined = wantBlocks ? [] : undefined
       for (let off = 0; off < t.size; off += READ_CHUNK) {
         const end = Math.min(off + READ_CHUNK, t.size)
         const buf = await t.file!.slice(off, end).arrayBuffer()
-        h.update(new Uint8Array(buf))
+        const bytes = new Uint8Array(buf)
+        h.update(bytes)
+        if (blocks) blocks.push(md5Hex(bytes))
+        t.hashProgress = Math.min(99, Math.floor((end / t.size) * 100))
       }
+      t.hashProgress = 100
       t.hash = h.digest()
+      if (blocks) t.blockMd5s = blocks
       saveHashCache(t)
     },
     async pollProgress(t: TransferTask) {
@@ -475,7 +518,8 @@ export const useTransfer = defineStore('transfer', {
       const init = await ep.init({
         policyId: t.policyId, parent: t.parent, name: t.name,
         size: t.size, chunkSize: this.prefs.chunkMB << 20, hash: t.hash || '',
-        strategy: t.strategy || this.prefs.conflict
+        strategy: t.strategy || this.prefs.conflict,
+        blockMd5s: t.blockMd5s
       })
       if (init.instant) {
         t.status = 'instant'

@@ -517,7 +517,7 @@ func (h *UserShareHandler) Upload(c *gin.Context) {
 	// 因此按创建者的配额预检并计入创建者的用量；超额则拒绝，不让被共享者把创建者的空间写爆
 	owner := userOfID(sh.OwnerID)
 	add := fh.Size - existingSize(d, vp)
-	if !ownerQuotaPrecheck(c, owner, add) {
+	if !ownerQuotaPrecheck(c, owner, sh.PolicyID, add) {
 		return
 	}
 	f, err := fh.Open()
@@ -533,13 +533,9 @@ func (h *UserShareHandler) Upload(c *gin.Context) {
 	// 原子提交：预检与落盘之间仍可能被其他写入挤爆配额，这里以条件更新兜底，超限回滚刚落盘的文件
 	if owner != nil {
 		x := ctxOf(c)
-		if !commitQuotaUpload(c, x, owner, add) {
+		if !commitQuotaUpload(c, x, owner, sh.PolicyID, add) {
 			_ = d.Delete(vp) // 统一走驱动删除：元数据盘释放节点/引用，云盘删除远端对象
 			return
-		}
-		var pol model.Policy
-		if model.DB.Select("id", "type").First(&pol, sh.PolicyID).Error == nil && pol.Type != "local" {
-			adjustCloudUsedOnly(owner.ID, add)
 		}
 	}
 	dto.OK(c, gin.H{"path": vp})
@@ -646,7 +642,7 @@ func (h *UserShareHandler) UploadInit(c *gin.Context) {
 		return
 	}
 	// 配额预检：按共享创建者（落盘属主）的配额
-	if !ownerQuotaPrecheck(c, owner, in.Size-existingSize(d, vp)) {
+	if !ownerQuotaPrecheck(c, owner, sh.PolicyID, in.Size-existingSize(d, vp)) {
 		return
 	}
 	sess, received, instant, err := h.Site.Fs.InitUpload(x.user.ID, sh.OwnerID, sh.PolicyID, full, in.Name, in.Size, in.ChunkSize, in.Hash)
@@ -677,20 +673,20 @@ func (h *UserShareHandler) UploadInit(c *gin.Context) {
 // 属主即操作者用操作者当前组，否则用属主自己的组）。行为差异说明：旧实现「属主组
 // 记录加载失败 → 直接放行」，现改为按个人配额继续判（更严更正确，合并瞬间的
 // commitQuotaCore 原子校验仍是最终兜底）。
-func ownerQuotaPrecheck(c *gin.Context, owner *model.User, add int64) bool {
+func ownerQuotaPrecheck(c *gin.Context, owner *model.User, policyID uint, add int64) bool {
 	if owner == nil || add <= 0 {
 		return true
 	}
-	x := ctxOf(c)
-	u, limit, limited, ok := quotaOwnerState(owner.ID, x)
+	u, limit, limited, ok := quotaOwnerStateForPolicy(owner.ID, policyID)
 	if !ok {
 		return true // 属主加载失败：放行（最终由合并时原子提交兜底）
 	}
-	if !limited || u.UsedBytes+add <= limit {
+	used := policyUsedBytes(owner.ID, policyID)
+	if !limited || used+add <= limit {
 		return true
 	}
-	NotifyQuotaExceeded(u.ID, limit>>20, u.UsedBytes)
-	dto.Fail(c, 403, fmt.Sprintf("共享创建者的存储空间已满：已用 %dMB / 上限 %dMB", u.UsedBytes>>20, limit>>20))
+	NotifyQuotaExceeded(u.ID, limit>>20, used)
+	dto.Fail(c, 403, fmt.Sprintf("共享创建者在该盘的空间已满：已用 %dMB / 上限 %dMB", used>>20, limit>>20))
 	return false
 }
 
@@ -742,7 +738,7 @@ func (h *UserShareHandler) Delete(c *gin.Context) {
 	}
 	// 上传时计入的是共享创建者的用量，删除同样退还给创建者（对称记账）
 	if released > 0 {
-		addQuota(sh.OwnerID, -released)
+		adjustPolicyUsage(sh.OwnerID, sh.PolicyID, -released)
 	}
 	dto.OK(c, nil)
 }

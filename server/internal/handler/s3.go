@@ -285,8 +285,8 @@ func (h *SiteHandler) s3IssueNew(c *gin.Context, mustExist bool) {
 	dto.OK(c, gin.H{"accessKey": ak, "secret": sk, "scope": scope})
 }
 
-func (h *SiteHandler) S3Create(c *gin.Context)  { h.s3IssueNew(c, false) }
-func (h *SiteHandler) S3Reset(c *gin.Context)   { h.s3IssueNew(c, true) }
+func (h *SiteHandler) S3Create(c *gin.Context) { h.s3IssueNew(c, false) }
+func (h *SiteHandler) S3Reset(c *gin.Context)  { h.s3IssueNew(c, true) }
 
 func (h *SiteHandler) S3Delete(c *gin.Context) {
 	u := middleware.CurrentUser(c)

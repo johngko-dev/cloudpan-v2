@@ -466,7 +466,7 @@ func (h *ShareHandler) SaveToDrive(c *gin.Context) {
 		dto.Fail(c, 404, "分享内容不存在")
 		return
 	}
-	if !checkQuota(c, x, total) {
+	if !checkQuota(c, x, dp.ID, total) {
 		return
 	}
 	if err := h.saveShareCopy(sdrv, dd, srcVP, dstDir); err != nil {

@@ -504,3 +504,33 @@ func (d *CloudUserScopeDriver) Quota() (int64, int64, error) {
 	walk(d.scopeDir, 0)
 	return used, 0, nil
 }
+
+// RapidUploadDriver 支持“云端秒传预检”的云盘驱动（目前百度网盘）。
+type RapidUploadDriver interface {
+	RapidUpload(path string, size int64, blockMD5s []string) (bool, error)
+}
+
+// TryRapidUpload 在按用户隔离的驱动上执行云端秒传预检；驱动不支持或预检失败返回 (false, err)。
+// 调用方应把预检失败视为非致命，继续普通上传。
+func TryRapidUpload(d Driver, p string, size int64, blockMD5s []string) (bool, error) {
+	if sc, ok := d.(*CloudUserScopeDriver); ok {
+		pp, err := sc.physical(p)
+		if err != nil {
+			return false, err
+		}
+		if pp == sc.scopeDir {
+			return false, errors.New("不能覆盖个人目录根")
+		}
+		if err := sc.ensure(); err != nil {
+			return false, err
+		}
+		if rd, ok := sc.base.(RapidUploadDriver); ok {
+			return rd.RapidUpload(pp, size, blockMD5s)
+		}
+		return false, nil
+	}
+	if rd, ok := d.(RapidUploadDriver); ok {
+		return rd.RapidUpload(p, size, blockMD5s)
+	}
+	return false, nil
+}

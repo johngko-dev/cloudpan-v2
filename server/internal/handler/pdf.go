@@ -172,13 +172,18 @@ func (h *SiteHandler) PdfMerge(c *gin.Context) {
 		return
 	}
 	outVP, _ := fscore.Join(dir, out)
+	st, _ := tmp.Stat()
+	if !checkQuota(c, ctxOf(c), p.ID, st.Size()) {
+		return
+	}
 	if err := d.CreateFile(outVP, tmp); err != nil {
 		dto.Fail(c, 500, "写入失败: "+err.Error())
 		return
 	}
+	adjustPolicyUsage(ctxOf(c).user.ID, p.ID, st.Size())
 	touchPolicyUsage(p.ID)
 	middleware.Audit(c, "pdf_merge", fmt.Sprintf("%s: %v → %s", p.Name, names, outVP))
-	dto.OK(c, gin.H{"path": outVP, "name": out})
+	dto.OK(c, gin.H{"path": outVP, "name": out, "size": st.Size()})
 }
 
 // PdfSplit 按 span 页拆分为多个 PDF，写入 <stem>-拆分/ 子目录
@@ -260,8 +265,12 @@ func (h *SiteHandler) PdfSplit(c *gin.Context) {
 			continue
 		}
 		outVP, _ := fscore.Join(subVP, ent.Name())
-		if err := d.CreateFile(outVP, f); err == nil {
-			created = append(created, outVP)
+		st, _ := f.Stat()
+		if st != nil && !quotaWouldExceedCheck(ctxOf(c), p.ID, st.Size()) {
+			if err := d.CreateFile(outVP, f); err == nil {
+				adjustPolicyUsage(ctxOf(c).user.ID, p.ID, st.Size())
+				created = append(created, outVP)
+			}
 		}
 		f.Close()
 	}
@@ -272,4 +281,16 @@ func (h *SiteHandler) PdfSplit(c *gin.Context) {
 	touchPolicyUsage(p.ID)
 	middleware.Audit(c, "pdf_split", fmt.Sprintf("%s: %s → %s (%d 份)", p.Name, vp, subVP, len(created)))
 	dto.OK(c, gin.H{"dir": subVP, "count": len(created)})
+}
+
+// quotaWouldExceedCheck 非 HTTP 响应式的分盘配额检查（PDF 拆分多产物逐个检查）。
+func quotaWouldExceedCheck(x ctx3, policyID uint, add int64) bool {
+	u, limit, limited, ok := quotaOwnerStateForPolicy(x.user.ID, policyID)
+	if !ok {
+		return false
+	}
+	if u.Role == "admin" || !limited {
+		return false
+	}
+	return policyUsedBytes(u.ID, policyID)+add > limit
 }

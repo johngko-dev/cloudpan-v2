@@ -228,7 +228,7 @@ func (h *SiteHandler) Move(c *gin.Context) {
 						}
 						// 覆盖掉目标旧文件：逻辑用量净减少旧文件大小
 						if te.Size > 0 {
-							addQuota(x.user.ID, -te.Size)
+							adjustPolicyUsage(x.user.ID, p.ID, -te.Size)
 						}
 						touchPolicyUsage(p.ID)
 						emitFileEvent(middleware.CurrentUser(c), "file.move", p.ID, src, webhookBase(src), map[string]interface{}{"dst": dst})
@@ -290,7 +290,7 @@ func (h *SiteHandler) Copy(c *gin.Context) {
 		}
 		add += sz
 	}
-	if !checkQuota(c, x, add) {
+	if !checkQuota(c, x, p.ID, add) {
 		return
 	}
 	for _, src := range in.Paths {
@@ -467,7 +467,7 @@ func (h *SiteHandler) CrossCopy(c *gin.Context) {
 		add += sz
 	}
 	x := ctxOf(c)
-	if !checkQuota(c, x, add) {
+	if !checkQuota(c, x, dp.ID, add) {
 		return
 	}
 	for _, it := range items {
@@ -552,7 +552,7 @@ func (h *SiteHandler) CrossMove(c *gin.Context) {
 		add += sz
 	}
 	x := ctxOf(c)
-	if !checkQuota(c, x, add) {
+	if !checkQuota(c, x, dp.ID, add) {
 		return
 	}
 	// 剪切=移动：逐项复制到目标并落位后，永久删除源（不进回收站）；源删除失败回滚该项目标副本。
@@ -575,18 +575,11 @@ func (h *SiteHandler) CrossMove(c *gin.Context) {
 			return
 		}
 	}
-	// 用户总配额净变化为 0（源移出、目标写入）；云盘分量按“目标云盘 +size - 源云盘 -size”同步，
-	// 本地分量由元数据节点与启动对账保持一致。
-	var cloudDelta int64
+	// 分盘台账按源盘减、目标盘加；同一用户总用量净变化为 0，云盘汇总由记账函数自动同步。
 	for _, s := range srcs {
-		if dp.Type != "local" {
-			cloudDelta += s.size
-		}
-		if s.sp.Type != "local" {
-			cloudDelta -= s.size
-		}
+		adjustPolicyUsage(x.user.ID, s.sp.ID, -s.size)
+		adjustPolicyUsage(x.user.ID, dp.ID, s.size)
 	}
-	adjustCloudUsedOnly(x.user.ID, cloudDelta)
 	moveIDs := []uint{dp.ID}
 	for _, s := range srcs {
 		moveIDs = append(moveIDs, s.sp.ID)
@@ -661,7 +654,7 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 			refund += sz
 		}
 		if refund > 0 {
-			adjustCloudQuota(x.user.ID, -refund)
+			adjustPolicyUsage(x.user.ID, p.ID, -refund)
 		}
 		touchPolicyUsage(p.ID)
 		middleware.Audit(c, "delete", fmt.Sprintf("%s: %v", p.Name, in.Paths))
@@ -801,7 +794,7 @@ func (h *SiteHandler) WriteText(c *gin.Context) {
 	x := ctxOf(c)
 	oldSize := existingSize(d, vp)
 	add := int64(len(in.Content)) - oldSize
-	if !checkQuota(c, x, add) {
+	if !checkQuota(c, x, p.ID, add) {
 		return
 	}
 	if err := d.CreateFile(vp, strings.NewReader(in.Content)); err != nil {
@@ -1455,9 +1448,16 @@ func (h *SiteHandler) FileVersionRestore(c *gin.Context) {
 		dto.Fail(c, 404, "版本不存在")
 		return
 	}
+	delta := ver.Size - node.Size
+	if !checkQuota(c, x, pol.ID, delta) {
+		return
+	}
 	if err := md.RestoreVersionAt(vp, ver.BlobHash, ver.Size, x.user.ID); err != nil {
 		dto.Fail(c, 400, "恢复失败："+err.Error())
 		return
+	}
+	if delta != 0 {
+		adjustPolicyUsage(x.user.ID, pol.ID, delta)
 	}
 	touchPolicyUsage(pol.ID)
 	emitFileEvent(middleware.CurrentUser(c), "file.restore", in.PolicyID, vp, webhookBase(vp), map[string]interface{}{"version": ver.Version})

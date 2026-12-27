@@ -266,8 +266,8 @@ func webhookDeliver(d model.WebhookDelivery) {
 	redirectCheck := ssrfCheckRedirect
 	transport := ssrfHTTP.Transport // 拨号层 IP 复检（防 DNS rebinding），与离线下载同一防线
 	if webhookAllowPrivateURL() {
-		redirectCheck = nil                   // 显式允许私有网段时，重定向复检同步放宽（运维知情选择）
-		transport = webhookPrivateTransport   // 仍拦元数据/链路本地段，见其定义处注释
+		redirectCheck = nil                 // 显式允许私有网段时，重定向复检同步放宽（运维知情选择）
+		transport = webhookPrivateTransport // 仍拦元数据/链路本地段，见其定义处注释
 	}
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: redirectCheck, Transport: transport}
 	req, err := http.NewRequest("POST", hook.URL, strings.NewReader(d.Payload))

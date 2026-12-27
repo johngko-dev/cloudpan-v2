@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
 	"cloudpan/internal/dto"
 	"cloudpan/internal/fscore"
@@ -65,15 +64,15 @@ func (h *UploadHandler) instantUpload(c *gin.Context, x ctx3, owner *model.User,
 	}
 	oldSize := existingSize(d, vp)
 	// 预检配额，避免先改元数据再回滚；真正原子扣减仍由 commitQuotaCore 兜底
-	if exceed, msg := quotaWouldExceed(x, owner, size-oldSize); exceed {
-		dto.Fail(c, 403, msg)
+	if exceed, used, limit := quotaWouldExceed(x, owner, p.ID, size-oldSize); exceed {
+		dto.Fail(c, 403, fmt.Sprintf("超出该存储配额：已用 %dMB / 上限 %dMB", used>>20, limit>>20))
 		return
 	}
 	if err := md.InstantPut(vp, hash, size, owner.ID); err != nil {
 		dto.Fail(c, 500, "秒传失败："+err.Error())
 		return
 	}
-	if !commitQuotaUpload(c, x, owner, size-oldSize) {
+	if !commitQuotaUpload(c, x, owner, p.ID, size-oldSize) {
 		// 并发窗口下超限回滚本次落盘节点/引用；物理 Blob 若仍被其他用户引用不受影响
 		_ = d.Delete(vp)
 		return
@@ -111,25 +110,6 @@ func uploadQuotaOwner(x ctx3, sess *model.UploadSession, p *model.Policy, d fsco
 	return quotaAccountOwner(x, p, d, vp)
 }
 
-// quotaWouldExceed 配额 dry-run 预检：与 commitQuotaCore 的原子提交同判定式
-// （used + delta <= limit、属主所在组语义一致），但不写库。用于 complete 合并
-// 前早失败——大文件传完才发现装不下、落盘后再回滚删除等于白传一遍流量。
-// 通过预检后并发下仍可能在真实提交时失败（TOCTOU 窗口已从"上传数 GB 之后"
-// 收窄到合并瞬间），但会话保持 uploading、分片保留，用户清理配额后重试即续传。
-func quotaWouldExceed(x ctx3, owner *model.User, delta int64) (bool, string) {
-	if owner == nil {
-		owner = x.user
-	}
-	if delta <= 0 {
-		return false, ""
-	}
-	u, limit, limited, ok := quotaOwnerState(owner.ID, x)
-	if !ok || !limited || u.UsedBytes+delta <= limit {
-		return false, ""
-	}
-	return true, fmt.Sprintf("超出配额：已用 %dMB / 上限 %dMB", u.UsedBytes>>20, limit>>20)
-}
-
 // mergeSem 服务端合并并发上限：大文件合并+哈希需数分钟，complete 立即返回、
 // 客户端轮询状态跟踪；池满时拒绝并让客户端稍后重试（会话状态回滚，可重发 complete）。
 // 容量 4：前端文件级并发上限 8，合并是 IO 密集操作不宜同开太多；
@@ -137,13 +117,14 @@ func quotaWouldExceed(x ctx3, owner *model.User, delta int64) (bool, string) {
 var mergeSem = make(chan struct{}, 4)
 
 type uploadInitIn struct {
-	PolicyID  uint   `json:"policyId" binding:"required"`
-	Parent    string `json:"parent"`
-	Name      string `json:"name" binding:"required"`
-	Size      int64  `json:"size"` // 允许 0：空文件是合法上传（文件夹里常见），required 会把 0 拒掉
-	ChunkSize int64  `json:"chunkSize"`
-	Hash      string `json:"hash"`
-	Strategy  string `json:"strategy"` // 同名策略 skip|overwrite|rename；空=overwrite（向后兼容）
+	PolicyID  uint     `json:"policyId" binding:"required"`
+	Parent    string   `json:"parent"`
+	Name      string   `json:"name" binding:"required"`
+	Size      int64    `json:"size"` // 允许 0：空文件是合法上传（文件夹里常见），required 会把 0 拒掉
+	ChunkSize int64    `json:"chunkSize"`
+	Hash      string   `json:"hash"`
+	Strategy  string   `json:"strategy"`  // 同名策略 skip|overwrite|rename；空=overwrite（向后兼容）
+	BlockMd5s []string `json:"blockMd5s"` // 百度网盘按 4MB 分片计算的 MD5 列表（可选，用于云端秒传预检）
 }
 
 func (h *UploadHandler) Init(c *gin.Context) {
@@ -234,16 +215,47 @@ func (h *UploadHandler) Init(c *gin.Context) {
 			}
 		}
 	}
-	// 配额（用户个人覆盖优先，其次用户组）
+	// 同名覆盖时只按净增量预检配额（覆盖 100MB 旧文件上传 100MB 新文件不重复占额度）
+	targetVP0, _ := fscore.Join(parent, in.Name)
+	oldTargetSize := existingSize(d, targetVP0)
+	quotaDelta := in.Size - oldTargetSize
+	if quotaDelta < 0 {
+		quotaDelta = 0
+	}
+	// 配额（用户个人覆盖优先，其次用户组；按存储盘独立计算）
 	{
 		var u model.User
 		if model.DB.First(&u, x.user.ID).Error == nil {
-			if quotaExceeded(&u, x.group, in.Size) {
-				limit, _ := effectiveQuotaBytes(&u, x.group)
-				NotifyQuotaExceeded(x.user.ID, limit>>20, u.UsedBytes)
-				dto.Fail(c, 403, fmt.Sprintf("超出配额：已用 %dMB / 上限 %dMB", u.UsedBytes>>20, limit>>20))
+			if quotaExceeded(&u, x.group, p.ID, quotaDelta) {
+				limit, _ := effectivePolicyQuota(&u, x.group, p.ID)
+				used := policyUsedBytes(u.ID, p.ID)
+				NotifyQuotaExceeded(x.user.ID, limit>>20, used)
+				dto.Fail(c, 403, fmt.Sprintf("超出该存储配额：已用 %dMB / 上限 %dMB", used>>20, limit>>20))
 				return
 			}
+		}
+	}
+	// 百度网盘云端秒传预检：浏览器已在本地算好完整 SHA-256 与 4MB 分片 MD5，
+	// 命中百度云端已有内容时无需上传任何文件分片（0 字节上传）。
+	if p.Type == "baidu" && p.Opts()["allow_upload"] == "true" && len(in.BlockMd5s) > 0 && in.Size > 0 {
+		rapid, rerr := fscore.TryRapidUpload(d, targetVP0, in.Size, in.BlockMd5s)
+		if rerr != nil {
+			log.Printf("[CloudPan] 百度云端秒传预检失败，回退普通上传: %v", rerr)
+		} else if rapid {
+			owner := quotaAccountOwner(x, p, d, targetVP0)
+			if exceed, used, limit := quotaWouldExceed(x, owner, p.ID, in.Size-oldTargetSize); exceed {
+				dto.Fail(c, 403, fmt.Sprintf("超出该存储配额：已用 %dMB / 上限 %dMB", used>>20, limit>>20))
+				return
+			}
+			if !commitQuotaUpload(c, x, owner, p.ID, in.Size-oldTargetSize) {
+				_ = d.Delete(targetVP0)
+				return
+			}
+			touchPolicyUsage(p.ID)
+			middleware.Audit(c, "upload-instant", p.Name+":"+targetVP0)
+			h.recordInstantTask(x.user.ID, parent, in.Name, in.Size)
+			dto.OK(c, gin.H{"instant": true, "path": targetVP0})
+			return
 		}
 	}
 	// 活跃会话上限：防无限并发会话把 upload_tmp 写爆（每会话 = 一份完整分片暂存）
@@ -478,8 +490,8 @@ func (h *UploadHandler) Complete(c *gin.Context) {
 		if old, err := d.Stat(sess.ParentPath + "/" + sess.Name); err == nil && !old.IsDir {
 			oldSize = old.Size
 		}
-		if exceed, msg := quotaWouldExceed(x, uploadQuotaOwner(x, &sess, &p, d, sess.ParentPath+"/"+sess.Name), sess.Size-oldSize); exceed {
-			dto.Fail(c, 403, msg+"（分片已保留，清理空间后重试可续传）")
+		if exceed, used, limit := quotaWouldExceed(x, uploadQuotaOwner(x, &sess, &p, d, sess.ParentPath+"/"+sess.Name), p.ID, sess.Size-oldSize); exceed {
+			dto.Fail(c, 403, fmt.Sprintf("超出该存储配额：已用 %dMB / 上限 %dMB（分片已保留，清理空间后重试可续传）", used>>20, limit>>20))
 			return
 		}
 		// 状态跃迁 uploading → merging
@@ -523,8 +535,8 @@ func (h *UploadHandler) Complete(c *gin.Context) {
 	// 配额 fail-fast：合并开始前预检（与落位提交同判定式）。不通过则保持
 	// uploading 状态直接报错——分片保留，用户清理配额后点重试即断点续传，
 	// 不再出现"传完几个 GB、合并落盘后才报超配额、文件被回滚删除"。
-	if exceed, msg := quotaWouldExceed(x, uploadQuotaOwner(x, &sess, &p, d, sess.ParentPath+"/"+sess.Name), sess.Size-oldSize); exceed {
-		dto.Fail(c, 403, msg+"（分片已保留，清理空间后重试可续传）")
+	if exceed, used, limit := quotaWouldExceed(x, uploadQuotaOwner(x, &sess, &p, d, sess.ParentPath+"/"+sess.Name), p.ID, sess.Size-oldSize); exceed {
+		dto.Fail(c, 403, fmt.Sprintf("超出该存储配额：已用 %dMB / 上限 %dMB（分片已保留，清理空间后重试可续传）", used>>20, limit>>20))
 		return
 	}
 	// 状态跃迁 uploading → merging（条件更新防并发双提交），并清空上轮失败原因
@@ -586,7 +598,7 @@ func (h *UploadHandler) runMerge(x ctx3, sess *model.UploadSession, p *model.Pol
 	}
 	targetVP, _ := fscore.Join(sess.ParentPath, sess.Name)
 	// 配额原子提交（异步上下文无 HTTP 响应，按落盘属主记账）：超限回滚刚落盘节点 + 站内通知
-	if ok, msg := commitQuotaCore(x, uploadQuotaOwner(x, sess, p, d, targetVP), entry.Size-oldSize); !ok {
+	if ok, msg := commitQuotaCore(x, uploadQuotaOwner(x, sess, p, d, targetVP), p.ID, entry.Size-oldSize); !ok {
 		if fscore.MetaOf(d) != nil {
 			_ = d.Delete(targetVP)
 		} else if phys, perr := fscore.PhysicalOf(d, targetVP); perr == nil {
@@ -653,20 +665,12 @@ func (h *UploadHandler) runRemoteUpload(x ctx3, sess *model.UploadSession, p *mo
 		Where("id = ?", sess.ID).
 		Updates(map[string]interface{}{"status": "completed"})
 
-	// 配额提交（远端上传同样需要记账，并记录云盘分量以便本地元数据对账时不覆盖）
-	if ok, msg := commitQuotaCore(x, uploadQuotaOwner(x, sess, p, d, targetVP), sess.Size-oldSize); !ok {
+	// 配额提交（分盘台账自动同步 cloud_used_bytes，不再重复叠加）
+	if ok, msg := commitQuotaCore(x, uploadQuotaOwner(x, sess, p, d, targetVP), p.ID, sess.Size-oldSize); !ok {
 		// 配额超限：尝试删除刚上传的文件
 		_ = d.Delete(targetVP)
 		h.mergeFailed(sess, msg)
 		return
-	}
-	if p != nil && p.Type != "local" {
-		owner := uploadQuotaOwner(x, sess, p, d, targetVP)
-		if owner == nil {
-			owner = x.user
-		}
-		model.DB.Model(&model.User{}).Where("id = ?", owner.ID).
-			UpdateColumn("cloud_used_bytes", gorm.Expr("CASE WHEN cloud_used_bytes + ? < 0 THEN 0 ELSE cloud_used_bytes + ? END", sess.Size-oldSize, sess.Size-oldSize))
 	}
 
 	// 审计

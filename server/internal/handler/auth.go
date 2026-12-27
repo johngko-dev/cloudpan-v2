@@ -378,7 +378,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	model.DB.First(&g, u.GroupID)
 	// 账号页/桌面小组件显示的是「用户个人覆盖 > 用户组配额」后的最终生效配额，
 	// 不能把用户组原始配额直接当成用户的配额（管理员个人不限量时尤其明显）。
-	quotaBytes, quotaLimited := effectiveQuotaBytes(u, &g)
+	quotaBytes, quotaLimited := accountQuotaSummary(u, &g)
 	// isGuest：前端据此隐藏账号自管理入口（改密/改昵称/WebDAV 密码等）；
 	// 后端兜底拦截见 middleware.GuestReadOnly
 	dto.OK(c, gin.H{"user": u, "group": g, "isGuest": model.IsGuestUser(u), "quotaBytes": quotaBytes, "quotaLimited": quotaLimited})

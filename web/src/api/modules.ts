@@ -5,6 +5,7 @@ export interface User {
   appPerms?: Record<string, boolean> // 个人应用权限覆盖（键缺失=跟随用户组）
   totpEnabled?: boolean // A3 两步验证绑定状态
 }
+export interface GroupPolicyQuota { policyId: number; mode: 'default' | 'unlimited' | 'limited'; bytes: number }
 export interface UserGroup {
   id: number; name: string; quotaMB: number; allowShare: boolean; allowWebdav: boolean
   allowArchive: boolean; allowOffline: boolean; shareAllowDownload: boolean
@@ -12,7 +13,7 @@ export interface UserGroup {
   downloadSpeedKB: number; recycleRetentionDays: number
   keepVersions: number; versionRetentionDays: number
   isDefault: boolean; remark: string
-  core: string[]; plugins: string[]; policyIds: number[]
+  core: string[]; plugins: string[]; policyIds: number[]; policyQuotas?: GroupPolicyQuota[]
 }
 export interface FsJobSource { policyId: number; policyName: string; path: string }
 export interface FsJob {
@@ -33,6 +34,10 @@ export interface Policy {
   uploadCapable?: boolean // 云盘驱动是否允许上传；local 恒支持，缺省按原驱动能力判断
 }
 /** 管理端存储行（GET /admin/policies）：options 仅含非敏感字段，敏感项只返回 secretOptions 是否已设置 */
+export interface StoragePathInfo {
+  os: string; programDir: string; installDir: string; dataDir: string; storageRoot: string
+  defaultRoot: string; separator: string
+}
 export interface AdminPolicyRow {
   id: number; name: string; letter: string; type: string; rootPath: string
   options: Record<string, string>
@@ -353,7 +358,7 @@ export interface AccessPluginItem {
   ready: boolean; permissions?: string[]; featureKey?: string; devices?: string[]; mobilePortrait?: boolean
 }
 export interface AccessPolicyItem { id: number; name: string; letter: string; type: string; status: string; readOnly: boolean; isolated: boolean }
-export interface AccessGroupItem { id: number; name: string; isDefault: boolean; remark?: string; core: string[]; plugins: string[]; policyIds: number[] }
+export interface AccessGroupItem { id: number; name: string; isDefault: boolean; remark?: string; core: string[]; plugins: string[]; policyIds: number[]; policyQuotas?: GroupPolicyQuota[] }
 export interface AccessUserDetail {
   userId: number; username: string; groupId: number; role: string;
   groupCore: string[]; groupApps: string[]; groupPolicyIds: number[];
@@ -590,6 +595,7 @@ export const adminApi = {
   groupSave: (d: UserGroup) => post('/admin/groups', d),
   groupDelete: (id: number) => del(`/admin/groups/${id}`),
   policies: () => get<AdminPolicyRow[]>('/admin/policies'),
+  storagePaths: (letter: string) => get<StoragePathInfo>(`/admin/storage-paths?letter=${encodeURIComponent(letter)}`),
   policyCreate: (d: PolicyIn) => post<Policy>('/admin/policies', d),
   policyUpdate: (id: number, d: PolicyIn) => put<Policy>(`/admin/policies/${id}`, d),
   policyToggle: (id: number, status: string) => put(`/admin/policies/${id}/status`, { status }),
@@ -607,7 +613,7 @@ export const adminApi = {
   userShareDelete: (id: number) => del(`/admin/usershares/${id}`),
   appToggle: (key: string, enabled: boolean) => post(`/admin/apps/${key}/toggle`, { enabled }),
   accessMatrix: () => get<AccessMatrix>('/admin/access/matrix'),
-  groupAccessSave: (id: number, d: { core: string[]; plugins: string[]; policyIds: number[] }) => put(`/admin/groups/${id}/access`, d),
+  groupAccessSave: (id: number, d: { core: string[]; plugins: string[]; policyIds: number[]; policyQuotas?: GroupPolicyQuota[] }) => put(`/admin/groups/${id}/access`, d),
   userAccessSave: (id: number, d: { grants: string[]; denies: string[] }) => put<AccessUserDetail>(`/admin/users/${id}/access`, d),
   userAccessDetail: (id: number) => get<AccessUserDetail>(`/admin/users/${id}/access`),
   // 系统更新
@@ -668,7 +674,7 @@ export const userShareApi = {
   },
   // 共享盘分片上传：只有 init 需要共享上下文（rel = 共享内相对目录）；
   // 分片/完成/状态/取消复用 /upload/*（见 stores/transfer 的上传泵）
-  uploadInit: (id: number, d: { rel: string; name: string; size: number; chunkSize: number; hash: string; strategy?: string }) =>
+  uploadInit: (id: number, d: { rel: string; name: string; size: number; chunkSize: number; hash: string; strategy?: string; blockMd5s?: string[] }) =>
     post<{ instant: boolean; path?: string; skipped?: boolean; name?: string; sessionId?: string; chunkSize?: number; totalChunks?: number; received?: number[] }>(`/shared/${id}/upload/init`, d),
   rawUrl: (id: number, rel: string) => `/api/shared/${id}/raw?rel=${encodeURIComponent(rel)}&t=${getToken()}`,
   dlUrl: (id: number, rel: string) => `/api/shared/${id}/download?rel=${encodeURIComponent(rel)}&t=${getToken()}`
