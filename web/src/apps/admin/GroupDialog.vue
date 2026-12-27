@@ -35,7 +35,13 @@
             权限默认全部关闭，只有这里显式勾选且实例已启用/安装就绪的项目，组内成员才可使用；管理员可在用户「权限」里做个人禁用或单独允许，变更立即生效。
           </div>
 
-          <div class="row">
+          <div class="row" style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap">
+            <button class="btn" :class="{ primary: accessTab === 'policy' }" @click="accessTab = 'policy'">存储盘（{{ (editGroup.policyIds || []).length }}）</button>
+            <button class="btn" :class="{ primary: accessTab === 'core' }" @click="accessTab = 'core'">核心功能（{{ (editGroup.core || []).length }}）</button>
+            <button class="btn" :class="{ primary: accessTab === 'plugin' }" @click="accessTab = 'plugin'">应用中心插件（{{ (editGroup.plugins || []).length }}）</button>
+          </div>
+
+          <div class="row" v-if="accessTab === 'policy'">
             <div style="display: flex; justify-content: space-between; align-items: center">
               <label>存储盘访问（{{ (editGroup.policyIds || []).length }}）</label>
               <div><button class="btn" style="padding: 2px 8px" @click="bulkGroupAccess('policy', 'all')">全选</button>
@@ -57,7 +63,7 @@
             </div>
           </div>
 
-          <div class="row">
+          <div class="row" v-if="accessTab === 'core'">
             <div style="display: flex; justify-content: space-between; align-items: center">
               <label>核心功能（{{ (editGroup.core || []).length }}）</label>
               <div><button class="btn" style="padding: 2px 8px" @click="bulkGroupAccess('core', 'all')">全选</button>
@@ -74,7 +80,7 @@
             </div>
           </div>
 
-          <div class="row">
+          <div class="row" v-if="accessTab === 'plugin'">
             <div style="display: flex; justify-content: space-between; align-items: center">
               <label>应用中心插件（{{ (editGroup.plugins || []).length }}）</label>
               <div><button class="btn" style="padding: 2px 8px" @click="bulkGroupAccess('plugin', 'all')">全选</button>
@@ -105,10 +111,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   groupShow, editGroup, groupTab, accessMatrix, bulkGroupAccess, toggleGroupCore, toggleGroupPlugin,
   toggleGroupPolicy, saveGroup, savingGroup
 } from './state'
 const accessCount = computed(() => (editGroup.value.core?.length || 0) + (editGroup.value.plugins?.length || 0) + (editGroup.value.policyIds?.length || 0))
+const accessTab = ref<'policy' | 'core' | 'plugin'>('policy')
+watch(groupShow, (visible) => { if (visible) accessTab.value = 'policy' })
 </script>
