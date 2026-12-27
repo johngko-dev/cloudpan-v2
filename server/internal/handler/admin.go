@@ -32,8 +32,16 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 	model.DB.Model(&model.Share{}).Count(&shares)
 	model.DB.Model(&model.Policy{}).Count(&policies)
 	model.DB.Model(&model.RecycleItem{}).Count(&recycle)
+	// 全站用量按已挂载存储的真实占用汇总，不再读取 users.used_bytes：
+	// used_bytes 是用于用户个人配额记账的增量字段，管理员上传/历史文件以及存在活跃云盘策略时
+	// 可能与实际磁盘占用不一致（例如管理员的 C 盘实际 107GB，used_bytes 仍为 1.4GB）。
+	var pols []model.Policy
+	model.DB.Order("letter").Find(&pols)
 	var usedSum int64
-	model.DB.Model(&model.User{}).Select("COALESCE(SUM(used_bytes),0)").Scan(&usedSum)
+	for i := range pols {
+		used, _ := policyUsageSnapshot(h.Site, &pols[i], false)
+		usedSum += used
+	}
 	// 最近 7 天新增用户
 	var weekUsers int64
 	model.DB.Model(&model.User{}).Where("created_at >= ?", time.Now().AddDate(0, 0, -7)).Count(&weekUsers)
@@ -370,33 +378,46 @@ func mergePolicyOptions(existing, incoming map[string]string) map[string]string 
 	return out
 }
 
+// policyUsageSnapshot 返回单个存储策略当前的真实已用/总容量。
+// 本地盘按根目录实际文件重算（默认 10 分钟缓存，仍由文件变更 touch 主动失效）；
+// 云盘调用驱动 Quota() 取整盘用量，接口失败时回退到最近一次落库值，避免仪表盘整体失败。
+// 仪表盘“全站用量”和存储概览必须共用此口径，避免两处数字不一致。
+func policyUsageSnapshot(site *SiteHandler, p *model.Policy, forceRefresh bool) (used, total int64) {
+	if p == nil {
+		return 0, 0
+	}
+	if p.Type == "local" {
+		if forceRefresh || p.UsageAt == nil || time.Since(*p.UsageAt) > 10*time.Minute {
+			if site != nil && site.Fs != nil {
+				_ = recalcLocalPolicyUsage(site.Fs, p)
+			}
+		}
+		if p.QuotaBytes > 0 {
+			total = p.QuotaBytes
+		} else {
+			total = fscore.StatfsTotalBytes(p.RootPath)
+		}
+		return p.UsageBytes, total
+	}
+	if site != nil && site.Fs != nil {
+		if d, err := site.Fs.DriverFor(p, nil); err == nil {
+			if u, t, qerr := d.Quota(); qerr == nil {
+				return u, t
+			}
+		}
+	}
+	return p.UsageBytes, p.QuotaBytes
+}
+
 func (h *AdminHandler) PolicyList(c *gin.Context) {
 	var items []model.Policy
 	model.DB.Order("letter").Find(&items)
 	forceRefresh := c.Query("refresh") == "1" || c.Query("refresh") == "true"
 	// admin 专用 DTO：options 只含非敏感字段，敏感项仅给 secretOptions 标记
 	out := make([]gin.H, 0, len(items))
-	for _, p := range items {
-		total := int64(0)
-		used := p.UsageBytes
-
-		if p.Type == "local" {
-			if forceRefresh || p.UsageAt == nil || time.Since(*p.UsageAt) > 10*time.Minute {
-				recalcLocalPolicyUsage(h.Site.Fs, &p)
-				used = p.UsageBytes
-			}
-			if p.QuotaBytes > 0 {
-				total = p.QuotaBytes
-			} else {
-				total = fscore.StatfsTotalBytes(p.RootPath)
-			}
-		} else {
-			// 云盘策略：调用驱动的 Quota() 方法获取实际容量
-			d, err := h.Site.Fs.DriverFor(&p, nil)
-			if err == nil {
-				used, total, _ = d.Quota()
-			}
-		}
+	for i := range items {
+		p := &items[i]
+		used, total := policyUsageSnapshot(h.Site, p, forceRefresh)
 
 		pubOpts, secretSet := splitPolicyOptions(map[string]string(p.Opts()))
 		out = append(out, gin.H{
