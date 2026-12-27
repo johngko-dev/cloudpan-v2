@@ -12,11 +12,12 @@
         :aria-disabled="item.disabled ? 'true' : undefined"
         :aria-haspopup="item.children?.length ? 'menu' : undefined"
         :class="{ danger: item.danger, disabled: item.disabled, 'has-sub': !!item.children?.length }"
-        @mouseenter="hovered = i" @click="run(item)">
+        @mouseenter="openSub(i)" @click="activate(item, i)">
         <span class="ci-ico"><AppIcon v-if="item.icon" :name="item.icon" :size="16" /></span>
         <span class="ci-label">{{ item.checked ? '✓ ' : '' }}{{ item.label }}</span>
         <span v-if="item.children?.length" class="ci-arrow"><AppIcon name="fwd" :size="10" /></span>
-        <div v-if="item.children?.length && hovered === i" class="ctx-menu ctx-sub" role="menu">
+        <div v-if="item.children?.length && hovered === i" :ref="setSubEl" class="ctx-menu ctx-sub"
+          :style="subStyle" role="menu" @wheel.stop>
           <template v-for="(c, j) in item.children" :key="j">
             <div v-if="c.separator" class="ctx-sep" role="separator"></div>
             <div v-else class="ctx-item" role="menuitem" tabindex="-1"
@@ -33,13 +34,21 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, type ComponentPublicInstance } from 'vue'
 import { useContextMenu, type MenuItem } from '../stores/ui'
 import AppIcon from '../components/AppIcon.vue'
+import { computeSubmenuLayout } from './contextMenuPosition'
 
 const store = useContextMenu()
 const hovered = ref(-1)
 const menuEl = ref<HTMLElement | null>(null)
+const subEl = ref<HTMLElement | null>(null)
+const subStyle = ref<Record<string, string>>({})
+
+function setSubEl(el: Element | ComponentPublicInstance | null) {
+  subEl.value = el instanceof HTMLElement ? el : null
+  if (!el) subStyle.value = {}
+}
 // 极少数场景 showPopover 会因缺少 transient activation 被拒（NotAllowedError）：
 // 退回普通 fixed 渲染（v-if 还在），功能不受影响
 const fallback = ref(false)
@@ -48,6 +57,7 @@ const y = computed(() => Math.min(store.y, window.innerHeight - store.items.leng
 
 watch(() => store.visible, async v => {
   hovered.value = -1
+  subStyle.value = {}
   if (v) {
     fallback.value = false
     await nextTick()
@@ -58,6 +68,37 @@ watch(() => store.visible, async v => {
     menuEl.value?.hidePopover()
   }
 })
+
+// 子菜单按视口自适应：右侧空间不足翻到左侧，底部不足上移，超高时限高并允许滚轮/触控滚动
+function positionSubmenu() {
+  const sub = subEl.value
+  if (!sub || hovered.value < 0) return
+  const itemEl = sub.parentElement as HTMLElement | null
+  if (!itemEl) return
+  sub.style.maxHeight = 'none'
+  const itemRect = itemEl.getBoundingClientRect()
+  const layout = computeSubmenuLayout(
+    { left: itemRect.left, top: itemRect.top, right: itemRect.right, bottom: itemRect.bottom },
+    { width: sub.offsetWidth, height: sub.offsetHeight },
+    { width: window.innerWidth, height: window.innerHeight },
+  )
+  subStyle.value = {
+    left: `${layout.left - itemRect.left}px`,
+    top: `${layout.top - itemRect.top}px`,
+    maxHeight: `${layout.maxHeight}px`,
+  }
+}
+
+watch(hovered, async () => {
+  subStyle.value = {}
+  if (hovered.value < 0) return
+  await nextTick()
+  positionSubmenu()
+})
+
+function openSub(i: number) {
+  hovered.value = i
+}
 
 // 浏览器 light-dismiss / Esc 关闭 → 同步 store，避免 visible 悬空
 function onToggle(e: Event) {
@@ -95,7 +136,7 @@ function onKey(e: KeyboardEvent) {
     case 'Enter': {
       e.preventDefault()
       const it = store.items[hovered.value]
-      if (it) run(it)
+      if (it) activate(it, hovered.value)
       break
     }
     default:
@@ -103,6 +144,11 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
+function activate(item: MenuItem, i: number) {
+  if (item.disabled) return // 禁用项不可点（与 Windows 一致）
+  if (item.children?.length) { openSub(i); return } // 父项展开子菜单
+  run(item)
+}
 function run(item: MenuItem) {
   if (item.disabled) return // 禁用项不可点（与 Windows 一致）
   if (item.children?.length) return // 父项仅展开子菜单（悬停展开）
@@ -116,7 +162,14 @@ function runSub(c: MenuItem) {
   c.onClick?.()
 }
 
+function onResize() { if (store.visible && hovered.value >= 0) positionSubmenu() }
 function onDown() { store.hide() }
-onMounted(() => document.addEventListener('mousedown', onDown))
-onBeforeUnmount(() => document.removeEventListener('mousedown', onDown))
+onMounted(() => {
+  document.addEventListener('mousedown', onDown)
+  window.addEventListener('resize', onResize)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDown)
+  window.removeEventListener('resize', onResize)
+})
 </script>
