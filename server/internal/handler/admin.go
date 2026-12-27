@@ -216,8 +216,17 @@ func (h *AdminHandler) UserDelete(c *gin.Context) {
 		dto.Fail(c, 404, "用户不存在")
 		return
 	}
-	model.DB.Delete(&u)
-	middleware.Audit(c, "admin", "删除用户 "+u.Username)
+	if u.Role == "admin" {
+		dto.Fail(c, 400, "不能删除管理员账号")
+		return
+	}
+	// 先清理该用户全部文件（本地隔离目录、云盘个人隔离目录、回收站、上传临时文件等），
+	// 清理失败则不删除账号，避免产生“账号已删但文件残留”或误删
+	if err := h.purgeUserAccountData(&u); err != nil {
+		dto.Fail(c, 500, "清理用户文件失败，账号未删除："+err.Error())
+		return
+	}
+	middleware.Audit(c, "admin", "删除用户 "+u.Username+" 并清理其全部文件")
 	dto.OK(c, nil)
 }
 

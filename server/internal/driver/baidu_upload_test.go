@@ -1,0 +1,217 @@
+package driver
+
+import (
+	"bytes"
+	"crypto/md5"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// baiduMockTransport 模拟百度开放平台上传全链路，校验现行协议参数。
+type baiduMockTransport struct {
+	t          *testing.T
+	mu         sync.Mutex
+	filePath   string
+	appPath    string
+	size       int64
+	wantMD5s   []string
+	gotParts   map[int][]byte
+	createSeen bool
+	moved      bool
+	moveDest   string
+	moveName   string
+	rapid      bool
+	small      bool
+}
+
+func (m *baiduMockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	m.t.Helper()
+	u := req.URL
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reply := func(code int, body string) (*http.Response, error) {
+		return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	}
+	switch {
+	case u.Host == "pan.baidu.com" && u.Path == "/rest/2.0/xpan/file" && u.Query().Get("method") == "list":
+		// 仅用于 ensureDir 检查 /dest 是否存在
+		return reply(200, `{"errno":0,"list":[{"path":"/dest","isdir":1}]}`)
+	case u.Host == "pan.baidu.com" && u.Path == "/rest/2.0/xpan/file" && u.Query().Get("method") == "precreate":
+		if err := req.ParseForm(); err != nil {
+			return nil, err
+		}
+		if req.Form.Get("rtype") != "3" || req.Form.Get("autoinit") != "1" || req.Form.Get("isdir") != "0" {
+			m.t.Errorf("precreate 参数不符: %v", req.Form)
+		}
+		m.appPath = req.Form.Get("path")
+		if !strings.HasPrefix(m.appPath, "/apps/cloudpan/cpup-") || !strings.HasSuffix(m.appPath, "-big.bin") {
+			m.t.Errorf("unexpected app temp path: %s", m.appPath)
+		}
+		if req.Form.Get("size") != fmt.Sprint(m.size) {
+			m.t.Errorf("precreate size=%s want %d", req.Form.Get("size"), m.size)
+		}
+		var blocks []string
+		if err := json.Unmarshal([]byte(req.Form.Get("block_list")), &blocks); err != nil {
+			return nil, err
+		}
+		if fmt.Sprint(blocks) != fmt.Sprint(m.wantMD5s) {
+			m.t.Errorf("precreate block_list=%v want %v", blocks, m.wantMD5s)
+		}
+		if m.rapid {
+			return reply(200, `{"errno":0,"return_type":2,"path":`+fmt.Sprintf("%q", m.appPath)+`}`)
+		}
+		return reply(200, fmt.Sprintf(`{"errno":0,"return_type":1,"uploadid":"up-1","block_list":[0,1,2]}`))
+	case u.Host == "pan.baidu.com" && u.Path == "/rest/2.0/xpan/file" && u.Query().Get("method") == "create":
+		if err := req.ParseForm(); err != nil {
+			return nil, err
+		}
+		if req.Form.Get("path") != m.appPath || req.Form.Get("uploadid") != "up-1" || req.Form.Get("rtype") != "3" || req.Form.Get("isdir") != "0" {
+			m.t.Errorf("create 参数不符: %v", req.Form)
+		}
+		if req.Form.Get("size") != fmt.Sprint(m.size) {
+			m.t.Errorf("create size=%s want %d", req.Form.Get("size"), m.size)
+		}
+		var blocks []string
+		if err := json.Unmarshal([]byte(req.Form.Get("block_list")), &blocks); err != nil {
+			return nil, err
+		}
+		if fmt.Sprint(blocks) != fmt.Sprint(m.wantMD5s) {
+			m.t.Errorf("create block_list=%v want %v", blocks, m.wantMD5s)
+		}
+		m.createSeen = true
+		return reply(200, fmt.Sprintf(`{"errno":0,"size":%d,"md5":"ok"}`, m.size))
+	case u.Host == "d.pcs.baidu.com" && u.Path == "/rest/2.0/pcs/file" && u.Query().Get("method") == "locateupload":
+		if u.Query().Get("uploadid") != "up-1" || u.Query().Get("path") != m.appPath || u.Query().Get("upload_version") != "2.0" {
+			m.t.Errorf("locateupload 参数不符: %s", u.RawQuery)
+		}
+		return reply(200, `{"errno":0,"servers":[{"server":"https://upload.test"}]}`)
+	case u.Host == "upload.test" && u.Path == "/rest/2.0/pcs/superfile2":
+		q := u.Query()
+		if q.Get("type") != "tmpfile" || q.Get("path") != m.appPath || q.Get("uploadid") != "up-1" {
+			m.t.Errorf("superfile2 参数不符: %s", u.RawQuery)
+		}
+		var part int
+		fmt.Sscanf(q.Get("partseq"), "%d", &part)
+		mr, err := req.MultipartReader()
+		if err != nil {
+			return nil, err
+		}
+		partForm, err := mr.NextPart()
+		if err != nil {
+			return nil, err
+		}
+		if partForm.FormName() != "file" {
+			m.t.Errorf("superfile2 文件字段名=%s want file", partForm.FormName())
+		}
+		data, err := io.ReadAll(partForm)
+		if err != nil {
+			return nil, err
+		}
+		sum := md5.Sum(data)
+		got := hex.EncodeToString(sum[:])
+		if got != m.wantMD5s[part] {
+			m.t.Errorf("part %d md5 mismatch: %s want %s", part, got, m.wantMD5s[part])
+		}
+		m.gotParts[part] = data
+		return reply(200, fmt.Sprintf(`{"md5":"%s"}`, got))
+	case u.Path == "/rest/2.0/xpan/filemanager" && u.Query().Get("opera") == "move":
+		if err := req.ParseForm(); err != nil {
+			return nil, err
+		}
+		var list []struct {
+			Path    string `json:"path"`
+			Dest    string `json:"dest"`
+			NewName string `json:"newname"`
+		}
+		if err := json.Unmarshal([]byte(req.Form.Get("filelist")), &list); err != nil || len(list) != 1 {
+			m.t.Errorf("move filelist invalid: %v err=%v", req.Form.Get("filelist"), err)
+			return reply(400, `{"errno":2}`)
+		}
+		if list[0].Path != m.appPath || list[0].Dest != "/dest" || list[0].NewName != "big.bin" {
+			m.t.Errorf("move 参数不符: %+v (app=%s)", list[0], m.appPath)
+		}
+		m.moved = true
+		m.moveDest, m.moveName = list[0].Dest, list[0].NewName
+		return reply(200, `{"errno":0}`)
+	default:
+		m.t.Errorf("unexpected request: %s %s", req.Method, u.String())
+		return reply(500, `{"errno":-1}`)
+	}
+}
+
+func makeChunkTestData() ([]byte, []string) {
+	chunk := make([]byte, baiduChunkSize)
+	for i := range chunk {
+		chunk[i] = byte((i*31 + 7) % 251)
+	}
+	last := make([]byte, 123)
+	for i := range last {
+		last[i] = byte(200 - i)
+	}
+	data := append(append(chunk, chunk...), last...)
+	h1 := md5.Sum(chunk)
+	h3 := md5.Sum(last)
+	return data, []string{hex.EncodeToString(h1[:]), hex.EncodeToString(h1[:]), hex.EncodeToString(h3[:])}
+}
+
+func TestBaiduChunkedUploadUsesCurrentProtocolAndStreams(t *testing.T) {
+	data, md5s := makeChunkTestData()
+	mock := &baiduMockTransport{t: t, filePath: "/dest/big.bin", size: int64(len(data)), wantMD5s: md5s, gotParts: map[int][]byte{}}
+	// 输入使用 oneByteReader 强制逐字节短读，验证 bufio 能正确拼出 4MB 分片而不是按单次 Read 误判小文件
+	oldClient := client
+	client = &http.Client{Transport: mock, Timeout: 30 * time.Second}
+	defer func() { client = oldClient }()
+	d := &Baidu{AccessToken: "tok", tokenExpire: time.Now().Add(time.Hour), http: &http.Client{Transport: mock, Timeout: 30 * time.Second}}
+	if err := d.CreateFile("/dest/big.bin", &oneByteReader{r: bytes.NewReader(data)}); err != nil {
+		t.Fatalf("CreateFile failed: %v", err)
+	}
+	if !mock.createSeen || !mock.moved || mock.moveDest != "/dest" || mock.moveName != "big.bin" {
+		t.Fatalf("流程不完整: create=%v moved=%v dest=%s name=%s", mock.createSeen, mock.moved, mock.moveDest, mock.moveName)
+	}
+	if len(mock.gotParts) != 3 {
+		t.Fatalf("uploaded parts=%d want 3", len(mock.gotParts))
+	}
+	var got bytes.Buffer
+	for i := 0; i < 3; i++ {
+		got.Write(mock.gotParts[i])
+	}
+	if !bytes.Equal(got.Bytes(), data) {
+		t.Fatalf("assembled content mismatch: got %d bytes want %d", got.Len(), len(data))
+	}
+}
+
+func TestBaiduRapidUploadStillMovesFileToTarget(t *testing.T) {
+	data, md5s := makeChunkTestData()
+	mock := &baiduMockTransport{t: t, filePath: "/dest/big.bin", size: int64(len(data)), wantMD5s: md5s, gotParts: map[int][]byte{}, rapid: true}
+	oldClient := client
+	client = &http.Client{Transport: mock, Timeout: 30 * time.Second}
+	defer func() { client = oldClient }()
+	d := &Baidu{AccessToken: "tok", tokenExpire: time.Now().Add(time.Hour), http: &http.Client{Transport: mock, Timeout: 30 * time.Second}}
+	if err := d.CreateFile("/dest/big.bin", bytes.NewReader(data)); err != nil {
+		t.Fatalf("CreateFile failed: %v", err)
+	}
+	if mock.createSeen || len(mock.gotParts) != 0 {
+		t.Fatalf("秒传分支不应上传分片或 create: create=%v parts=%d", mock.createSeen, len(mock.gotParts))
+	}
+	if !mock.moved || mock.moveDest != "/dest" || mock.moveName != "big.bin" {
+		t.Fatalf("秒传后未移动到目标: moved=%v dest=%s name=%s", mock.moved, mock.moveDest, mock.moveName)
+	}
+}
+
+type oneByteReader struct {
+	r io.Reader
+}
+
+func (o *oneByteReader) Read(p []byte) (int, error) {
+	if len(p) > 1 {
+		p = p[:1]
+	}
+	return o.r.Read(p)
+}

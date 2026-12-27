@@ -28,6 +28,8 @@ import (
 )
 
 func fsService(cfg *config.Config) *fscore.Service {
+	// 大文件上传临时落盘必须放数据盘（upload_tmp），不能落到可能为 tmpfs 的 /tmp
+	driver.SetBaiduSpoolDir(cfg.Sub("upload_tmp"))
 	// 注册全部存储驱动（工厂统一为 策略+用户 签名；云盘忽略用户）
 	fscore.RegisterDriver("local", func(p *model.Policy, u *model.User) (fscore.Driver, error) {
 		// 管理员本地盘视图：本人文件仍在根，其他用户以「用户文件夹」形式暴露，

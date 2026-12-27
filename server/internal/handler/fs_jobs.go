@@ -202,8 +202,10 @@ func (j *fsJob) cancel() {
 }
 
 type countingJobReader struct {
-	r io.Reader
-	j *fsJob
+	r      io.Reader
+	j      *fsJob
+	pos    int64
+	maxPos int64
 }
 
 func (c *countingJobReader) Read(p []byte) (int, error) {
@@ -212,9 +214,27 @@ func (c *countingJobReader) Read(p []byte) (int, error) {
 	}
 	n, err := c.r.Read(p)
 	if n > 0 {
-		c.j.addBytes(int64(n))
+		c.pos += int64(n)
+		// 目标驱动可能先扫描一遍（如百度分片上传预计算 MD5）再 seek 回来上传，
+		// 进度只按到达过的最大偏移计，避免重复累计把速度/百分比算成 2 倍。
+		if c.pos > c.maxPos {
+			c.j.addBytes(c.pos - c.maxPos)
+			c.maxPos = c.pos
+		}
 	}
 	return n, err
+}
+
+// Seek 透传底层 ReadSeeker，使目标驱动可在不回退为整文件内存/临时落盘的情况下预扫描并分片读取。
+func (c *countingJobReader) Seek(offset int64, whence int) (int64, error) {
+	if s, ok := c.r.(io.Seeker); ok {
+		pos, err := s.Seek(offset, whence)
+		if err == nil {
+			c.pos = pos
+		}
+		return pos, err
+	}
+	return 0, fmt.Errorf("源数据流不支持定位读取")
 }
 
 // jobStats 递归统计字节数与文件数（用于总进度）。

@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/md5"
 	"encoding/hex"
@@ -12,8 +13,10 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cloudpan/internal/fscore"
@@ -329,6 +332,11 @@ func (d *Baidu) Rename(p, newName string) error {
 }
 
 func (d *Baidu) Move(src, dstDir string) error {
+	return d.moveToDirWithName(src, dstDir, path.Base(src))
+}
+
+// moveToDirWithName 把 src 移动到 dstDir 并指定最终文件名（上传临时文件名与目标名可能不同）。
+func (d *Baidu) moveToDirWithName(src, dstDir, newName string) error {
 	if d.readOnly {
 		return fmt.Errorf("百度网盘当前为只读模式")
 	}
@@ -338,7 +346,7 @@ func (d *Baidu) Move(src, dstDir string) error {
 	if err != nil {
 		return err
 	}
-	form := url.Values{"filelist": {fmt.Sprintf(`[{"path":%q,"dest":%q,"newname":%q}]`, sc, dc, path.Base(sc))}}
+	form := url.Values{"filelist": {fmt.Sprintf(`[{"path":%q,"dest":%q,"newname":%q}]`, sc, dc, newName)}}
 	m, err := jreq("POST", apiBaidu+"/filemanager?method=filemanager&opera=move&access_token="+t,
 		map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, []byte(form.Encode()))
 	if err != nil {
@@ -570,8 +578,35 @@ func (r *baiduRangeReader) Close() error {
 	return nil
 }
 
+// baiduChunkSize 百度普通账号分片固定 4MB；小文件阈值同为 4MB。
+const baiduChunkSize = 4 << 20
+
+var baiduUploadSeq uint64
+
+// baiduSpoolDir 不可寻址 Reader（如浏览器分片合并流）上传大文件时的临时落盘目录。
+// 由 main 启动时设置为数据盘上的 upload_tmp；默认 os.TempDir() 仅作兼容，生产 /tmp 是 tmpfs 不能放 GB 级文件。
+var baiduSpoolDir string
+
+// SetBaiduSpoolDir 设置百度大文件上传的临时落盘目录（必须位于有足够空间的持久磁盘，而不是 tmpfs）。
+func SetBaiduSpoolDir(dir string) {
+	if strings.TrimSpace(dir) != "" {
+		baiduSpoolDir = dir
+	}
+}
+
+func baiduSpoolTemp() (*os.File, error) {
+	dir := baiduSpoolDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	_ = os.MkdirAll(dir, 0o755)
+	return os.CreateTemp(dir, "baidu-upload-*.part")
+}
+
 // CreateFile 上传文件到百度网盘。
-// 小文件（<=4MB）单步上传；大文件分片上传（superfile2）。
+// 小文件（<=4MB）单步上传；大文件按 4MB 分片上传（precreate → locateupload → superfile2 → create）。
+// 可寻址输入（本地文件/云盘 Range reader/跨盘任务）直接扫描计算分片 MD5 后原位分片读取，零整文件内存/不落盘；
+// 不可寻址输入才在 upload_tmp 临时落盘。内存峰值约 4MB，跨盘复制 GB 级文件不 OOM。
 // readOnly 模式下拒绝写入。
 func (d *Baidu) CreateFile(p string, r io.Reader) error {
 	if d.readOnly {
@@ -585,12 +620,6 @@ func (d *Baidu) CreateFile(p string, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return err
-	}
-	size := int64(len(data))
-
 	// 确保父目录存在
 	parent := path.Dir(c)
 	if parent != "/" {
@@ -598,11 +627,79 @@ func (d *Baidu) CreateFile(p string, r io.Reader) error {
 			return err
 		}
 	}
-
-	if size <= 4<<20 {
-		return d.singleUpload(c, data, size, t)
+	if rs, ok := r.(io.ReadSeeker); ok {
+		return d.createFileSeekable(c, rs, t)
 	}
-	return d.chunkedUpload(c, data, size, t)
+	// 不可寻址输入：先窥探 4MB+1 字节决定走小文件直传还是分片；bufio 只保留约 4MB 内存
+	br := bufio.NewReaderSize(r, baiduChunkSize+1)
+	head, perr := br.Peek(baiduChunkSize + 1)
+	if perr != nil && perr != io.EOF && perr != bufio.ErrBufferFull {
+		return perr
+	}
+	if len(head) <= baiduChunkSize {
+		data := append([]byte(nil), head...)
+		return d.singleUpload(c, data, int64(len(data)), t)
+	}
+	return d.chunkedUploadStream(c, br, t)
+}
+
+// createFileSeekable 面向可寻址输入的零落盘流式上传：
+// 先按 4MB 分片顺序扫描一遍得到各片 MD5 与总大小，再 seek 回起点逐片上传；
+// 读取器由调用方提供，不使用 /tmp，也不把整文件读入内存。
+func (d *Baidu) createFileSeekable(filePath string, rs io.ReadSeeker, t string) error {
+	base, err := rs.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	first := make([]byte, baiduChunkSize)
+	n, rerr := io.ReadFull(rs, first)
+	if rerr == io.EOF || rerr == io.ErrUnexpectedEOF {
+		if _, serr := rs.Seek(base, io.SeekStart); serr != nil {
+			return serr
+		}
+		return d.singleUpload(filePath, first[:n], int64(n), t)
+	}
+	if rerr != nil {
+		return rerr
+	}
+	// 正好 4MB 的文件：再多探 1 字节确认是否已到 EOF
+	var probe [1]byte
+	pn, perr := rs.Read(probe[:])
+	if pn == 0 && perr == io.EOF {
+		if _, serr := rs.Seek(base, io.SeekStart); serr != nil {
+			return serr
+		}
+		return d.singleUpload(filePath, first[:baiduChunkSize], baiduChunkSize, t)
+	}
+	if perr != nil && perr != io.EOF {
+		return perr
+	}
+	// >4MB：从第 2 个 4MB 分片继续扫描计算 MD5（不读第 1 片，省一次拷贝）
+	if _, err := rs.Seek(base+baiduChunkSize, io.SeekStart); err != nil {
+		return err
+	}
+	h0 := md5.Sum(first[:baiduChunkSize])
+	blockMD5s := []string{hex.EncodeToString(h0[:])}
+	size := int64(baiduChunkSize)
+	buf := make([]byte, baiduChunkSize)
+	for {
+		n, rerr := io.ReadFull(rs, buf)
+		if n > 0 {
+			sum := md5.Sum(buf[:n])
+			blockMD5s = append(blockMD5s, hex.EncodeToString(sum[:]))
+			size += int64(n)
+		}
+		if rerr == io.EOF || rerr == io.ErrUnexpectedEOF {
+			break
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+	if _, err := rs.Seek(base, io.SeekStart); err != nil {
+		return err
+	}
+	return d.chunkedUpload(filePath, rs, size, blockMD5s, base, t)
 }
 
 // ensureDir 递归确保父目录存在
@@ -624,28 +721,62 @@ func (d *Baidu) ensureDir(dir string, t string) error {
 	return d.Mkdir(dir)
 }
 
+// uploadTempAppPath 为本次上传生成全局唯一的 /apps/cloudpan 临时路径。
+// 直接上传到目标同名临时文件会与并发上传同名文件互相覆盖，且百度移动接口要求先落应用目录。
+func uploadTempAppPath(filePath string) string {
+	base := path.Base(filePath)
+	if len(base) > 120 {
+		ext := path.Ext(base)
+		if len(ext) > 24 {
+			ext = ""
+		}
+		base = base[:96] + ext
+	}
+	return fmt.Sprintf("/apps/cloudpan/cpup-%d-%d-%s", time.Now().UnixNano(), atomic.AddUint64(&baiduUploadSeq, 1), base)
+}
+
+// moveUploadedToTarget 把上传到应用目录的临时文件原子移动到用户目标路径。
+func (d *Baidu) moveUploadedToTarget(appPath, filePath string) error {
+	if path.Clean(appPath) == path.Clean(filePath) {
+		return nil
+	}
+	dstDir := path.Dir(filePath)
+	dstName := path.Base(filePath)
+	if err := d.moveToDirWithName(appPath, dstDir, dstName); err != nil {
+		// 覆盖已有目标：先删旧文件再重试移动；失败时清理应用目录临时文件避免残留
+		if be, ok := isBaiduErr(err); ok && (be.Errno == -8 || be.Errno == 31067 || be.Errno == 31063 || be.Errno == 31065) {
+			if derr := d.Delete(filePath); derr == nil {
+				if merr := d.moveToDirWithName(appPath, dstDir, dstName); merr == nil {
+					return nil
+				} else {
+					err = merr
+				}
+			}
+		}
+		_ = d.Delete(appPath)
+		return fmt.Errorf("上传成功但移动文件失败: %w", err)
+	}
+	return nil
+}
+
 // singleUpload 单步上传（小文件 <= 4MB）
 // 百度 API 要求：先上传到 /apps/<APP_NAME>/ 目录，然后移动到目标位置
 func (d *Baidu) singleUpload(filePath string, data []byte, size int64, t string) error {
-	// 1. 上传到应用目录 /apps/cloudpan/<filename>
-	appPath := "/apps/cloudpan/" + path.Base(filePath)
+	appPath := uploadTempAppPath(filePath)
 
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
-	// 请求体中只包含 file 字段
 	fw, err := w.CreateFormFile("file", path.Base(filePath))
 	if err != nil {
 		return err
 	}
-	_, err = fw.Write(data)
-	if err != nil {
+	if _, err := fw.Write(data); err != nil {
 		return err
 	}
 	if err := w.Close(); err != nil {
 		return err
 	}
 
-	// path 和 ondup 参数放在 URL 查询字符串中（path 需要 URL 编码）
 	u := fmt.Sprintf("%s/file?method=upload&access_token=%s&path=%s&ondup=overwrite",
 		apiBaiduUpload, t, url.QueryEscape(appPath))
 	req, err := http.NewRequest("POST", u, &buf)
@@ -667,44 +798,62 @@ func (d *Baidu) singleUpload(filePath string, data []byte, size int64, t string)
 	if err := baiduCheck(m); err != nil {
 		return err
 	}
-
-	// 2. 上传成功后，从 /apps/cloudpan/ 移动到目标路径
-	if filePath != appPath {
-		if err := d.Move(appPath, path.Dir(filePath)); err != nil {
-			return fmt.Errorf("上传成功但移动文件失败: %w", err)
-		}
-	}
-
-	return nil
+	return d.moveUploadedToTarget(appPath, filePath)
 }
 
-// chunkedUpload 分片上传（大文件 > 4MB，superfile2 协议）
-// 百度 API 要求：先上传到 /apps/<APP_NAME>/ 目录，然后移动到目标位置
-// 流程：precreate（获取 uploadid）→ 逐片 upload → create（完成）→ move（移动到目标）
-func (d *Baidu) chunkedUpload(filePath string, data []byte, size int64, t string) error {
-	const chunkSize = 4 << 20 // 4MB
-
-	// 上传到应用目录 /apps/cloudpan/<filename>
-	appPath := "/apps/cloudpan/" + path.Base(filePath)
-
-	// 计算每片的 MD5
-	var blockMD5s []string
-	for i := 0; i < len(data); i += chunkSize {
-		end := i + chunkSize
-		if end > len(data) {
-			end = len(data)
-		}
-		h := md5.Sum(data[i:end])
-		blockMD5s = append(blockMD5s, hex.EncodeToString(h[:]))
+// chunkedUploadStream 面向不可寻址输入：流式写入 upload_tmp 临时文件并计算 4MB 分片 MD5，内存峰值约 4MB。
+func (d *Baidu) chunkedUploadStream(filePath string, br *bufio.Reader, t string) error {
+	tmp, err := baiduSpoolTemp()
+	if err != nil {
+		return fmt.Errorf("创建上传临时文件失败: %w", err)
 	}
+	tmpName := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}()
 
-	// 1. precreate（使用 pan.baidu.com）
+	buf := make([]byte, baiduChunkSize)
+	var blockMD5s []string
+	var size int64
+	for {
+		n, rerr := io.ReadFull(br, buf)
+		if n > 0 {
+			sum := md5.Sum(buf[:n])
+			blockMD5s = append(blockMD5s, hex.EncodeToString(sum[:]))
+			if _, werr := tmp.Write(buf[:n]); werr != nil {
+				return fmt.Errorf("写入上传临时文件失败: %w", werr)
+			}
+			size += int64(n)
+		}
+		if rerr == io.EOF || rerr == io.ErrUnexpectedEOF {
+			break
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return d.chunkedUpload(filePath, tmp, size, blockMD5s, 0, t)
+}
+
+// chunkedUpload 分片上传（>4MB，xpan precreate → locateupload → superfile2 → create）。
+// 所有请求参数按百度开放平台现行协议传：superfile2 必须带 type=tmpfile、path、uploadid、partseq，
+// 文件字段名为 file；create 必须带完整 block_list/size/uploadid/rtype。
+func (d *Baidu) chunkedUpload(filePath string, src io.ReadSeeker, size int64, blockMD5s []string, baseOffset int64, t string) error {
+	appPath := uploadTempAppPath(filePath)
 	blockListJSON, _ := json.Marshal(blockMD5s)
+
+	// 1. precreate（同时触发服务端秒传）
 	preForm := url.Values{
-		"path":        {appPath},
-		"size":        {fmt.Sprintf("%d", size)},
-		"block_list":  {string(blockListJSON)},
-		"auto_rename": {"false"},
+		"path":       {appPath},
+		"size":       {strconv.FormatInt(size, 10)},
+		"isdir":      {"0"},
+		"autoinit":   {"1"},
+		"rtype":      {"3"},
+		"block_list": {string(blockListJSON)},
 	}
 	preURL := fmt.Sprintf("%s/file?method=precreate&access_token=%s", apiBaidu, t)
 	m, err := jreq("POST", preURL,
@@ -718,64 +867,126 @@ func (d *Baidu) chunkedUpload(filePath string, data []byte, size int64, t string
 	}
 
 	returnType := int(jnum(m, "return_type"))
-	uploadID := jstr(m, "uploadid")
-
-	// return_type=2 表示秒传，无需上传分片
+	// return_type=2 表示秒传成功，文件已在 appPath 生成，仍需移动到目标目录
 	if returnType == 2 {
-		return nil
+		return d.moveUploadedToTarget(appPath, filePath)
+	}
+	uploadID := jstr(m, "uploadid")
+	if uploadID == "" {
+		return fmt.Errorf("百度网盘预创建未返回 uploadid")
 	}
 
-	// 2. 逐片上传（使用 d.pcs.baidu.com）
-	for i := range blockMD5s {
-		start := i * chunkSize
-		end := start + chunkSize
-		if end > len(data) {
-			end = len(data)
+	// 服务端可能返回仍需上传的分片序号列表；缺省按全部上传
+	toUpload := make([]int, 0, len(blockMD5s))
+	if raw := jarr(m, "block_list"); len(raw) > 0 {
+		for _, it := range raw {
+			switch v := it.(type) {
+			case float64:
+				toUpload = append(toUpload, int(v))
+			case string:
+				if n, e := strconv.Atoi(v); e == nil {
+					toUpload = append(toUpload, n)
+				}
+			}
 		}
-		chunk := data[start:end]
+	}
+	if len(toUpload) == 0 {
+		for i := range blockMD5s {
+			toUpload = append(toUpload, i)
+		}
+	}
 
+	// 2. locateupload 获取上传域名；失败回退 d.pcs.baidu.com
+	uploadBase := "https://d.pcs.baidu.com"
+	locURL := fmt.Sprintf("%s/file?method=locateupload&appid=250528&access_token=%s&path=%s&uploadid=%s&upload_version=2.0",
+		apiBaiduUpload, t, url.QueryEscape(appPath), url.QueryEscape(uploadID))
+	if lm, lerr := jreq("GET", locURL, nil, nil); lerr == nil && baiduCheck(lm) == nil {
+		for _, it := range jarr(lm, "servers") {
+			sm, ok := it.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			server := strings.TrimRight(jstr(sm, "server"), "/")
+			if strings.HasPrefix(server, "https://") {
+				uploadBase = server
+				break
+			}
+		}
+	}
+
+	// 3. 逐片上传（4MB 内存缓冲复用）
+	finalMD5s := append([]string(nil), blockMD5s...)
+	chunk := make([]byte, baiduChunkSize)
+	for _, idx := range toUpload {
+		if idx < 0 || idx >= len(blockMD5s) {
+			return fmt.Errorf("百度网盘返回非法分片序号 %d", idx)
+		}
+		start := int64(idx) * baiduChunkSize
+		partSize := size - start
+		if partSize <= 0 {
+			return fmt.Errorf("百度网盘分片 %d 超出文件大小", idx)
+		}
+		if partSize > baiduChunkSize {
+			partSize = baiduChunkSize
+		}
+		if _, err := src.Seek(baseOffset+start, io.SeekStart); err != nil {
+			return fmt.Errorf("读取上传临时文件失败: %w", err)
+		}
+		if _, err := io.ReadFull(src, chunk[:partSize]); err != nil {
+			return fmt.Errorf("读取分片 %d 失败: %w", idx, err)
+		}
 		var chunkBuf bytes.Buffer
 		cw := multipart.NewWriter(&chunkBuf)
-		_ = cw.WriteField("path", appPath)
-		_ = cw.WriteField("uploadid", uploadID)
-		_ = cw.WriteField("partnum", fmt.Sprintf("%d", i))
-		fw, err := cw.CreateFormFile("content", fmt.Sprintf("part%d", i))
+		fw, err := cw.CreateFormFile("file", fmt.Sprintf("part%d", idx))
 		if err != nil {
-			return fmt.Errorf("百度网盘分片 %d 构造失败: %w", i, err)
+			return fmt.Errorf("百度网盘分片 %d 构造失败: %w", idx, err)
 		}
-		if _, err := fw.Write(chunk); err != nil {
-			return fmt.Errorf("百度网盘分片 %d 写入失败: %w", i, err)
+		if _, err := fw.Write(chunk[:partSize]); err != nil {
+			return fmt.Errorf("百度网盘分片 %d 写入失败: %w", idx, err)
 		}
 		if err := cw.Close(); err != nil {
-			return fmt.Errorf("百度网盘分片 %d 关闭失败: %w", i, err)
+			return fmt.Errorf("百度网盘分片 %d 关闭失败: %w", idx, err)
 		}
-
-		uploadURL := fmt.Sprintf("%s/superfile2?method=upload&access_token=%s&uploadid=%s",
-			apiBaiduUpload, t, url.QueryEscape(uploadID))
+		uploadURL := fmt.Sprintf("%s/rest/2.0/pcs/superfile2?method=upload&type=tmpfile&path=%s&uploadid=%s&partseq=%d&access_token=%s",
+			uploadBase, url.QueryEscape(appPath), url.QueryEscape(uploadID), idx, url.QueryEscape(t))
 		req, err := http.NewRequest("POST", uploadURL, &chunkBuf)
 		if err != nil {
-			return fmt.Errorf("百度网盘分片 %d 请求构造失败: %w", i, err)
+			return fmt.Errorf("百度网盘分片 %d 请求构造失败: %w", idx, err)
 		}
 		req.Header.Set("Content-Type", cw.FormDataContentType())
+		req.Header.Set("User-Agent", "pan.baidu.com")
 		resp, err := d.http.Do(req)
 		if err != nil {
-			return fmt.Errorf("百度网盘分片 %d 上传失败: %w", i, err)
+			return fmt.Errorf("百度网盘分片 %d 上传失败: %w", idx, err)
 		}
 		respBody, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		var cm map[string]interface{}
 		if err := json.Unmarshal(respBody, &cm); err != nil {
-			return fmt.Errorf("百度网盘分片 %d 响应解析失败: %s", i, truncate(string(respBody), 200))
+			return fmt.Errorf("百度网盘分片 %d 响应解析失败: %s", idx, truncate(string(respBody), 200))
 		}
 		if err := baiduCheck(cm); err != nil {
-			return fmt.Errorf("百度网盘分片 %d 上传失败: %w", i, err)
+			return fmt.Errorf("百度网盘分片 %d 上传失败: %w", idx, err)
 		}
+		got := jstr(cm, "md5")
+		if got == "" {
+			return fmt.Errorf("百度网盘分片 %d 响应缺少 md5: %s", idx, truncate(string(respBody), 200))
+		}
+		if !strings.EqualFold(got, blockMD5s[idx]) {
+			return fmt.Errorf("百度网盘分片 %d 校验不一致（本地 %s，远端 %s）", idx, blockMD5s[idx], got)
+		}
+		finalMD5s[idx] = got
 	}
 
-	// 3. create（完成上传，使用 pan.baidu.com）
+	// 4. create 合并文件
+	finalBlockList, _ := json.Marshal(finalMD5s)
 	createForm := url.Values{
-		"path":     {appPath},
-		"uploadid": {uploadID},
+		"path":       {appPath},
+		"size":       {strconv.FormatInt(size, 10)},
+		"isdir":      {"0"},
+		"uploadid":   {uploadID},
+		"rtype":      {"3"},
+		"block_list": {string(finalBlockList)},
 	}
 	createURL := fmt.Sprintf("%s/file?method=create&access_token=%s", apiBaidu, t)
 	cm, err := jreq("POST", createURL,
@@ -785,17 +996,9 @@ func (d *Baidu) chunkedUpload(filePath string, data []byte, size int64, t string
 		return fmt.Errorf("百度网盘完成上传失败: %w", err)
 	}
 	if err := baiduCheck(cm); err != nil {
-		return err
+		return fmt.Errorf("百度网盘完成上传失败: %w", err)
 	}
-
-	// 4. 移动到目标路径
-	if filePath != appPath {
-		if err := d.Move(appPath, path.Dir(filePath)); err != nil {
-			return fmt.Errorf("上传成功但移动文件失败: %w", err)
-		}
-	}
-
-	return nil
+	return d.moveUploadedToTarget(appPath, filePath)
 }
 
 func (d *Baidu) Quota() (used, total int64, err error) {
