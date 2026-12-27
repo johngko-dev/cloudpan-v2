@@ -8,7 +8,7 @@
     @click.stop @mousedown.stop @contextmenu.prevent @keydown="onKey" @toggle="onToggle">
     <template v-for="(item, i) in store.items" :key="i">
       <div v-if="item.separator" class="ctx-sep" role="separator"></div>
-      <div v-else class="ctx-item" role="menuitem" tabindex="-1"
+      <div v-else class="ctx-item" role="menuitem" tabindex="-1" :data-menu-index="i"
         :aria-disabled="item.disabled ? 'true' : undefined"
         :aria-haspopup="item.children?.length ? 'menu' : undefined"
         :class="{ danger: item.danger, disabled: item.disabled, 'has-sub': !!item.children?.length }"
@@ -16,18 +16,20 @@
         <span class="ci-ico"><AppIcon v-if="item.icon" :name="item.icon" :size="16" /></span>
         <span class="ci-label">{{ item.checked ? '✓ ' : '' }}{{ item.label }}</span>
         <span v-if="item.children?.length" class="ci-arrow"><AppIcon name="fwd" :size="10" /></span>
-        <div v-if="item.children?.length && hovered === i" :ref="setSubEl" class="ctx-menu ctx-sub"
-          :style="subStyle" role="menu" @wheel.stop>
-          <template v-for="(c, j) in item.children" :key="j">
-            <div v-if="c.separator" class="ctx-sep" role="separator"></div>
-            <div v-else class="ctx-item" role="menuitem" tabindex="-1"
-              :aria-disabled="c.disabled ? 'true' : undefined"
-              :class="{ danger: c.danger, disabled: c.disabled }" @click="runSub(c)">
-              <span class="ci-ico"><AppIcon v-if="c.icon" :name="c.icon" :size="16" /></span>
-              <span class="ci-label">{{ c.checked ? '✓ ' : '' }}{{ c.label }}</span>
-            </div>
-          </template>
-        </div>
+        <Teleport to="body">
+          <div v-if="item.children?.length && hovered === i" :ref="setSubEl" class="ctx-menu ctx-sub"
+            popover="manual" :style="subStyle" role="menu" @wheel.stop @click.stop @mousedown.stop @contextmenu.prevent>
+            <template v-for="(c, j) in item.children" :key="j">
+              <div v-if="c.separator" class="ctx-sep" role="separator"></div>
+              <div v-else class="ctx-item" role="menuitem" tabindex="-1"
+                :aria-disabled="c.disabled ? 'true' : undefined"
+                :class="{ danger: c.danger, disabled: c.disabled }" @click="runSub(c)">
+                <span class="ci-ico"><AppIcon v-if="c.icon" :name="c.icon" :size="16" /></span>
+                <span class="ci-label">{{ c.checked ? '✓ ' : '' }}{{ c.label }}</span>
+              </div>
+            </template>
+          </div>
+        </Teleport>
       </div>
     </template>
   </div>
@@ -69,12 +71,16 @@ watch(() => store.visible, async v => {
   }
 })
 
-// 子菜单按视口自适应：右侧空间不足翻到左侧，底部不足上移，超高时限高并允许滚轮/触控滚动
+// 子菜单按视口自适应：作为独立 popover 挂到顶层，避免被父菜单裁剪；
+// 右侧空间不足翻到左侧，底部不足上移，超高时限高并允许滚轮/触控滚动
 function positionSubmenu() {
   const sub = subEl.value
   if (!sub || hovered.value < 0) return
-  const itemEl = sub.parentElement as HTMLElement | null
+  const itemEl = menuEl.value?.querySelector(`:scope > .ctx-item[data-menu-index="${hovered.value}"]`) as HTMLElement | null
   if (!itemEl) return
+  if (!sub.matches(':popover-open')) {
+    try { sub.showPopover() } catch { /* ignore */ }
+  }
   sub.style.maxHeight = 'none'
   const itemRect = itemEl.getBoundingClientRect()
   const layout = computeSubmenuLayout(
@@ -83,8 +89,8 @@ function positionSubmenu() {
     { width: window.innerWidth, height: window.innerHeight },
   )
   subStyle.value = {
-    left: `${layout.left - itemRect.left}px`,
-    top: `${layout.top - itemRect.top}px`,
+    left: `${layout.left}px`,
+    top: `${layout.top}px`,
     maxHeight: `${layout.maxHeight}px`,
   }
 }
@@ -163,7 +169,10 @@ function runSub(c: MenuItem) {
 }
 
 function onResize() { if (store.visible && hovered.value >= 0) positionSubmenu() }
-function onDown() { store.hide() }
+function onDown(e: MouseEvent) {
+  if (subEl.value && e.target instanceof Node && subEl.value.contains(e.target)) return
+  store.hide()
+}
 onMounted(() => {
   document.addEventListener('mousedown', onDown)
   window.addEventListener('resize', onResize)
