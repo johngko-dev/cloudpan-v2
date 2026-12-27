@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"cloudpan/internal/authz"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/fscore"
 	"cloudpan/internal/middleware"
@@ -49,10 +50,17 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 
 // ---- 用户管理 ----
 
-// userOut 用户管理输出：appPerms 解析为对象便于前端直接编辑
+// userOut 用户管理输出：附带新权限表来源（denies=个人禁用，grants=管理员单独授权）与最终有效权限。
 type userOut struct {
 	model.User
-	AppPerms map[string]bool `json:"appPerms"`
+	Denies    []string            `json:"denies"`
+	Grants    []string            `json:"grants"`
+	Effective authz.AllowedAccess `json:"effective"`
+}
+
+func wrapUserOut(u model.User) userOut {
+	d := authz.DetailOfUser(&u)
+	return userOut{User: u, Denies: d.Denies, Grants: d.Grants, Effective: d.Effective}
 }
 
 func (h *AdminHandler) UserList(c *gin.Context) {
@@ -69,7 +77,7 @@ func (h *AdminHandler) UserList(c *gin.Context) {
 	q.Order("id").Offset(offset).Limit(limit).Find(&items)
 	out := make([]userOut, 0, len(items))
 	for _, u := range items {
-		out = append(out, userOut{User: u, AppPerms: model.ParseAppPerms(u.AppPerms)})
+		out = append(out, wrapUserOut(u))
 	}
 	dto.OK(c, dto.PageOut{Total: total, Items: out})
 }
@@ -113,17 +121,16 @@ func (h *AdminHandler) UserCreate(c *gin.Context) {
 		return
 	}
 	middleware.Audit(c, "admin", "创建用户 "+in.Username)
-	dto.OK(c, userOut{User: u, AppPerms: model.ParseAppPerms(u.AppPerms)})
+	dto.OK(c, wrapUserOut(u))
 }
 
 func (h *AdminHandler) UserUpdate(c *gin.Context) {
 	var in struct {
-		Nickname *string          `json:"nickname"`
-		Role     *string          `json:"role"`
-		GroupID  *uint            `json:"groupId"`
-		Disabled *bool            `json:"disabled"`
-		QuotaMB  *int64           `json:"quotaMB"`
-		AppPerms *map[string]bool `json:"appPerms"` // 个人权限覆盖；传 {} = 全部恢复跟随用户组
+		Nickname *string `json:"nickname"`
+		Role     *string `json:"role"`
+		GroupID  *uint   `json:"groupId"`
+		Disabled *bool   `json:"disabled"`
+		QuotaMB  *int64  `json:"quotaMB"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		dto.Fail(c, 400, "参数错误")
@@ -159,15 +166,12 @@ func (h *AdminHandler) UserUpdate(c *gin.Context) {
 	if in.QuotaMB != nil {
 		up["quota_mb"] = normalizeQuotaMB(*in.QuotaMB)
 	}
-	if in.AppPerms != nil {
-		up["app_perms"] = model.AppPermsJSON(*in.AppPerms)
-	}
 	if len(up) > 0 {
 		model.DB.Model(&u).Updates(up)
 		model.DB.First(&u, c.Param("id"))
 	}
 	middleware.Audit(c, "admin", "更新用户 "+u.Username)
-	dto.OK(c, userOut{User: u, AppPerms: model.ParseAppPerms(u.AppPerms)})
+	dto.OK(c, wrapUserOut(u))
 }
 
 func (h *AdminHandler) UserResetPassword(c *gin.Context) {
@@ -211,10 +215,21 @@ func (h *AdminHandler) UserDelete(c *gin.Context) {
 
 // ---- 用户组 ----
 
-// groupOut 用户组管理输出：appPerms 解析为对象便于前端直接编辑
+// groupOut 用户组管理输出：权限来自显式授权表（core/plugins/policyIds）。
 type groupOut struct {
 	model.UserGroup
-	AppPerms map[string]bool `json:"appPerms"`
+	Core      []string `json:"core"`
+	Plugins   []string `json:"plugins"`
+	PolicyIDs []uint   `json:"policyIds"`
+}
+
+func wrapGroupOut(g model.UserGroup) groupOut {
+	snap := model.AccessSnapshotOfGroup(g.ID)
+	core := make([]string, 0, len(snap.Core))
+	for _, k := range snap.Core {
+		core = append(core, strings.TrimPrefix(k, "core:"))
+	}
+	return groupOut{UserGroup: g, Core: core, Plugins: snap.Plugins, PolicyIDs: snap.PolicyIDs}
 }
 
 func (h *AdminHandler) GroupList(c *gin.Context) {
@@ -222,50 +237,48 @@ func (h *AdminHandler) GroupList(c *gin.Context) {
 	model.DB.Order("id").Find(&items)
 	out := make([]groupOut, 0, len(items))
 	for _, g := range items {
-		out = append(out, groupOut{UserGroup: g, AppPerms: model.ParseAppPerms(g.AppPerms)})
+		out = append(out, wrapGroupOut(g))
 	}
 	dto.OK(c, out)
 }
 
 func (h *AdminHandler) GroupSave(c *gin.Context) {
 	var in struct {
-		ID                   uint            `json:"id"`
-		Name                 string          `json:"name" binding:"required"`
-		QuotaMB              int64           `json:"quotaMB"`
-		AllowShare           bool            `json:"allowShare"`
-		AllowWebdav          bool            `json:"allowWebdav"`
-		AllowArchive         bool            `json:"allowArchive"`
-		AllowOffline         bool            `json:"allowOffline"`
-		ShareAllowDownload   bool            `json:"shareAllowDownload"`
-		ReadOnly             bool            `json:"readOnly"`
-		DownloadSpeedKB      int64           `json:"downloadSpeedKB"`
-		RecycleRetentionDays int             `json:"recycleRetentionDays"`
-		KeepVersions         int             `json:"keepVersions"`
-		VersionRetentionDays int             `json:"versionRetentionDays"`
-		AllowedPolicyIDs     string          `json:"allowedPolicyIds"`
-		AppPerms             map[string]bool `json:"appPerms"` // 组级应用权限；缺省键 = 允许
-		IsDefault            bool            `json:"isDefault"`
-		Remark               string          `json:"remark"`
+		ID                   uint   `json:"id"`
+		Name                 string `json:"name" binding:"required"`
+		QuotaMB              int64  `json:"quotaMB"`
+		AllowShare           bool   `json:"allowShare"`
+		AllowWebdav          bool   `json:"allowWebdav"`
+		AllowArchive         bool   `json:"allowArchive"`
+		AllowOffline         bool   `json:"allowOffline"`
+		ShareAllowDownload   bool   `json:"shareAllowDownload"`
+		ReadOnly             bool   `json:"readOnly"`
+		DownloadSpeedKB      int64  `json:"downloadSpeedKB"`
+		RecycleRetentionDays int    `json:"recycleRetentionDays"`
+		KeepVersions         int    `json:"keepVersions"`
+		VersionRetentionDays int    `json:"versionRetentionDays"`
+		IsDefault            bool   `json:"isDefault"`
+		Remark               string `json:"remark"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		dto.Fail(c, 400, "参数错误")
 		return
 	}
-	perms := model.AppPermsJSON(in.AppPerms)
 	if in.ID == 0 {
 		g := model.UserGroup{Name: in.Name, QuotaMB: in.QuotaMB, AllowShare: in.AllowShare,
 			AllowWebdav: in.AllowWebdav, AllowArchive: in.AllowArchive, AllowOffline: in.AllowOffline,
 			ShareAllowDownload: in.ShareAllowDownload, ReadOnly: in.ReadOnly, DownloadSpeedKB: in.DownloadSpeedKB,
 			RecycleRetentionDays: in.RecycleRetentionDays, KeepVersions: in.KeepVersions,
-			VersionRetentionDays: in.VersionRetentionDays, AllowedPolicyIDs: in.AllowedPolicyIDs,
-			AppPerms: perms, IsDefault: in.IsDefault, Remark: in.Remark}
+			VersionRetentionDays: in.VersionRetentionDays, IsDefault: in.IsDefault, Remark: in.Remark}
 		if err := model.DB.Create(&g).Error; err != nil {
 			dto.Fail(c, 400, "名称重复或参数错误")
 			return
 		}
+		// 新用户组默认没有任何存储/应用权限，必须管理员在权限矩阵显式勾选。
+		model.BumpAccessVersion()
 		middleware.Audit(c, "admin", "保存用户组 "+in.Name)
 		middleware.InvalidateGroupCache()
-		dto.OK(c, groupOut{UserGroup: g, AppPerms: model.ParseAppPerms(perms)})
+		dto.OK(c, wrapGroupOut(g))
 		return
 	}
 	if err := model.DB.Model(&model.UserGroup{}).Where("id = ?", in.ID).Updates(map[string]interface{}{
@@ -274,20 +287,19 @@ func (h *AdminHandler) GroupSave(c *gin.Context) {
 		"share_allow_download": in.ShareAllowDownload, "read_only": in.ReadOnly, "download_speed_kb": in.DownloadSpeedKB,
 		"recycle_retention_days": in.RecycleRetentionDays,
 		"keep_versions":          in.KeepVersions, "version_retention_days": in.VersionRetentionDays,
-		"allowed_policy_ids": in.AllowedPolicyIDs, "app_perms": perms,
 		"is_default": in.IsDefault, "remark": in.Remark,
 	}).Error; err != nil {
-		// 真实错误进日志（远端 DB 抖动/唯一索引冲突等），接口仍返回通用文案
 		log.Printf("[CloudPan] 保存用户组 %s(id=%d) 失败: %v", in.Name, in.ID, err)
 		dto.Fail(c, 400, "保存失败")
 		return
 	}
-	model.InvalidateAppPermCache(in.ID)
+	model.BumpGroupUsersPermVersion(in.ID)
+	model.BumpAccessVersion()
 	middleware.InvalidateGroupCache()
 	middleware.Audit(c, "admin", "保存用户组 "+in.Name)
 	var g model.UserGroup
 	model.DB.First(&g, in.ID)
-	dto.OK(c, groupOut{UserGroup: g, AppPerms: model.ParseAppPerms(g.AppPerms)})
+	dto.OK(c, wrapGroupOut(g))
 }
 
 func (h *AdminHandler) GroupDelete(c *gin.Context) {
@@ -300,7 +312,9 @@ func (h *AdminHandler) GroupDelete(c *gin.Context) {
 	var gid uint
 	_, _ = fmt.Sscanf(c.Param("id"), "%d", &gid)
 	model.DB.Delete(&model.UserGroup{}, c.Param("id"))
-	model.InvalidateAppPermCache(gid)
+	model.DB.Where("group_id = ?", gid).Delete(&model.GroupAppAccess{})
+	model.DB.Where("group_id = ?", gid).Delete(&model.GroupPolicyAccess{})
+	model.BumpAccessVersion()
 	middleware.InvalidateGroupCache()
 	dto.OK(c, nil)
 }

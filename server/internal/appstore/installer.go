@@ -483,3 +483,11 @@ func (s *Service) ResolveSession(token string) (*model.AppSession, error) {
 	}
 	return &sess, nil
 }
+
+// DefaultGetInstalled 供权限接口校验应用是否存在（避免 handler 直接判空 appstore.Default）。
+func DefaultGetInstalled(id string) (*InstalledView, error) {
+	if Default == nil {
+		return nil, fmt.Errorf("appstore not initialized")
+	}
+	return Default.GetInstalled(id)
+}

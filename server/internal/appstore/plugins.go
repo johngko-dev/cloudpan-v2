@@ -391,19 +391,7 @@ func (s *Service) PluginReady(id string) bool {
 }
 
 // PluginFeatureReady 把历史功能 key 映射到对应插件；核心不再维护第二套插件功能开关。
-var featureToPlugin = map[string]string{
-	"office": "officeeditor", "whiteboard": "whiteboard", "mindmap": "mindmap", "flowchart": "flowchart",
-	"image_editor": "imageeditor", "cad_viewer": "cadviewer", "svg_editor": "svgeditor",
-	"code_editor": "codeeditor", "pdf_reader": "pdfreader", "pdf_toolbox": "pdfbox", "archive_view": "archiveviewer",
-	"epub_reader": "epubreader", "eml_viewer": "emlviewer", "music_player": "musicplayer", "picasa": "picasa",
-	"speedtest": "speedtest", "storage_analysis": "storage_analysis", "wallpapers": "wallpapers",
-	"browser": "browser", "terminal": "terminal",
-}
-
-func FeaturePluginID(feature string) (string, bool) {
-	id, ok := featureToPlugin[feature]
-	return id, ok
-}
+func FeaturePluginID(feature string) (string, bool) { return model.LegacyPluginID(feature) }
 
 // ---- 配置加密存储（AES-256-GCM，密钥在 DataDir 私有文件中） ----
 func (s *Service) configKey() ([]byte, error) {

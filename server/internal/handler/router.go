@@ -116,6 +116,9 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ug.POST("/me/s3/delete", middleware.AppGate("s3"), site.S3Delete)
 
 		ug.GET("/policies", site.Policies)
+		// 统一有效权限：桌面/手机/应用中心/文件关联/插件显隐共用；后端各入口仍独立强校验。
+		ug.GET("/access/me", site.AccessMe)
+		ug.POST("/me/apps/deny", site.SetMyAppDenied)
 
 		ug.GET("/fs/list", site.List)
 		ug.POST("/fs/mkdir", site.Mkdir)
@@ -377,6 +380,11 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ag.DELETE("/users/:id", ad.UserDelete)
 
 		ag.GET("/groups", ad.GroupList)
+		// 统一权限矩阵（存储策略 + 核心功能 + 应用中心插件 + 用户组/用户例外）
+		ag.GET("/access/matrix", ad.AccessMatrix)
+		ag.PUT("/groups/:id/access", ad.GroupAccessSave)
+		ag.PUT("/users/:id/access", ad.UserAccessSave)
+		ag.GET("/users/:id/access", ad.UserAccessDetail)
 		ag.POST("/groups", ad.GroupSave)
 		ag.PUT("/groups/:id", ad.GroupSave)
 		ag.DELETE("/groups/:id", ad.GroupDelete)

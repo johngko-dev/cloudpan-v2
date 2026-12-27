@@ -6,6 +6,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"cloudpan/internal/apps"
+	"cloudpan/internal/appstore"
+	"cloudpan/internal/authz"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
@@ -32,12 +34,15 @@ func (h *SiteHandler) AppList(c *gin.Context) {
 	u := middleware.UserOrNil(c)
 	out := make([]appOut, 0, len(apps.Manifest))
 	for _, def := range apps.Manifest {
+		if _, mapped := appstore.FeaturePluginID(def.Key); mapped {
+			continue // 已迁入应用中心的插件不再作为核心功能重复返回；其权限在用户组的应用中心插件里管理
+		}
 		on := def.DefaultEnabled
 		if v, ok := st[def.Key]; ok {
 			on = v
 		}
 		out = append(out, appOut{Key: def.Key, Name: def.Name, Icon: def.Icon, Desc: def.Desc, Version: def.Version,
-			Enabled: on, Allowed: model.AppAllowed(def.Key, u)})
+			Enabled: on, Allowed: authz.CanLegacyFeature(u, def.Key)})
 	}
 	dto.OK(c, out)
 }
@@ -56,10 +61,15 @@ func (h *AdminHandler) AppToggle(c *gin.Context) {
 		dto.Fail(c, 404, "功能不存在")
 		return
 	}
+	if pid, mapped := appstore.FeaturePluginID(key); mapped {
+		dto.Fail(c, 400, "该功能已迁移为应用中心插件（"+pid+"），请在应用中心启停并在用户组权限中授权")
+		return
+	}
 	if err := model.SetAppEnabled(key, in.Enabled); err != nil {
 		dto.Fail(c, 500, err.Error())
 		return
 	}
+	model.BumpAccessVersion()
 	middleware.Audit(c, "app_toggle", fmt.Sprintf("%s:%v", key, in.Enabled))
 	dto.OK(c, gin.H{"key": key, "enabled": in.Enabled})
 }

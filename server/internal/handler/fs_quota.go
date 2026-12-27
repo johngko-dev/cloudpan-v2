@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"cloudpan/internal/authz"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/fscore"
 	"cloudpan/internal/middleware"
@@ -134,19 +135,8 @@ func ctxOf(c *gin.Context) ctx3 {
 // 用户维度隔离（全站共享命名空间），绝不能对匿名访客开放，否则可枚举/下载/改写
 // 所有用户存放在云盘上的内容。绕过 fscore.Resolve 直接按 ID 取策略的端点必须走这里。
 func policyUsable(u *model.User, g *model.UserGroup, p *model.Policy) bool {
-	if u == nil || p == nil {
-		return false
-	}
-	if u.Role == "admin" {
-		return true
-	}
-	if g == nil || !g.CanUsePolicy(p.ID) {
-		return false
-	}
-	if model.IsGuestUser(u) && p.Type != "local" {
-		return false
-	}
-	return true
+	_ = g
+	return authz.CanUsePolicy(u, p)
 }
 
 // userOfID 按 ID 加载用户（后台任务/分享等无请求上下文的场景定位数据属主）

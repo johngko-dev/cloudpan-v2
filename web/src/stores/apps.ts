@@ -69,7 +69,7 @@ function packageToDef(p: InstalledPackage): AppDef {
     id: m.id, name: m.name || m.id, icon: m.iconKey || m.id,
     w: w.width || 900, h: w.height || 600,
     desktop: !!w.desktop, pinned: !!w.pinned,
-    feature: m.featureKey || undefined,
+    feature: undefined, // 应用中心插件授权统一按 appId（allowedApps）判定，不再使用旧 feature 键
     multi: !!w.multi, heavy: !!w.heavy, unmountOnMinimize: !!w.unmountOnMinimize,
     version: p.version || m.version, summary: m.summary, package: true, privileged: !!p.privileged,
     devices: Array.isArray(m.devices) && m.devices.length ? m.devices : ['desktop'],
@@ -102,7 +102,7 @@ export function visibleApps(device: 'desktop' | 'mobile' = 'desktop') {
   if (!isAdmin) {
     list = list.filter(a =>
       (!a.adminOnly) &&
-      (!a.feature || apps.isAvailable(a.feature))
+      (a.package ? apps.canUsePackage(a.id) : (!a.feature || apps.isAvailable(a.feature)))
     )
   }
   if (device === 'mobile') {
@@ -185,7 +185,7 @@ export function useDesktopIcons(base: DesktopAppIcon[]): DesktopIconsApi {
   // allowed 随 /apps 加载到位后补同步（权限变更导致的应用显隐）；
   // loaded 翻转（未决→已决）保证 /apps 返回的瞬间图标按真实权限收敛；
   // iconOrder 与 installed 同批 KV 到位，翻转后再重排一次即得用户顺序
-  watch([() => apps.loaded, () => apps.installed, () => apps.enabled, () => apps.allowed, () => session.user?.role, () => apps.iconOrder, () => apps.shortcuts, () => apps.iconSort], sync)
+  watch([() => apps.loaded, () => apps.installed, () => apps.enabled, () => apps.allowed, () => apps.allowedApps.join(","), () => session.user?.role, () => apps.iconOrder, () => apps.shortcuts, () => apps.iconSort], sync)
   return {
     icons,
     dragStart(ic, e) {

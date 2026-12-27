@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 
+	"cloudpan/internal/authz"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/model"
 	"cloudpan/internal/oplog"
@@ -194,6 +195,13 @@ func resolveAppSession(token string) (*model.AppSession, *model.User, bool) {
 	}
 	var inst model.AppInstallation
 	if model.DB.Where("app_id = ? AND enabled = ?", sess.AppID, true).First(&inst).Error != nil {
+		return nil, nil, false
+	}
+	if inst.Version != sess.Version {
+		return nil, nil, false
+	}
+	// 权限/会话即时失效：每次使用插件会话都重新按统一权限判定，不再只校验签发那一刻。
+	if !authz.CanUseApp(&u, sess.AppID) {
 		return nil, nil, false
 	}
 	return &sess, &u, true

@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"cloudpan/internal/appstore"
+	"cloudpan/internal/authz"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
@@ -29,16 +30,7 @@ func appStoreAvailable(c *gin.Context) bool {
 }
 
 func manifestAllowed(u *model.User, m appstore.Manifest) bool {
-	if u == nil {
-		return false
-	}
-	if u.Role == "admin" {
-		return true
-	}
-	if m.FeatureKey == "" {
-		return true
-	}
-	return model.AppAllowed(m.FeatureKey, u)
+	return authz.CanUseApp(u, m.ID)
 }
 
 // AppStoreApps GET /api/appstore/apps —— 当前用户可用的已安装应用（动态注册表数据源）。
@@ -93,10 +85,15 @@ func (h *SiteHandler) MobileAppStoreCatalog(c *gin.Context) {
 		byID[it.AppID] = it
 	}
 	u := middleware.UserOrNil(c)
+	isAdmin := u != nil && u.Role == "admin"
 	out := make([]gin.H, 0, len(cat.Apps))
 	for _, e := range cat.Apps {
 		m := e.Manifest()
 		if !m.SupportsDevice("mobile") || !m.MobilePortrait || strings.TrimSpace(m.MobileEntry) == "" {
+			continue
+		}
+		// 普通用户手机应用中心只返回已安装、已就绪且被授权的竖屏插件，不泄露未授权应用清单。
+		if !isAdmin && !authz.CanUseApp(u, e.ID) {
 			continue
 		}
 		row := gin.H{"entry": e, "installed": false, "installedVersion": "", "enabled": false, "status": appstore.PluginNotInstalled, "statusMessage": "", "updateAvailable": false, "installedVersions": []string{}}
@@ -114,7 +111,7 @@ func (h *SiteHandler) MobileAppStoreCatalog(c *gin.Context) {
 	}
 	dto.OK(c, gin.H{
 		"url": appstore.Default.StoreURL, "fromCache": fromCache, "generatedAt": cat.GeneratedAt,
-		"apps": out, "canInstall": u != nil && u.Role == "admin",
+		"apps": out, "canInstall": isAdmin,
 	})
 }
 
@@ -240,6 +237,17 @@ func (h *SiteHandler) AppStoreContent(c *gin.Context) {
 		c.String(http.StatusConflict, "插件尚未就绪")
 		return
 	}
+	// 权限即时生效：管理员收回组授权/个人禁用/插件停用后，旧 sid 资源与接口请求立即被拒绝。
+	var su model.User
+	if model.DB.First(&su, sess.UserID).Error != nil || su.Disabled || !authz.CanUseApp(&su, sess.AppID) {
+		c.String(http.StatusForbidden, "当前账号无权使用此应用或权限已变更")
+		return
+	}
+	var curInst model.AppInstallation
+	if model.DB.Where("app_id = ? AND enabled = ?", sess.AppID, true).First(&curInst).Error != nil || curInst.Version != sess.Version {
+		c.String(http.StatusConflict, "应用版本已变更或已停用，请重新打开")
+		return
+	}
 	// 官方签名的特权 Office 插件需要真实同源 origin（docsapi 子资源 CORS），
 	// 不能带 opaque-origin 的 CSP sandbox；其余插件由全局中间件强制严格沙箱。
 	if sess.AppID == "officeeditor" {
@@ -356,6 +364,7 @@ func (h *AdminHandler) AppStoreInstall(c *gin.Context) {
 		dto.Fail(c, 502, err.Error())
 		return
 	}
+	model.BumpAccessVersion()
 	middleware.Audit(c, "appstore_install", fmt.Sprintf("%s@%s", v.AppID, v.Version))
 	dto.OK(c, v)
 }
@@ -378,6 +387,7 @@ func (h *AdminHandler) AppStoreRollback(c *gin.Context) {
 		dto.Fail(c, 400, err.Error())
 		return
 	}
+	model.BumpAccessVersion()
 	middleware.Audit(c, "appstore_rollback", fmt.Sprintf("%s@%s", v.AppID, v.Version))
 	dto.OK(c, v)
 }
@@ -399,6 +409,7 @@ func (h *AdminHandler) AppStoreToggle(c *gin.Context) {
 		dto.Fail(c, 404, "应用未安装")
 		return
 	}
+	model.BumpAccessVersion()
 	middleware.Audit(c, "appstore_toggle", fmt.Sprintf("%s:%v", in.ID, in.Enabled))
 	dto.OK(c, gin.H{"appId": in.ID, "enabled": in.Enabled})
 }
@@ -413,6 +424,7 @@ func (h *AdminHandler) AppStoreUninstall(c *gin.Context) {
 		dto.Fail(c, 404, "应用未安装")
 		return
 	}
+	model.BumpAccessVersion()
 	middleware.Audit(c, "appstore_uninstall", id)
 	dto.OK(c, gin.H{"appId": id, "uninstalled": true})
 }

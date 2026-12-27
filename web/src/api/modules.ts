@@ -343,6 +343,28 @@ export const shareApi = {
 
 // 系统功能（应用中心）
 export interface SysApp { key: string; name: string; icon: string; desc: string; version: string; enabled: boolean; allowed: boolean }
+
+// 统一权限（v2.6.7）：桌面/手机/应用中心与后端共用同一判定结果
+export interface AccessMe { coreFeatures: string[]; allowedApps: string[]; allowedPolicies: number[]; permVersion: string; isAdmin: boolean }
+export interface AccessCoreItem { key: string; name: string; icon: string; desc: string; version: string; enabled: boolean }
+export interface AccessPluginItem {
+  appId: string; name: string; summary?: string; icon?: string; iconUrl?: string; version: string;
+  installed: boolean; installedVersion: string; enabled: boolean; status: string; statusMessage?: string;
+  ready: boolean; permissions?: string[]; featureKey?: string; devices?: string[]; mobilePortrait?: boolean
+}
+export interface AccessPolicyItem { id: number; name: string; letter: string; type: string; status: string; readOnly: boolean; isolated: boolean }
+export interface AccessGroupItem { id: number; name: string; isDefault: boolean; remark?: string; core: string[]; plugins: string[]; policyIds: number[] }
+export interface AccessUserDetail {
+  userId: number; username: string; groupId: number; role: string;
+  groupCore: string[]; groupApps: string[]; groupPolicyIds: number[];
+  denies: string[]; grants: string[]; effective: AccessMe
+}
+export interface AccessMatrix { core: AccessCoreItem[]; plugins: AccessPluginItem[]; policies: AccessPolicyItem[]; groups: AccessGroupItem[]; users: AccessUserDetail[] }
+export const accessApi = {
+  me: () => get<AccessMe>('/access/me'),
+  setDenied: (appId: string, denied: boolean) => post<AccessMe>('/me/apps/deny', { appId, denied })
+}
+
 export const appsApi = {
   list: () => get<SysApp[]>('/apps')
 }
@@ -545,6 +567,10 @@ export const adminApi = {
   userShares: (page = 1, size = 100, keyword = '') => get<PageOut<AdminUserShare>>(`/admin/usershares?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}`),
   userShareDelete: (id: number) => del(`/admin/usershares/${id}`),
   appToggle: (key: string, enabled: boolean) => post(`/admin/apps/${key}/toggle`, { enabled }),
+  accessMatrix: () => get<AccessMatrix>('/admin/access/matrix'),
+  groupAccessSave: (id: number, d: { core: string[]; plugins: string[]; policyIds: number[] }) => put(`/admin/groups/${id}/access`, d),
+  userAccessSave: (id: number, d: { grants: string[]; denies: string[] }) => put<AccessUserDetail>(`/admin/users/${id}/access`, d),
+  userAccessDetail: (id: number) => get<AccessUserDetail>(`/admin/users/${id}/access`),
   // 系统更新
   updateCheck: () => get<UpdateCheck>('/admin/update/check'),
   updateStart: (version?: string) => post<{ started: boolean; target: string; mode: string }>('/admin/update/start', version ? { version } : {}),

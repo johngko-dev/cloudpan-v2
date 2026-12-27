@@ -10,8 +10,9 @@
 </template>
 
 <script setup lang="ts">
-import { watch } from 'vue'
+import { watch, onMounted, onBeforeUnmount } from 'vue'
 import { useSession } from './stores/session'
+import { useAppState } from './stores/appstate'
 import { ensureBootData } from './stores/boot'
 import FilePickerHost from './webapp/FilePickerHost.vue'
 import LocalComputeDialog from './webapp/LocalComputeDialog.vue'
@@ -22,6 +23,13 @@ import FileOpsDialog from './shell/FileOpsDialog.vue'
 // 而 /apps 的 allowed 与当前用户相关——身份确定后必须重新拉取，
 // 否则无权限的功能（如被用户组禁用的终端）入口不会隐藏
 const session = useSession()
+const appstate = useAppState()
+let accessTimer: number | undefined
+onMounted(() => {
+  // 权限/插件启停即时生效：每 12 秒轻量检查 permVersion，变更时重拉权限与插件清单
+  accessTimer = window.setInterval(() => { if (session.user) appstate.refreshIfChanged() }, 12000)
+})
+onBeforeUnmount(() => { if (accessTimer) clearInterval(accessTimer) })
 watch(() => session.user ? `${session.user.id}:${session.user.role}` : '', (id) => {
   // 身份确定/切换后补拉功能清单：ensureBootData 内部按 loadedFor 身份戳判断，
   // 同一身份幂等跳过、跨身份重拉（去重并发），不再裸调 apps.load() 造成重复请求

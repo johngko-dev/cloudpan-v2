@@ -18,6 +18,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"cloudpan/internal/authz"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/fscore"
 	"cloudpan/internal/middleware"
@@ -55,7 +56,7 @@ func InitTaskPool(svc *fscore.Service, btDir string) {
 // 假死会话占的是 2×文件大小的临时盘）+ 孤儿分片/回收站超期项（每 6 小时，重盘扫描）
 func (p *TaskPool) sweepLoop() {
 	startWebhookWorker() // B16：与清扫同生命周期拉起投递 worker
-	p.reconcileQuotas() // 启动即对账（先于各类清扫，避免与其配额扣减交叉竞争）
+	p.reconcileQuotas()  // 启动即对账（先于各类清扫，避免与其配额扣减交叉竞争）
 	p.sweepUploads()
 	fscore.PruneAll()
 	p.sweepRecycle()
@@ -174,7 +175,9 @@ func walkUsageBytes(root string) int64 {
 
 // sweepGuestWorkspace 游客临时工作区 24 小时 TTL 清理（游客定位见 middleware.GuestReadOnly）：
 // ① 游客自己本地盘：mtime 超过 24h 的文件物理删除（含 .versions 版本目录），
-//   空目录自底向上删除，秒传副本账本与配额同步对账
+//
+//	空目录自底向上删除，秒传副本账本与配额同步对账
+//
 // ② 游客回收站项：全部永久物理删除（临时空间无回收站保留）
 // ③ 游客 FileVersion 账本行、超 24h 的离线/BT 任务行：清除
 func (p *TaskPool) sweepGuestWorkspace() {
@@ -896,7 +899,7 @@ func (h *OfflineHandler) Create(c *gin.Context) {
 	if kind == "bt" {
 		// BT/磁力要求「BT/磁力」功能独立开启（offline_http 只覆盖 HTTP 直链，
 		// 避免仅有直链权限的用户借磁力链走 P2P 下载通道）
-		if !model.AppAllowed("bt", x.user) {
+		if !authz.CanUseCore(x.user, "bt") {
 			dto.Fail(c, 403, "BT/磁力功能未启用")
 			return
 		}
@@ -956,4 +959,3 @@ func parseUintParam(c *gin.Context, key string) uint {
 	fmt.Sscanf(c.Param(key), "%d", &v)
 	return uint(v)
 }
-

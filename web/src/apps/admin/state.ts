@@ -10,7 +10,8 @@ import { useUiDialog, useToast } from '../../stores/dialog'
 import {
   adminApi, appsApi,
   type AdminUser, type AdminPolicyRow, type AdminShare, type AdminUserShare,
-  type UserGroup, type SysApp, type TaskItem, type AuditItem, type AdminActivity
+  type UserGroup, type SysApp, type TaskItem, type AuditItem, type AdminActivity,
+  type AccessMatrix, type AccessUserDetail
 } from '../../api/modules'
 // qrcode 无内置类型；其 @types/qrcode 依赖 @types/node 会污染浏览器端全局类型（setTimeout 等），
 // 因此不安装类型包，仅在此局部忽略缺声明报错
@@ -95,7 +96,13 @@ export function onSecretInput(key: string) {
   if (settings.value[key]) settingsSecretClear.value = { ...settingsSecretClear.value, [key]: false }
 }
 // 系统功能清单（应用权限 UI 数据源）
+
 export const appDefs = ref<SysApp[]>([])
+// v2.6.7 统一权限矩阵：核心功能 + 应用中心插件 + 存储策略 + 用户组/用户有效权限
+export const accessMatrix = ref<AccessMatrix>({ core: [], plugins: [], policies: [], groups: [], users: [] })
+export async function loadAccessMatrix() {
+  try { accessMatrix.value = await adminApi.accessMatrix() } catch { /* 旧后端/网络异常时保留空矩阵，权限 UI 不会回落为默认全选 */ }
+}
 
 // ---- 系统资源监控（3s 轮询，仅仪表盘页激活时）----
 export const sys = ref<any>(null)
@@ -220,47 +227,45 @@ export async function saveQuota() {
   const mb = quotaModeToMB(quotaMode.value, quotaCustom.value)
   try { await adminApi.userUpdate(u.id, { quotaMB: mb }); quotaShow.value = false; toast.success('配额已更新'); await loadAll() } catch (e: any) { toast.error(e.message) }
 }
-// 用户个人应用权限（三态：键缺失=继承用户组 / true=允许 / false=禁止）
+// 用户个人例外：继承用户组 / 管理员单独允许 / 个人禁用（同一应用不可同时允许与禁用）
 export const permShow = ref(false)
 export const permUser = ref<AdminUser | null>(null)
-export const permForm = ref<Record<string, boolean>>({})
+export const permDetail = ref<AccessUserDetail | null>(null)
+export const permGrants = ref<string[]>([])
+export const permDenies = ref<string[]>([])
+export const permTab = ref<'core' | 'plugin'>('core')
 export function openPerms(u: AdminUser) {
   permUser.value = u
-  permForm.value = { ...(u.appPerms || {}) }
+  permDetail.value = accessMatrix.value.users.find(x => x.userId === u.id) || null
+  permGrants.value = [...(permDetail.value?.grants || [])]
+  permDenies.value = [...(permDetail.value?.denies || [])]
+  permTab.value = 'core'
   permShow.value = true
+  // 打开时拉取最新来源与有效权限
+  adminApi.userAccessDetail(u.id).then(d => { permDetail.value = d }).catch(() => {})
 }
-export function setPerm(key: string, mode: 'inherit' | 'allow' | 'deny') {
-  if (mode === 'inherit') delete permForm.value[key]
-  else permForm.value[key] = mode === 'allow'
+export function permMode(aid: string): 'inherit' | 'allow' | 'deny' {
+  if (permDenies.value.includes(aid)) return 'deny'
+  if (permGrants.value.includes(aid)) return 'allow'
+  return 'inherit'
 }
-export function setGroupPerm(key: string, mode: 'inherit' | 'allow' | 'deny') {
-  if (!editGroup.value.appPerms) editGroup.value.appPerms = {}
-  if (mode === 'inherit') delete editGroup.value.appPerms[key]
-  else editGroup.value.appPerms[key] = mode === 'allow'
+export function setPerm(aid: string, mode: 'inherit' | 'allow' | 'deny') {
+  permGrants.value = permGrants.value.filter(x => x !== aid)
+  permDenies.value = permDenies.value.filter(x => x !== aid)
+  if (mode === 'allow') permGrants.value = [...permGrants.value, aid]
+  if (mode === 'deny') permDenies.value = [...permDenies.value, aid]
 }
 export const savingPerms = ref(false)
 export async function savePerms() {
   const u = permUser.value
-  if (!u) return
-  if (savingPerms.value) return
+  if (!u || savingPerms.value) return
   savingPerms.value = true
-  try { await adminApi.userUpdate(u.id, { appPerms: permForm.value }); permShow.value = false; toast.success('权限已更新'); await loadAll() } catch (e: any) { toast.error(e.message) } finally { savingPerms.value = false }
-}
-
-// ---- 用户组对话框 ----
-export const groupShow = ref(false)
-export const editGroup = ref<any>({})
-export const emptyGroup = { name: '', quotaMB: 10240, allowShare: true, allowWebdav: true, allowArchive: true, allowOffline: false, shareAllowDownload: true, readOnly: false, downloadSpeedKB: 0, recycleRetentionDays: 0, keepVersions: 10, versionRetentionDays: 0, allowedPolicyIds: '', appPerms: {}, remark: '' }
-export const savingGroup = ref(false)
-export async function saveGroup() {
-  if (savingGroup.value) return // 保存中防重：远端 DB 慢响应时连点会打出多个重复写请求
-  savingGroup.value = true
   try {
-    await adminApi.groupSave({ ...editGroup.value, allowedPolicyIds: editGroup.value.allowedPolicyIds || '' })
-    groupShow.value = false
-    toast.success('已保存')
-    loadAll()
-  } catch (e: any) { toast.error(e.message) } finally { savingGroup.value = false }
+    await adminApi.userAccessSave(u.id, { grants: permGrants.value, denies: permDenies.value })
+    permShow.value = false
+    toast.success('权限已更新并立即生效')
+    await loadAll()
+  } catch (e: any) { toast.error(e.message) } finally { savingPerms.value = false }
 }
 
 // ---- 存储策略对话框 ----
@@ -363,29 +368,79 @@ export async function delUser(u: AdminUser) {
   try { await adminApi.userDelete(u.id); loadAll() } catch (e: any) { toast.error(e.message) }
 }
 
+
+// ---- 用户组对话框（基础信息 + 显式权限矩阵；默认全部不授权）----
+export const groupShow = ref(false)
+export const editGroup = ref<any>({})
+export const groupTab = ref<'basic' | 'access'>('basic')
+export const emptyGroup = { name: '', quotaMB: 10240, allowShare: true, allowWebdav: true, allowArchive: true, allowOffline: false, shareAllowDownload: true, readOnly: false, downloadSpeedKB: 0, recycleRetentionDays: 0, keepVersions: 10, versionRetentionDays: 0, isDefault: false, remark: '', core: [], plugins: [], policyIds: [] }
+export const savingGroup = ref(false)
+export async function saveGroup() {
+  if (savingGroup.value) return
+  savingGroup.value = true
+  try {
+    const payload = { ...editGroup.value }
+    const saved: any = await adminApi.groupSave(payload)
+    const gid = saved?.id || payload.id
+    if (gid) {
+      await adminApi.groupAccessSave(gid, {
+        core: [...(editGroup.value.core || [])],
+        plugins: [...(editGroup.value.plugins || [])],
+        policyIds: [...(editGroup.value.policyIds || [])].map(Number)
+      })
+    }
+    groupShow.value = false
+    toast.success('已保存，权限立即生效')
+    await loadAll()
+  } catch (e: any) { toast.error(e.message) } finally { savingGroup.value = false }
+}
+
 // ---- 用户组 ----
 export function openNewUser() {
   const defaultGid = groups.value.find(g => g.isDefault)?.id || groups.value[0]?.id || 0
   userForm.value = { ...emptyUser, groupId: defaultGid }
   userShow.value = true
 }
-export function openNewGroup() { editGroup.value = { ...emptyGroup }; groupShow.value = true }
-// 编辑用深拷贝：否则 appPerms 三态开关会直接改到列表数据上
-export function openEditGroup(g: UserGroup) { editGroup.value = JSON.parse(JSON.stringify(g)); groupShow.value = true }
-
-export function groupPolicyIds(g: any): number[] {
-  try {
-    const raw = g?.allowedPolicyIds
-    if (!raw) return []
-    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw
-    return Array.isArray(arr) ? arr.map(Number).filter((n: number) => n > 0) : []
-  } catch { return [] }
+export function openNewGroup() {
+  editGroup.value = JSON.parse(JSON.stringify({ ...emptyGroup, core: [], plugins: [], policyIds: [] }))
+  groupTab.value = 'basic'
+  groupShow.value = true
+}
+// 编辑用深拷贝：权限勾选直接改副本，保存前不影响列表与用户有效权限
+export function openEditGroup(g: UserGroup) {
+  const mg = accessMatrix.value.groups.find(x => x.id === g.id)
+  editGroup.value = JSON.parse(JSON.stringify({
+    ...g,
+    core: mg?.core ? [...mg.core] : [],
+    plugins: mg?.plugins ? [...mg.plugins] : [],
+    policyIds: mg?.policyIds ? [...mg.policyIds] : []
+  }))
+  groupTab.value = 'basic'
+  groupShow.value = true
+}
+export function toggleGroupCore(key: string, checked: boolean) {
+  const cur = new Set<string>(editGroup.value.core || [])
+  if (checked) cur.add(key); else cur.delete(key)
+  editGroup.value.core = [...cur]
+}
+export function toggleGroupPlugin(id: string, checked: boolean) {
+  const cur = new Set<string>(editGroup.value.plugins || [])
+  if (checked) cur.add(id); else cur.delete(id)
+  editGroup.value.plugins = [...cur]
 }
 export function toggleGroupPolicy(pid: number, checked: boolean) {
-  const cur = new Set(groupPolicyIds(editGroup.value))
+  const cur = new Set<number>((editGroup.value.policyIds || []).map(Number))
   if (checked) cur.add(pid); else cur.delete(pid)
-  const ids = [...cur].sort((a, b) => a - b)
-  editGroup.value.allowedPolicyIds = ids.length ? JSON.stringify(ids) : ''
+  editGroup.value.policyIds = [...cur].sort((a, b) => a - b)
+}
+export function bulkGroupAccess(kind: 'core' | 'plugin' | 'policy', action: 'all' | 'none') {
+  if (kind === 'core') {
+    editGroup.value.core = action === 'all' ? accessMatrix.value.core.filter(x => x.enabled).map(x => x.key) : []
+  } else if (kind === 'plugin') {
+    editGroup.value.plugins = action === 'all' ? accessMatrix.value.plugins.filter(x => x.installed).map(x => x.appId) : []
+  } else {
+    editGroup.value.policyIds = action === 'all' ? accessMatrix.value.policies.filter(x => x.status !== 'disabled').map(x => x.id) : []
+  }
 }
 export async function delGroup(g: UserGroup) {
   if (!(await uiDlg.confirm('删除用户组', `删除用户组 ${g.name}？`, { danger: true, okText: '删除' }))) return

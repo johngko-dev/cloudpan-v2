@@ -37,9 +37,9 @@ type User struct {
 	Disabled           bool   `gorm:"default:false" json:"disabled"`
 	// 个人配额覆盖（MB）：<0 = 跟随所在用户组；0 = 不限量；>0 = 该用户专属上限
 	QuotaMB int64 `gorm:"default:-1" json:"quotaMB"`
-	// 个人应用权限覆盖：JSON {"<appKey>":true|false}，仅存显式设置项，优先于用户组（见 appperm.go）
-	AppPerms  string `gorm:"size:512;default:''" json:"appPerms"`
-	UsedBytes int64  `gorm:"default:0" json:"usedBytes"`
+	// 权限版本：用户组/个人权限/管理员单独授权变化时递增，用于前端刷新与旧插件会话即时失效。
+	PermVersion uint  `gorm:"default:0" json:"-"`
+	UsedBytes   int64 `gorm:"default:0" json:"usedBytes"`
 	// 令牌版本：改密/重置密码时自增，使该用户旧 JWT 立即失效（旧令牌内嵌旧版本号，中间件比对拒绝）
 	TokenVer uint `gorm:"default:0" json:"-"`
 	// A3 两步验证：TOTPSeed 存密封后的完整 otpauth:// URI（enc:v1: 前缀，密钥同站点敏感设置）；
@@ -69,36 +69,14 @@ type UserGroup struct {
 	AllowOffline       bool   `gorm:"default:false" json:"allowOffline"`
 	ShareAllowDownload bool   `gorm:"default:true" json:"shareAllowDownload"`
 	// ReadOnly 只读用户组：成员仅可查看/下载自己的盘，不能新建/上传/移动/删除（管理员豁免；不影响他人显式授予的可写共享）
-	ReadOnly             bool   `gorm:"default:false" json:"readOnly"`
-	DownloadSpeedKB      int64  `gorm:"default:0" json:"downloadSpeedKB"`            // 0 = 不限速
-	RecycleRetentionDays int    `gorm:"default:0" json:"recycleRetentionDays"`       // 回收站保留天数，0 = 永久
-	KeepVersions         int    `gorm:"default:10" json:"keepVersions"`              // 每个文件保留的历史版本数，-1 = 不限
-	VersionRetentionDays int    `gorm:"default:0" json:"versionRetentionDays"`       // 版本保留天数，0 = 永久
-	AllowedPolicyIDs     string `gorm:"size:512;default:''" json:"allowedPolicyIds"` // JSON 数组，空 = 全部
-	// 应用级权限：JSON {"<appKey>":true|false}，仅存显式设置项；缺省 = 允许（见 appperm.go）
-	AppPerms  string    `gorm:"size:512;default:''" json:"appPerms"`
-	IsDefault bool      `gorm:"default:false" json:"isDefault"`
-	Remark    string    `gorm:"size:255" json:"remark"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
-func (g *UserGroup) PolicyIDList() []uint {
-	var ids []uint
-	_ = json.Unmarshal([]byte(g.AllowedPolicyIDs), &ids)
-	return ids
-}
-
-func (g *UserGroup) CanUsePolicy(pid uint) bool {
-	ids := g.PolicyIDList()
-	if len(ids) == 0 {
-		return true
-	}
-	for _, id := range ids {
-		if id == pid {
-			return true
-		}
-	}
-	return false
+	ReadOnly             bool      `gorm:"default:false" json:"readOnly"`
+	DownloadSpeedKB      int64     `gorm:"default:0" json:"downloadSpeedKB"`      // 0 = 不限速
+	RecycleRetentionDays int       `gorm:"default:0" json:"recycleRetentionDays"` // 回收站保留天数，0 = 永久
+	KeepVersions         int       `gorm:"default:10" json:"keepVersions"`        // 每个文件保留的历史版本数，-1 = 不限
+	VersionRetentionDays int       `gorm:"default:0" json:"versionRetentionDays"` // 版本保留天数，0 = 永久
+	IsDefault            bool      `gorm:"default:false" json:"isDefault"`
+	Remark               string    `gorm:"size:255" json:"remark"`
+	CreatedAt            time.Time `json:"createdAt"`
 }
 
 // ---- 存储策略（借鉴 Cloudreve：固定列 + Options 包） ----
@@ -625,7 +603,7 @@ func InitDB(dataDir string) {
 	if err := DB.AutoMigrate(&User{}, &UserGroup{}, &Policy{}, &FileHash{}, &FileHashCopy{}, &UploadSession{}, &Share{}, &RecycleItem{}, &UserStar{}, &UserShare{}, &FileVersion{}, &Task{}, &UpdateLog{}, &Notification{}, &UserSetting{}, &SiteSetting{}, &AuditLog{}, &SystemApp{},
 		&FileTag{}, &FileTagging{}, &RecentOpen{}, &ApiToken{}, &FileText{},
 		&Webhook{}, &WebhookDelivery{}, &PhotoExif{}, &PushSub{}, &RefreshToken{},
-		&AppRelease{}, &AppInstallation{}, &AppSession{}, &PluginConfig{}); err != nil {
+		&AppRelease{}, &AppInstallation{}, &AppSession{}, &PluginConfig{}, &GroupPolicyAccess{}, &GroupAppAccess{}, &UserAppException{}); err != nil {
 		log.Fatalf("建表失败: %v", err)
 	}
 	// 存量秒传索引回填副本行（旧版本只有 SourcePath 单源记录）
@@ -634,6 +612,7 @@ func InitDB(dataDir string) {
 		DB.Model(&User{}).Where("quota_mb IS NULL OR quota_mb = 0").UpdateColumn("quota_mb", -1)
 	}
 	seed(dataDir)
+	MigrateAccess(dataDir)
 }
 
 // GuestUsername 游客共享账号的系统用户名。该账号由系统托管（随机密码不可知、
@@ -643,11 +622,6 @@ const GuestUsername = "guest"
 
 // IsGuestUser 判断是否为游客共享账号
 func IsGuestUser(u *User) bool { return u != nil && u.Username == GuestUsername }
-
-// guestAppPerms 访客组默认应用权限：基础应用 + 内部共享（查看共享）+ 在线 Office +
-// HTTP 离线下载；禁止终端/浏览器/WebDAV/公开分享/BT/系统监控。
-// 应用中心与网络测速对游客隐藏（基础应用之外不提供功能管理/测速入口）
-const guestAppPerms = `{"terminal":false,"browser":false,"office":true,"webdav":false,"share":false,"offline_http":true,"bt":false,"system_monitor":false,"app_center":false,"speedtest":false}`
 
 // visitorGroupSyncedKey site_settings 中的标记键：访客组标准画像已同步过一次，
 // 值为访客组 ID。存在且与当前访客组一致时，seed() 不再覆盖该组任何字段。
@@ -677,8 +651,8 @@ func visitorGroupProfile() UserGroup {
 	return UserGroup{
 		Name: "访客", QuotaMB: 1024,
 		AllowShare: false, AllowWebdav: false, AllowArchive: false, AllowOffline: true,
-		ReadOnly: false, AppPerms: guestAppPerms,
-		Remark: "游客：24 小时临时工作区（可上传/离线下载/在线 Office；文件 24 小时后自动清除）",
+		ReadOnly: false,
+		Remark:   "游客：24 小时临时工作区（可上传/离线下载/在线 Office；文件 24 小时后自动清除）",
 	}
 }
 
@@ -697,13 +671,10 @@ func IsValidAdminUsername(s string) bool {
 }
 
 func seed(dataDir string) {
-	// 默认用户组禁用终端（安全加固：终端可执行任意 shell 命令，仅管理员默认可用；
-	// 管理员可在用户组权限里显式放行）
-	const defaultGroupAppPerms = `{"terminal":false}`
 	var gc int64
 	DB.Model(&UserGroup{}).Count(&gc)
 	if gc == 0 {
-		DB.Create(&UserGroup{Name: "默认用户组", QuotaMB: 10240, AllowShare: true, AllowWebdav: true, AllowArchive: true, AllowOffline: true, IsDefault: true, AppPerms: defaultGroupAppPerms, Remark: "系统默认"})
+		DB.Create(&UserGroup{Name: "默认用户组", QuotaMB: 10240, AllowShare: true, AllowWebdav: true, AllowArchive: true, AllowOffline: true, IsDefault: true, Remark: "系统默认"})
 		vis := visitorGroupProfile()
 		DB.Create(&vis)
 	} else {
@@ -719,15 +690,6 @@ func seed(dataDir string) {
 				DB.Create(&SiteSetting{Key: visitorGroupSyncedKey, Value: markerID})
 			} else if m.Value != markerID {
 				DB.Model(&m).Update("value", markerID)
-			}
-		}
-		// 存量部署：默认用户组幂等补「终端禁用」（已显式设置过的尊重管理员自定义，不覆盖）
-		var dg UserGroup
-		if err := DB.Where("is_default = ?", true).First(&dg).Error; err == nil {
-			perms := ParseAppPerms(dg.AppPerms)
-			if _, ok := perms["terminal"]; !ok {
-				perms["terminal"] = false
-				DB.Model(&dg).UpdateColumn("app_perms", AppPermsJSON(perms))
 			}
 		}
 	}
@@ -794,17 +756,30 @@ func seed(dataDir string) {
 				adminID = admin.ID
 			}
 			gb := int64(1) << 30
-			defaultPolicies := []Policy{
-				{Name: "本地磁盘", Letter: "C", Type: "local", RootPath: filepath.Join(dataDir, "storage", "c"), Options: "{}", QuotaBytes: 200 * gb, CreatedBy: adminID},
-				{Name: "本地磁盘", Letter: "D", Type: "local", RootPath: filepath.Join(dataDir, "storage", "d"), Options: "{}", QuotaBytes: 1000 * gb, CreatedBy: adminID},
-				{Name: "本地磁盘", Letter: "E", Type: "local", RootPath: filepath.Join(dataDir, "storage", "e"), Options: "{}", QuotaBytes: 500 * gb, CreatedBy: adminID},
+			official := strings.EqualFold(strings.TrimSpace(os.Getenv("CP_EDITION")), "official")
+			var defaultPolicies []Policy
+			if official {
+				defaultPolicies = []Policy{
+					{Name: "本地磁盘", Letter: "C", Type: "local", RootPath: filepath.Join(dataDir, "storage", "c"), Options: "{}", QuotaBytes: 200 * gb, CreatedBy: adminID},
+					{Name: "本地磁盘", Letter: "D", Type: "local", RootPath: filepath.Join(dataDir, "storage", "d"), Options: "{}", QuotaBytes: 1000 * gb, CreatedBy: adminID},
+					{Name: "本地磁盘", Letter: "E", Type: "local", RootPath: filepath.Join(dataDir, "storage", "e"), Options: "{}", QuotaBytes: 500 * gb, CreatedBy: adminID},
+				}
+			} else {
+				// 公开版全新部署默认仅一个 1GB C 盘，管理员可后续按需挂载更多存储。
+				defaultPolicies = []Policy{
+					{Name: "本地磁盘", Letter: "C", Type: "local", RootPath: filepath.Join(dataDir, "storage", "c"), Options: "{}", QuotaBytes: 1 * gb, CreatedBy: adminID},
+				}
 			}
 			for i := range defaultPolicies {
 				p := &defaultPolicies[i]
 				_ = os.MkdirAll(p.RootPath, 0o755)
 				DB.Create(p)
 			}
-			log.Printf("[CloudPan] 已预置默认存储策略：C(200G) / D(1000G) / E(500G)，可在管理后台调整")
+			if official {
+				log.Printf("[CloudPan] 已预置默认存储策略：C(200G) / D(1000G) / E(500G)，可在管理后台调整")
+			} else {
+				log.Printf("[CloudPan] 已预置默认存储策略：C(1G)，可在管理后台按需挂载更多存储")
+			}
 		}
 		DB.Create(&SiteSetting{Key: "default_policies_seeded", Value: "1"})
 	}

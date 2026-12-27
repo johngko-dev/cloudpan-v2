@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"cloudpan/internal/authz"
 	"cloudpan/internal/model"
 )
 
@@ -45,11 +46,12 @@ func NewService(tmpDir, recycleDir, thumbDir, zipTmp string) *Service {
 	return &Service{TmpDir: tmpDir, RecycleDir: recycleDir, ThumbDir: thumbDir, ZipTmp: zipTmp, drivers: map[string]*cachedDriver{}}
 }
 
-// Invalidate 失效某策略的全部驱动缓存（含各用户的本地隔离实例）
+// Invalidate 失效某策略的全部驱动缓存（含各用户的本地/云盘隔离实例）
 func (s *Service) Invalidate(policyID uint) {
 	s.mu.Lock()
+	suffix := fmt.Sprintf(":%d", policyID)
 	for k := range s.drivers {
-		if k == fmt.Sprintf("p%d", policyID) || strings.HasPrefix(k, fmt.Sprintf("u%d:", policyID)) {
+		if k == fmt.Sprintf("p%d", policyID) || strings.HasSuffix(k, suffix) {
 			delete(s.drivers, k)
 		}
 	}
@@ -65,15 +67,15 @@ func (s *Service) Resolve(user *model.User, group *model.UserGroup, policyID uin
 	if p.Status == "disabled" {
 		return nil, nil, errors.New("该存储已停用")
 	}
-	if user.Role != "admin" && !group.CanUsePolicy(p.ID) {
+	// 统一权限入口（默认拒绝）：管理员全通；普通用户必须由用户组显式授权该策略；
+	// 游客只能访问本地临时空间。云盘驱动在 DriverFor 中另套个人目录沙箱。
+	if user == nil || !authz.CanUsePolicy(user, &p) {
+		if model.IsGuestUser(user) && p.Type != "local" {
+			return nil, nil, errors.New("游客只能访问本地临时空间")
+		}
 		return nil, nil, errors.New("无权访问该存储")
 	}
-	// 游客（guest 共享账号）只能访问本地临时空间：云盘驱动忽略用户维度隔离
-	// （全站共享同一云盘命名空间），若对匿名访客开放，可枚举/下载/改写所有用户
-	// 存放在云盘上的内容（访客组 AllowedPolicyIDs 为空时 CanUsePolicy 默认全放行）。
-	if model.IsGuestUser(user) && p.Type != "local" {
-		return nil, nil, errors.New("游客只能访问本地临时空间")
-	}
+	_ = group
 	d, err := s.DriverFor(&p, user)
 	if err != nil {
 		return nil, nil, err
@@ -84,7 +86,9 @@ func (s *Service) Resolve(user *model.User, group *model.UserGroup, policyID uin
 // ---- 秒传哈希索引 ----
 
 // LookupHash 查询秒传索引（导出供 handler 使用）
-func (s *Service) LookupHash(hash string, size int64) *model.FileHash { return s.lookupHash(hash, size) }
+func (s *Service) LookupHash(hash string, size int64) *model.FileHash {
+	return s.lookupHash(hash, size)
+}
 
 func (s *Service) lookupHash(hash string, size int64) *model.FileHash {
 	if hash == "" || size <= 0 {

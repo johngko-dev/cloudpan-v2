@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { appsApi, appStoreApi, settingsApi, type InstalledPackage } from '../api/modules'
+import { accessApi, appsApi, appStoreApi, settingsApi, type InstalledPackage } from '../api/modules'
 import { useSession } from './session'
 import { normalizeOrder, parseOrder, parseShortcuts } from './desktopIcons'
 import { isMobileLayout } from '../utils/mobile'
@@ -12,6 +12,11 @@ export const useAppState = defineStore('appstate', {
     enabled: {} as Record<string, boolean>,
     // 当前用户的功能权限（组/个人权限解析后；未加载前视为允许，避免入口闪烁）
     allowed: {} as Record<string, boolean>,
+    // 统一权限快照（/api/access/me）：核心功能白名单 + 应用中心插件白名单 + 存储策略白名单
+    allowedCore: [] as string[],
+    allowedApps: [] as string[],
+    allowedPolicies: [] as number[],
+    permVersion: '',
     loaded: false,
     packages: [] as InstalledPackage[],
     packagesLoaded: false,
@@ -41,11 +46,17 @@ export const useAppState = defineStore('appstate', {
       this.loaded = false
       this.loadFailed = false
       try {
-        const list = await appsApi.list()
+        const [list, access] = await Promise.all([appsApi.list(), accessApi.me()])
         const m: Record<string, boolean> = {}
-        const am: Record<string, boolean> = {}
-        for (const a of list) { m[a.key] = a.enabled; am[a.key] = a.allowed }
+        for (const a of list) m[a.key] = a.enabled
         this.enabled = m
+        this.allowedCore = Array.isArray(access.coreFeatures) ? access.coreFeatures : []
+        this.allowedApps = Array.isArray(access.allowedApps) ? access.allowedApps : []
+        this.allowedPolicies = Array.isArray(access.allowedPolicies) ? access.allowedPolicies : []
+        this.permVersion = access.permVersion || ''
+        const am: Record<string, boolean> = {}
+        const coreSet = new Set(this.allowedCore)
+        for (const a of list) am[a.key] = access.isAdmin || coreSet.has(a.key)
         this.allowed = am
         this.loaded = true
         return true
@@ -55,10 +66,27 @@ export const useAppState = defineStore('appstate', {
         if (st === 401) return false
         // 网络故障/离线：标记 loadFailed（外壳据此提示重试）并回退默认全允许，
         // 保证离线时桌面入口不空白；后端 AppGate 仍逐请求鉴权，前端仅影响入口显隐
+        // 权限接口失败时 fail-closed：不回落“全允许”，普通用户入口不在异常时越权显示
+        this.allowedCore = []
+        this.allowedApps = []
+        this.allowedPolicies = []
+        this.allowed = {}
         this.loaded = true
         this.loadFailed = true
         return true
       }
+    },
+    // 轮询权限版本：管理员改用户组/个人权限/插件启停后，前端无需刷新页面即可收敛桌面与入口。
+    async refreshIfChanged(): Promise<boolean> {
+      try {
+        const a = await accessApi.me()
+        if ((a.permVersion || '') === this.permVersion) return false
+        await this.load()
+        await this.loadPackages()
+        const { syncPackages } = await import('./apps')
+        syncPackages(this.packages)
+        return true
+      } catch { return false }
     },
     set(key: string, on: boolean) {
       // 必须整体替换对象：桌面/Dock/开始菜单入口以 watch(() => apps.enabled)
@@ -145,16 +173,30 @@ export const useAppState = defineStore('appstate', {
   getters: {
     // 未加载完成前一律 false（不渲染），加载失败时 loaded=true + 空表 → 全允许（离线兜底）
     isOn: (s) => (key: string) => (s.loaded ? s.enabled[key] !== false : false),
-    // 当前用户是否有权使用该功能（组/个人权限）
-    isAllowed: (s) => (key: string) => (s.loaded ? s.allowed[key] !== false : false),
-    // 入口可见性/可用性 = 全局启用 且 当前用户有权；
-    // 管理员不受约束（与后端 AppAllowed 一致：所有应用对管理员可见可用）
+    // 当前用户是否有权使用该核心/旧功能 key（默认拒绝：必须在允许列表中；管理员全通）
+    isAllowed: (s) => (key: string) => {
+      if (!s.loaded) return false
+      if (useSession().user?.role === 'admin') return true
+      return s.allowedCore.includes(key)
+    },
+    // 入口可见性/可用性 = 全局启用 且 当前用户被显式授权（管理员不受普通授权限制）
     isAvailable() {
       return (key: string) => {
         if (!this.loaded) return false
         if (useSession().user?.role === 'admin') return true
         return this.isOn(key) && this.isAllowed(key)
       }
+    },
+    // 应用中心插件是否授权给当前用户（可由手机/桌面桌面图标、文件关联、应用中心共用）
+    canUsePackage: (s) => (appId: string) => {
+      if (!s.loaded) return false
+      if (useSession().user?.role === 'admin') return true
+      return s.allowedApps.includes(appId)
+    },
+    canUsePolicy: (s) => (policyId: number) => {
+      if (!s.loaded) return false
+      if (useSession().user?.role === 'admin') return true
+      return s.allowedPolicies.includes(policyId)
     }
   }
 })

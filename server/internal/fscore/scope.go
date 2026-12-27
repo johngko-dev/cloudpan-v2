@@ -1,0 +1,367 @@
+package fscore
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"path"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"cloudpan/internal/model"
+)
+
+const defaultIsolationRoot = "/CloudPanUsers"
+
+// CloudUserScopeDriver 把普通用户限制在其云盘个人目录中的驱动级沙箱。
+// 虚拟 "/" = 云盘真实 "<isolationRoot>/<uid>_<username>/"；所有 Driver 方法统一走 physical 映射，
+// 上层（列表、上传、删除、跨盘、任务、压缩、预览、插件 RPC、分享等）无需各自打补丁。
+type CloudUserScopeDriver struct {
+	base     Driver
+	scopeDir string // 真实个人目录（绝对虚拟路径，不带尾斜杠）
+	mu       sync.Mutex
+	ensured  atomic.Bool
+}
+
+// CloudUserDirName 计算用户隔离目录名：<uid>_<安全用户名>；中文等特殊字符用 u<uid> 兜底。
+// 用 uid 保证唯一，用户名变更不丢目录。
+func CloudUserDirName(u *model.User) string {
+	if u == nil || u.ID == 0 {
+		return "u0"
+	}
+	name := strings.TrimSpace(u.Username)
+	ok := name != "" && name != "." && name != ".."
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
+			continue
+		}
+		ok = false
+		break
+	}
+	if !ok || len(name) > 48 || strings.Contains(name, "..") {
+		return fmt.Sprintf("u%d", u.ID)
+	}
+	return fmt.Sprintf("%d_%s", u.ID, name)
+}
+
+// IsolationRootOf 读取策略配置的隔离根（Options.isolation_root），默认 /CloudPanUsers。
+func IsolationRootOf(p *model.Policy) string {
+	root := defaultIsolationRoot
+	if p != nil {
+		if v := strings.TrimSpace(p.Opts()["isolation_root"]); v != "" {
+			if c, err := strictScopePath(v); err == nil && c != "/" {
+				root = c
+			}
+		}
+	}
+	return root
+}
+
+// NewCloudUserScopeDriver 为普通用户构造云盘个人目录沙箱；管理员不调用此包装，保持全盘视图。
+func NewCloudUserScopeDriver(base Driver, p *model.Policy, u *model.User) *CloudUserScopeDriver {
+	root := IsolationRootOf(p)
+	return &CloudUserScopeDriver{base: base, scopeDir: path.Join(root, CloudUserDirName(u))}
+}
+
+// ScopeDir 返回隔离目录（供测试/诊断，不返回给普通用户）。
+func (d *CloudUserScopeDriver) ScopeDir() string { return d.scopeDir }
+
+// strictScopePath 严格校验并规整用户传入的虚拟路径：拒绝反斜杠、NUL、..、URL 二次编码穿越。
+func strictScopePath(p string) (string, error) {
+	if p == "" {
+		return "/", nil
+	}
+	if strings.ContainsAny(p, "\\\x00") || !strings.HasPrefix(p, "/") {
+		return "", ErrBadPath
+	}
+	check := p
+	for i := 0; i < 3; i++ {
+		dec, err := url.PathUnescape(check)
+		if err != nil {
+			if strings.Contains(err.Error(), "invalid URL escape") {
+				// 文件名中的普通百分号不是合法转义时按字面处理，但不能因此放宽 .. 检查
+				break
+			}
+			return "", ErrBadPath
+		}
+		if dec == check {
+			break
+		}
+		if strings.ContainsAny(dec, "\\\x00") {
+			return "", ErrBadPath
+		}
+		for _, seg := range strings.Split(dec, "/") {
+			if seg == ".." {
+				return "", ErrBadPath
+			}
+		}
+		check = dec
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return "", ErrBadPath
+		}
+	}
+	c := path.Clean(p)
+	if c == "." || !strings.HasPrefix(c, "/") {
+		return "", ErrBadPath
+	}
+	return c, nil
+}
+
+func (d *CloudUserScopeDriver) physical(vp string) (string, error) {
+	c, err := strictScopePath(vp)
+	if err != nil {
+		return "", err
+	}
+	if c == "/" {
+		return d.scopeDir, nil
+	}
+	return path.Join(d.scopeDir, strings.TrimPrefix(c, "/")), nil
+}
+
+// ensure 首次访问时懒创建个人目录；创建失败返回明确错误并 fail-closed，绝不回退到云盘根目录。
+func (d *CloudUserScopeDriver) ensure() error {
+	if d.ensured.Load() {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ensured.Load() {
+		return nil
+	}
+	if st, err := d.base.Stat(d.scopeDir); err == nil && st != nil && st.IsDir {
+		d.ensured.Store(true)
+		return nil
+	}
+	parent := path.Dir(d.scopeDir)
+	if parent != "/" && parent != "." {
+		_ = d.base.Mkdir(parent) // 已存在时驱动可能报错，忽略，随后以 Stat/Mkdir 结果为准
+	}
+	if err := d.base.Mkdir(d.scopeDir); err != nil {
+		// 并发创建/部分驱动已存在报错：复查，确实存在才视为成功
+		if st, serr := d.base.Stat(d.scopeDir); serr != nil || st == nil || !st.IsDir {
+			return fmt.Errorf("无法创建云盘个人目录，请联系管理员检查云盘读写授权: %w", err)
+		}
+	}
+	if st, err := d.base.Stat(d.scopeDir); err != nil || st == nil || !st.IsDir {
+		return errors.New("无法创建云盘个人目录，请检查云盘授权或稍后重试")
+	}
+	d.ensured.Store(true)
+	return nil
+}
+
+func (d *CloudUserScopeDriver) userViewEntry(e Entry) Entry {
+	if e.Path != "" {
+		if e.Path == d.scopeDir {
+			e.Path = "/"
+		} else if strings.HasPrefix(e.Path, d.scopeDir+"/") {
+			e.Path = strings.TrimPrefix(e.Path, d.scopeDir)
+		} else {
+			// 不把物理/其他目录前缀泄漏给普通用户
+			e.Path = ""
+		}
+	}
+	return e
+}
+
+func (d *CloudUserScopeDriver) List(dir string) ([]Entry, error) {
+	if _, err := d.physical(dir); err != nil {
+		return nil, err
+	}
+	if err := d.ensure(); err != nil {
+		return nil, err
+	}
+	dirP, _ := d.physical(dir)
+	items, err := d.base.List(dirP)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(items))
+	for _, it := range items {
+		out = append(out, d.userViewEntry(it))
+	}
+	return out, nil
+}
+
+func (d *CloudUserScopeDriver) Stat(p string) (*Entry, error) {
+	p, err := d.physical(p)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.ensure(); err != nil {
+		return nil, err
+	}
+	if p == d.scopeDir {
+		st, e := d.base.Stat(p)
+		if e != nil {
+			return nil, e
+		}
+		if st == nil || !st.IsDir {
+			return nil, errors.New("云盘个人目录状态异常")
+		}
+		return &Entry{Name: "/", IsDir: true, ModTime: st.ModTime}, nil
+	}
+	st, e := d.base.Stat(p)
+	if e != nil {
+		return nil, e
+	}
+	v := d.userViewEntry(*st)
+	return &v, nil
+}
+
+func (d *CloudUserScopeDriver) Mkdir(dir string) error {
+	if _, err := d.physical(dir); err != nil {
+		return err
+	}
+	if err := d.ensure(); err != nil {
+		return err
+	}
+	dp, _ := d.physical(dir)
+	return d.base.Mkdir(dp)
+}
+
+func validLeafName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "\\/\x00")
+}
+
+func (d *CloudUserScopeDriver) Rename(p, newName string) error {
+	if _, err := d.physical(p); err != nil {
+		return err
+	}
+	if !validLeafName(newName) {
+		return ErrBadPath
+	}
+	if err := d.ensure(); err != nil {
+		return err
+	}
+	pp, _ := d.physical(p)
+	if pp == d.scopeDir {
+		return errors.New("不能重命名个人目录根")
+	}
+	return d.base.Rename(pp, newName)
+}
+
+func (d *CloudUserScopeDriver) Move(src, dstDir string) error {
+	srcP, err := d.physical(src)
+	if err != nil {
+		return err
+	}
+	dstP, err := d.physical(dstDir)
+	if err != nil {
+		return err
+	}
+	if err := d.ensure(); err != nil {
+		return err
+	}
+	if srcP == d.scopeDir {
+		return errors.New("不能移动个人目录根")
+	}
+	return d.base.Move(srcP, dstP)
+}
+
+func (d *CloudUserScopeDriver) Copy(src, dstDir string) error {
+	srcP, err := d.physical(src)
+	if err != nil {
+		return err
+	}
+	dstP, err := d.physical(dstDir)
+	if err != nil {
+		return err
+	}
+	if err := d.ensure(); err != nil {
+		return err
+	}
+	if srcP == d.scopeDir {
+		return errors.New("不能复制个人目录根")
+	}
+	return d.base.Copy(srcP, dstP)
+}
+
+func (d *CloudUserScopeDriver) Delete(p string) error {
+	pp, err := d.physical(p)
+	if err != nil {
+		return err
+	}
+	if err := d.ensure(); err != nil {
+		return err
+	}
+	if pp == d.scopeDir {
+		return errors.New("不能删除个人目录根")
+	}
+	return d.base.Delete(pp)
+}
+
+func (d *CloudUserScopeDriver) Open(p string) (ReadSeekCloser, error) {
+	pp, err := d.physical(p)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.ensure(); err != nil {
+		return nil, err
+	}
+	if pp == d.scopeDir {
+		return nil, errors.New("不能打开目录根")
+	}
+	return d.base.Open(pp)
+}
+
+func (d *CloudUserScopeDriver) CreateFile(p string, r io.Reader) error {
+	pp, err := d.physical(p)
+	if err != nil {
+		return err
+	}
+	if pp == d.scopeDir {
+		return errors.New("不能覆盖个人目录根")
+	}
+	if err := d.ensure(); err != nil {
+		return err
+	}
+	return d.base.CreateFile(pp, r)
+}
+
+func (d *CloudUserScopeDriver) DirectURL(p string) (string, error) {
+	pp, err := d.physical(p)
+	if err != nil {
+		return "", err
+	}
+	if err := d.ensure(); err != nil {
+		return "", err
+	}
+	if pp == d.scopeDir {
+		return "", errors.New("目录不支持直链")
+	}
+	return d.base.DirectURL(pp)
+}
+
+func (d *CloudUserScopeDriver) Capabilities() Cap { return d.base.Capabilities() }
+
+// Quota 普通用户不暴露云盘整盘容量/他人用量：返回本人目录占用，total=0（不限）。
+func (d *CloudUserScopeDriver) Quota() (int64, int64, error) {
+	if err := d.ensure(); err != nil {
+		return 0, 0, err
+	}
+	var used int64
+	var walk func(p string, depth int)
+	walk = func(p string, depth int) {
+		if depth > 32 {
+			return
+		}
+		items, err := d.base.List(p)
+		if err != nil {
+			return
+		}
+		for _, it := range items {
+			cp := path.Join(p, it.Name)
+			if it.IsDir {
+				walk(cp, depth+1)
+			} else if it.Size > 0 {
+				used += it.Size
+			}
+		}
+	}
+	walk(d.scopeDir, 0)
+	return used, 0, nil
+}

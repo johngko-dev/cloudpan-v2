@@ -3,6 +3,7 @@ import { setActivePinia, createPinia } from 'pinia'
 
 const h = vi.hoisted(() => ({
   list: vi.fn(),
+  me: vi.fn(),
   // rest 形参：mock 包装层透传调用参数（断言 KV key/value 用）
   get: vi.fn(async (..._a: any[]) => ({} as Record<string, string>)),
   set: vi.fn(async (..._a: any[]) => ({} as Record<string, string>))
@@ -10,6 +11,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('../api/modules', () => ({
   appsApi: { list: (...a: any[]) => h.list(...a) },
+  accessApi: { me: (...a: any[]) => h.me(...a) },
   // 透传参数：断言 KV 写入的 key/value 需要（原 mock 丢参，故旧 spec 从未断言过 set 参数）
   settingsApi: { get: (...a: any[]) => h.get(...a), set: (...a: any[]) => h.set(...a) }
 }))
@@ -23,6 +25,8 @@ describe('appstate 功能权限加载语义', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     h.list.mockReset()
+    h.me.mockReset()
+    h.me.mockResolvedValue({ coreFeatures: [], allowedApps: [], allowedPolicies: [], permVersion: '1.0', isAdmin: false })
   })
 
   it('成功：loaded=true 且 loadFailed=false，权限按响应生效', async () => {
@@ -30,6 +34,7 @@ describe('appstate 功能权限加载语义', () => {
       { key: 'explorer', enabled: true, allowed: true },
       { key: 'terminal', enabled: false, allowed: true }
     ])
+    h.me.mockResolvedValueOnce({ coreFeatures: ['explorer', 'terminal'], allowedApps: ['cadviewer'], allowedPolicies: [1], permVersion: '1.0', isAdmin: false })
     const s = useAppState()
     await expect(s.load()).resolves.toBe(true)
     expect(s.loaded).toBe(true)
@@ -39,15 +44,15 @@ describe('appstate 功能权限加载语义', () => {
     expect(s.isAllowed('terminal')).toBe(true)
   })
 
-  it('网络失败：loaded=true + loadFailed=true（入口保持可见，不空白桌面）', async () => {
+  it('网络失败：loaded=true + loadFailed=true，权限 fail-closed 不回落全允许', async () => {
     h.list.mockRejectedValueOnce(new Error('Network Error'))
     const s = useAppState()
     await expect(s.load()).resolves.toBe(true)
     expect(s.loaded).toBe(true)
     expect(s.loadFailed).toBe(true)
-    // 离线兜底：默认放行（后端 AppGate 仍逐请求鉴权）
-    expect(s.isOn('explorer')).toBe(true)
-    expect(s.isAvailable('terminal')).toBe(true)
+    expect(s.isAvailable('explorer')).toBe(false)
+    expect(s.isAvailable('terminal')).toBe(false)
+    expect(s.canUsePackage('cadviewer')).toBe(false)
   })
 
   it('401：返回 false 且保持未决（不标记 loadFailed）', async () => {
@@ -66,6 +71,7 @@ describe('appstate 功能权限加载语义', () => {
     expect(s.loadFailed).toBe(true)
 
     h.list.mockResolvedValueOnce([{ key: 'explorer', enabled: true, allowed: false }])
+    h.me.mockResolvedValueOnce({ coreFeatures: [], allowedApps: [], allowedPolicies: [], permVersion: '1.1', isAdmin: false })
     await s.load()
     expect(s.loadFailed).toBe(false)
     expect(s.loaded).toBe(true)
@@ -77,6 +83,8 @@ describe('appstate 桌面快捷方式', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     h.list.mockReset()
+    h.me.mockReset()
+    h.me.mockResolvedValue({ coreFeatures: [], allowedApps: [], allowedPolicies: [], permVersion: '1.0', isAdmin: false })
     h.get.mockClear()
     h.set.mockClear()
   })
