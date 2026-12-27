@@ -127,6 +127,9 @@ func (w *opRespWriter) WriteString(s string) (int, error) { return w.Write([]byt
 
 func shouldSkipOperation(fp, method, rawQuery string) bool {
 	switch {
+	case method == http.MethodPost && (fp == "/api/fs/jobs" || fp == "/api/operations/event"):
+		// 文件任务由 fs_jobs 自己写入 running 记录并由 FinishTask 更新终态；UI 事件由 OperationEvent 自行落库，避免中间件重复记一条
+		return true
 	case strings.Contains(fp, "/auth/refresh"), strings.Contains(fp, "/office/status"), strings.Contains(fp, "/office/callback-status"):
 		return true
 	case strings.Contains(fp, "/upload/chunk/"), strings.HasPrefix(fp, "/api/upload/chunk"):
@@ -169,6 +172,8 @@ func mapOperation(method, fp string, body map[string]interface{}) (category, act
 		return cat("file", "file.copy", "file")
 	case fp == "/api/fs/cross-move":
 		return cat("file", "file.move", "file")
+	case fp == "/api/fs/jobs/:id/cancel":
+		return cat("file", "file.job_cancel", "task")
 	case fp == "/api/fs/delete" || strings.HasSuffix(fp, "/delete"):
 		return cat("file", "file.delete", "file")
 	case fp == "/api/fs/jobs":
