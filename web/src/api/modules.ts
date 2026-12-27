@@ -185,7 +185,7 @@ export const authApi = {
   guest: () => post<{ token: string; refreshToken: string; user: User; isGuest: boolean }>('/auth/guest', {}),
   register: (username: string, password: string, nickname: string, inviteCode: string) =>
     post<{ token: string; refreshToken: string; user: User; isGuest: boolean }>('/auth/register', { username, password, nickname, inviteCode }),
-  me: () => get<{ user: User; group: UserGroup; isGuest: boolean }>('/auth/me'),
+  me: () => get<{ user: User; group: UserGroup; isGuest: boolean; quotaBytes: number; quotaLimited: boolean }>('/auth/me'),
   updateMe: (d: MeUpdateIn) => put<User>('/users/me', d),
   changePassword: (old_: string, new_: string) => put('/users/me/password', { old: old_, new: new_ }),
   setWebdavPassword: (password: string) => put('/users/me/webdav-password', { password })

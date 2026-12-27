@@ -3,6 +3,7 @@
   <div class="dialog-mask" v-if="policyShow" @click.self="closePolicy">
     <div class="dialog" style="width: 480px">
       <h3>{{ editPolicy.id ? '编辑' : '挂载' }}存储</h3>
+      <div class="dialog-body" style="padding-right: 4px">
       <div class="row">
         <label>类型</label>
         <select class="input" v-model="editPolicy.type" style="width: 100%">
@@ -110,6 +111,7 @@
           ④ 如需上传文件，需在百度开放平台为应用申请「上传接口白名单」；获批后勾选上方「允许上传」即可
           ⑤ 未获批或未勾选时，挂载为只读模式（查看/下载不受限）
         </template>
+      </div>
       </div>
       <div class="actions">
         <button class="btn" @click="closePolicy">取消</button>

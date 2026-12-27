@@ -74,14 +74,12 @@ const store = useWindows()
 // 存储空间：各盘用量（相对最大盘归一化为条形）+ 个人配额
 const drives = ref<(Policy & { _pct: number })[]>([])
 const quotaPct = computed(() => {
-  const q = session.group?.quotaMB ?? 0
-  if (!q || q < 0) return 4 // 不限量：装饰性细条
-  return Math.min(100, Math.round((session.user?.usedBytes || 0) / (q * 1048576) * 100))
+  if (!session.quotaLimited || session.quotaBytes <= 0) return 4 // 不限量：装饰性细条
+  return Math.min(100, Math.round((session.user?.usedBytes || 0) / session.quotaBytes * 100))
 })
 const quotaText = computed(() => {
   const used = fmtBytes(session.user?.usedBytes || 0)
-  const q = session.group?.quotaMB ?? 0
-  return q && q > 0 ? `${used} / ${q} GB` : `${used} · 不限量`
+  return session.quotaLimited && session.quotaBytes > 0 ? `${used} / ${fmtBytes(session.quotaBytes)}` : `${used} · 不限量`
 })
 
 function fmtBytes(n: number) {

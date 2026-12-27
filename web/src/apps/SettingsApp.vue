@@ -86,7 +86,7 @@
               <div style="font-size: 17px">{{ session.user?.nickname }}</div>
               <div style="font-size: 12.5px; color: var(--text-3)">@{{ session.user?.username }} · {{ session.group?.name }}</div>
               <div style="font-size: 12.5px; color: var(--text-3)">
-                已用 {{ fmt(session.user?.usedBytes || 0) }} / {{ session.group?.quotaMB && session.group.quotaMB > 0 ? session.group.quotaMB + ' MB' : '不限量' }}
+                已用 {{ fmt(session.user?.usedBytes || 0) }} / {{ session.quotaLimited ? fmt(session.quotaBytes) : '不限量' }}
               </div>
             </div>
           </div>

@@ -1,7 +1,7 @@
 <template>
   <!-- 仪表盘：统计卡 + 系统资源（实时采样）+ 存储概览 -->
   <h2 class="ac-h2">仪表盘</h2>
-  <div class="ac-cards">
+  <div class="ac-cards ac-stats-grid">
     <div class="ac-card ac-stat">
       <div class="ac-stat-num">{{ dash.users ?? '-' }}</div>
       <div class="ac-stat-lbl">用户总数</div>
@@ -116,7 +116,7 @@
         <span style="font-weight: 600">{{ p.name }} ({{ p.letter }})</span>
         <span style="color: var(--text-3)">{{ fmt(p.usageBytes) }} 已用 · {{ typeName(p.type) }}</span>
       </div>
-      <div class="ac-progress"><div class="ac-progress-fill" :style="{ width: Math.max(3, Math.min(100, p.usageBytes / ((1<<30)*10) * 100)) + '%' }"></div></div>
+      <div class="ac-progress"><div class="ac-progress-fill" :style="{ width: policyPct(p) + '%' }"></div></div>
     </div>
     <div v-if="!policies.length" style="color: var(--text-3); font-size: 12.5px">尚未挂载存储</div>
   </div>
@@ -132,6 +132,11 @@ import { activityDateLabel, buildActivityChart } from './activity'
 const chart = computed(() => buildActivityChart(activity.value.days))
 const totalOperations = computed(() => activity.value.days.reduce((n, d) => n + d.operations, 0))
 const totalNewUsers = computed(() => activity.value.days.reduce((n, d) => n + d.newUsers, 0))
+function policyPct(p: { usageBytes: number; quotaBytes?: number; totalBytes?: number }): number {
+  const total = Number(p.quotaBytes || p.totalBytes || 0)
+  if (total <= 0) return p.usageBytes > 0 ? 100 : 0
+  return Math.max(2, Math.min(100, p.usageBytes / total * 100))
+}
 function dots(points: string): string[][] {
   return points ? points.split(' ').map(p => p.split(',')) : []
 }

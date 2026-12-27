@@ -40,6 +40,9 @@ export const useSession = defineStore('session', {
   state: () => ({
     user: null as User | null,
     group: null as UserGroup | null,
+    // 最终生效的个人配额（个人专属覆盖优先于用户组配额；不限量时 quotaLimited=false）
+    quotaBytes: 0,
+    quotaLimited: false,
     // 游客共享账号：系统托管身份（全体访客共用），无账号自管理入口（后端 GuestReadOnly 兜底）
     isGuest: false,
     site: { siteName: 'CloudPan', registerOpen: false, needInviteCode: false, officeConfigured: false, announcement: '', guestLogin: false, theme: 'win12', demoShare: '', wallpaperCatalog: [], brandLogo: '' } as Awaited<ReturnType<typeof siteApi.publicInfo>>,
@@ -79,6 +82,8 @@ export const useSession = defineStore('session', {
       const d = await authApi.me()
       this.user = d.user
       this.group = d.group
+      this.quotaBytes = Number(d.quotaBytes || 0)
+      this.quotaLimited = !!d.quotaLimited
       this.isGuest = !!d.isGuest
       return d
     },

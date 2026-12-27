@@ -38,6 +38,12 @@
   background: var(--card); border: 1px solid var(--stroke-b); border-radius: var(--radius);
 }
 .ac-stat { padding: 18px 20px; }
+/* 仪表盘五张统计卡固定单行等宽，避免 auto-fill 在窄容器里把第 5 张挤到下一行 */
+.ac-stats-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.ac-stats-grid .ac-stat { padding: 15px 14px; min-width: 0; }
+.ac-stats-grid .ac-stat-num { font-size: 23px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-stats-grid .ac-stat-lbl { white-space: nowrap; }
+@media (max-width: 760px) { .ac-stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .ac-stat-num { font-size: 26px; font-weight: 300; }
 .ac-stat-lbl { font-size: 12px; color: var(--text-3); margin-top: 4px; }
 .ac-row-title { font-size: 14px; font-weight: 600; }
