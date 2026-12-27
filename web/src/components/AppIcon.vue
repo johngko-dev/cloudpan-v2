@@ -150,6 +150,8 @@ const apps: Record<string, string> = {
     `<rect x="5.8" y="6.8" width="12.4" height="9" rx="1.2"/><circle cx="9" cy="10" r="1" stroke-width="1.6"/><path d="M6.6 14.6l2.6-2.5 1.9 1.8 1.7-1.6 2.2 2" stroke-width="1.7"/><path d="M8 18.4h8" stroke-width="1.7"/><circle cx="10.4" cy="18.4" r="1.1" fill="#ffffff" stroke="none"/>`),
   pdfreader: tile('#ff9a8a', '#dc2626',
     `<path d="M8 6.4h5l3 3v8.2a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V7.4a1 1 0 0 1 1-1z"/><path d="M13 6.4v3h3"/><circle cx="10.6" cy="12.6" r="1.9" stroke-width="1.7"/><path d="M12 14l1.6 1.6" stroke-width="1.7"/>`),
+  pdfbox: tile('#a5b4fc', '#4338ca',
+    `<rect x="6.4" y="8" width="11.2" height="8.8" rx="1.4"/><path d="M9.2 8V6.8a1.2 1.2 0 0 1 1.2-1.2h3.2a1.2 1.2 0 0 1 1.2 1.2V8"/><path d="M6.4 11.4h11.2"/><path d="M10.4 13.4v1.3a1.6 1.6 0 0 0 3.2 0v-1.3" stroke-width="1.7"/>`),
   docscan: tile('#5eead4', '#0e7490',
     `<path d="M7.2 4.9H5.2a1 1 0 0 0-1 1v2M16.8 4.9h2a1 1 0 0 1 1 1v2M7.2 19.1H5.2a1 1 0 0 1-1-1v-2M16.8 19.1h2a1 1 0 0 0 1-1v-2"/><rect x="8.3" y="7.6" width="7.4" height="8.8" rx="0.8"/><path d="M10.5 10.4h3M10.5 12.7h3M10.5 15h2" stroke-width="1.5"/>`),
   gallery: tile('#74ebd5', '#9face6',
