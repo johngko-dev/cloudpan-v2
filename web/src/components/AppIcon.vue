@@ -1,16 +1,23 @@
 <template>
   <!-- Win12 主题：优先使用 Windows 风格原版图标（/icons/win12/） -->
-  <img v-if="imgSrc" :src="imgSrc" :width="size" :height="size" style="display: block" draggable="false" alt="" />
+  <img v-if="imgSrc" :src="imgSrc" :width="size" :height="size" style="display: block" draggable="false" :alt="a11yLabel || ''" :aria-label="a11yLabel" />
   <svg v-else :width="size" :height="size" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"
-    :style="{ display: 'block' }" v-html="path"></svg>
+    :role="a11yLabel ? 'img' : undefined" :aria-label="a11yLabel" :style="{ display: 'block' }" v-html="path"></svg>
 </template>
 
 <script setup lang="ts">
 import { computed, getCurrentInstance } from 'vue'
 import { useSession } from '../stores/session'
+import { useRecycle } from '../stores/recycle'
 import { CUSTOM_APP_ICONS } from './appCustomIcons'
+import { RECYCLE_FULL_ICON_NAME, RECYCLE_ICON_NAME, WIN12_RECYCLE_ICONS, recycleA11yLabel, resolveIconName } from './appIconRecycle'
 
-const props = withDefaults(defineProps<{ name: string; size?: number }>(), { size: 24 })
+const props = withDefaults(defineProps<{
+  name: string
+  size?: number
+  /** 回收站图标可显式指定状态；不传时自动跟随当前账号回收站是否有文件 */
+  recycleState?: 'empty' | 'full'
+}>(), { size: 24 })
 
 // Win12 主题图标映射（应用/文件类型用 Windows 风格 SVG/PNG；
 // 未列出的名字回落自绘 tile/线条图标，其他主题不受影响）
@@ -49,7 +56,8 @@ const WIN12_ICONS: Record<string, string> = {
   // 以下为「应用图标」在 win12 下的原生对应（此前未登记，win12 里会退化成自绘 tile，
   // 与其他 Windows 原生图标混在一起 —— 这是 P3.8 说的「风格骨折」的主因）。
   // 素材均为仓库内已有、已逐一目视核对过的文件。
-  recycle: 'apps/explorer/rb.svg',      // 回收站（矢量重绘：原 rb.png 仅 20×20，桌面 44px 显示严重模糊）
+  recycle: WIN12_RECYCLE_ICONS.empty,      // 回收站-空（矢量重绘：原 rb.png 仅 20×20，桌面 44px 显示严重模糊）
+  [RECYCLE_FULL_ICON_NAME]: WIN12_RECYCLE_ICONS.full, // 回收站-有文件（开口桶身 + 纸张，与空桶明显区分）
   browser: 'edge.svg',                  // 内置浏览器
   tasks: 'taskmgr.png',                 // 任务中心
   code: 'vscode.png',                   // 多功能编辑器
@@ -70,8 +78,13 @@ const WIN12_ICONS: Record<string, string> = {
   //      新增素材后再往这里补即可（登记表 + 单一分发点，是本次统一的核心）
 }
 const session = useSession()
+const recycle = useRecycle()
+const recycleFull = computed(() => props.recycleState ? props.recycleState === 'full' : recycle.hasItems)
+/** 回收站双状态解析：空 = recycle，有文件 = recycleFull；其它图标原样返回 */
+const resolvedName = computed(() => resolveIconName(props.name, recycleFull.value))
+const a11yLabel = computed(() => recycleA11yLabel(props.name, recycleFull.value))
 const imgSrc = computed(() =>
-  session.osTheme === 'win12' && WIN12_ICONS[props.name] ? '/icons/win12/' + WIN12_ICONS[props.name] : undefined)
+  session.osTheme === 'win12' && WIN12_ICONS[resolvedName.value] ? '/icons/win12/' + WIN12_ICONS[resolvedName.value] : undefined)
 
 // 渐变 id 必须每个组件实例唯一（同页 20+ 图标共享 id 时，所有 url(#g*) 会解析到
 // 文档中第一个渐变 → 全部 tile 变成第一个图标的颜色）。用 Vue 实例 uid：
@@ -102,6 +115,8 @@ const apps: Record<string, string> = {
     `<rect x="6.4" y="7.4" width="11.2" height="7.6" rx="1.1"/><path d="M12 15v2.4M9.2 17.4h5.6"/>`),
   recycle: tile('#a8b8cc', '#5f7291',
     `<path d="M7.4 9.2h9.2M10.6 9.2V8a1 1 0 0 1 1-1h.8a1 1 0 0 1 1 1v1.2M8.6 9.2l.5 7a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.5-7"/><path d="M10.9 11.6v3.2M13.1 11.6v3.2" stroke-width="1.8"/>`),
+  [RECYCLE_FULL_ICON_NAME]: tile('#f2ba66', '#b86a18',
+    `<path d="M8.7 6.6l2.4-1 .9 2.6-2.4 1zM12.4 5.1l2.5-.1.2 2.9-2.5.1z" fill="#fff7dd" stroke="none"/><path d="M8 9.4h8M10.8 9.4V8.2a.9.9 0 0 0-.9-.9M13.2 9.4l-.4 7.6a1.2 1.2 0 0 1-1.2 1.1h-1.6a1.2 1.2 0 0 1-1.2-1.1L8.4 9.4" stroke-width="1.9"/>`),
   notepad: tile('#ffe06e', '#ffab00',
     `<rect x="7.8" y="6.8" width="8.4" height="10.4" rx="1.1"/><path d="M10.1 10.2h3.8M10.1 12.6h3.8M10.1 15h2.2" stroke-width="1.8"/>`),
   terminal: tile('#4a5d92', '#202c52',
@@ -240,7 +255,7 @@ const ui: Record<string, string> = {
 }
 
 const path = computed(() => {
-  const raw = apps[props.name] || ui[props.name] || ui.file
+  const raw = apps[resolvedName.value] || ui[resolvedName.value] || ui.file
   if (raw.includes('__G__') || raw.includes('__H__')) {
     return raw.replaceAll('__G__', 'g' + uid).replaceAll('__H__', 'h' + uid)
   }

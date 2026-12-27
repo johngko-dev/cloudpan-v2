@@ -58,7 +58,7 @@
               <em v-if="transfer.activeCount + transfer.errorCount">{{ transfer.activeCount + transfer.errorCount }}</em>
             </button>
             <button class="mf-shortcut" @click="openShortcut('recycle')">
-              <span class="mf-shortcut-ico"><AppIcon name="trash" :size="23" /></span>回收站
+              <span class="mf-shortcut-ico"><AppIcon name="recycle" :size="23" /></span>回收站
             </button>
             <button v-if="tasksAllowed" class="mf-shortcut" @click="openShortcut('tasks')">
               <span class="mf-shortcut-ico"><AppIcon name="download" :size="23" /></span>任务

@@ -243,6 +243,12 @@ select.input { cursor: pointer; }
 }
 .desk-icon:hover { background: rgba(120,120,120,0.14); }
 .desk-icon.selected { background: rgba(59,145,216,0.25); border-color: rgba(59,145,216,0.45); }
+/* 桌面空白区域拖动框选（三主题共用；窗口/停靠栏层级高于它，不会遮挡） */
+.sel-rect {
+  position: absolute; pointer-events: none; z-index: 20;
+  border: 1px solid var(--theme-2); border-radius: 3px;
+  background: color-mix(in srgb, var(--theme-2) 18%, transparent);
+}
 .desk-icon .ico { width: 44px; height: 44px; margin: 0 auto 8px; }
 /* 桌面图标从壁纸上"浮起"（真实 OS 均有轻投影） */
 .desk-icon .ico svg { filter: drop-shadow(0 1.5px 3px rgba(0,0,0,0.45)); }

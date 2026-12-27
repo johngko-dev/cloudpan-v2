@@ -56,12 +56,14 @@
 import { computed, onMounted, ref } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import { fsApi, type Policy, type RecycleItem } from '../../api/modules'
+import { useRecycle } from '../../stores/recycle'
 import { fileGlyph, formatBytes, formatTime, kindMeta, kindOf } from './fileKinds'
 
 defineEmits<{ (e: 'back'): void }>()
 
 const list = ref<RecycleItem[]>([])
 const policies = ref<Policy[]>([])
+const recycle = useRecycle()
 const loading = ref(false)
 const error = ref('')
 const busy = ref(false)
@@ -85,7 +87,10 @@ function tileStyle(it: RecycleItem) {
 async function load() {
   loading.value = true; error.value = ''
   const [lr, pr] = await Promise.allSettled([fsApi.recycleList(), fsApi.policies()])
-  if (lr.status === 'fulfilled') list.value = lr.value || []
+  if (lr.status === 'fulfilled') {
+    list.value = lr.value || []
+    recycle.setCount(list.value.length)
+  }
   else error.value = (lr.reason as any)?.message || '读取回收站失败'
   if (pr.status === 'fulfilled') policies.value = pr.value || []
   loading.value = false

@@ -148,7 +148,15 @@ export const useAppState = defineStore('appstate', {
       this.persistShortcuts()
     },
     removeShortcut(id: string) {
-      this.shortcuts = this.shortcuts.filter(s => s.id !== id)
+      this.removeShortcuts([id])
+    },
+    /** 批量删除快捷方式：一次过滤并只写一次 KV（多选删除/确认后调用） */
+    removeShortcuts(ids: string[]) {
+      if (!ids.length) return
+      const doomed = new Set(ids)
+      const next = this.shortcuts.filter(s => !doomed.has(s.id))
+      if (next.length === this.shortcuts.length) return
+      this.shortcuts = next
       this.persistShortcuts()
     },
     hasShortcut(appId: string) {

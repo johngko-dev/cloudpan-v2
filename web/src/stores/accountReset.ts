@@ -4,9 +4,11 @@
 import { useNotify } from './notify'
 import { useWindows } from './windows'
 import { useAppState } from './appstate'
+import { useRecycle } from './recycle'
 
 export function resetAccountScopedState() {
   useNotify().reset()
   useWindows().$reset()
   useAppState().$reset()
+  useRecycle().reset()
 }

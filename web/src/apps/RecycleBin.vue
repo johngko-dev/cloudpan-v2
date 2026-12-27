@@ -58,12 +58,14 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useWindows } from '../stores/windows'
 import { fsApi } from '../api/modules'
 import { useToast, useUiDialog } from '../stores/dialog'
+import { useRecycle } from '../stores/recycle'
 import AppIcon from '../components/AppIcon.vue'
 
 const props = defineProps<{ winId: number; props: any }>()
 const store = useWindows()
 const toast = useToast()
 const uiDlg = useUiDialog()
+const recycle = useRecycle()
 
 const items = ref<any[]>([])
 const selSet = ref(new Set<number>())
@@ -73,6 +75,7 @@ const allSel = computed(() => items.value.length > 0 && items.value.every(i => s
 async function load() {
   try {
     items.value = await fsApi.recycleList()
+    recycle.setCount(items.value.length)
     store.setTitle(props.winId, '回收站')
   } catch (e: any) { toast.error(e.message) }
 }
@@ -147,13 +150,18 @@ function fmtTime(ms: number) {
   return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${d.toTimeString().slice(0, 5)}`
 }
 
-// 桌面回收站图标右键「清空回收站」成功后派发 cp-refresh-recycle，打开着的窗口同步刷新
+// 桌面回收站图标右键「清空回收站」成功后派发 cp-refresh-recycle，打开着的窗口同步刷新；
+// 其它入口（资源管理器删除/恢复/清理等）统一派发 cp-recycle-changed
 function onRefresh() { load() }
 onMounted(() => {
   window.addEventListener('cp-refresh-recycle', onRefresh)
+  window.addEventListener('cp-recycle-changed', onRefresh)
   load()
 })
-onBeforeUnmount(() => window.removeEventListener('cp-refresh-recycle', onRefresh))
+onBeforeUnmount(() => {
+  window.removeEventListener('cp-refresh-recycle', onRefresh)
+  window.removeEventListener('cp-recycle-changed', onRefresh)
+})
 </script>
 
 <style scoped>

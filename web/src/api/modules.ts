@@ -1,4 +1,9 @@
 import { api, get, post, put, del, getToken, clearToken } from './http'
+
+/** 影响回收站条数的写操作成功后广播，全局回收站状态据此刷新 */
+function notifyRecycleChanged() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('cp-recycle-changed'))
+}
 export interface User {
   id: number; username: string; nickname: string; avatar: number
   role: string; groupId: number; usedBytes: number
@@ -307,7 +312,11 @@ export const fsApi = {
   fsJobs: () => get<FsJob[]>('/fs/jobs'),
   fsJob: (id: string) => get<FsJob>(`/fs/jobs/${encodeURIComponent(id)}`),
   cancelFsJob: (id: string) => post<FsJob>(`/fs/jobs/${encodeURIComponent(id)}/cancel`),
-  remove: (policyId: number, paths: string[]) => post('/fs/delete', { policyId, paths }),
+  remove: async (policyId: number, paths: string[]) => {
+    const r = await post('/fs/delete', { policyId, paths })
+    notifyRecycleChanged()
+    return r
+  },
   search: (policyId: number, keyword: string, path = '/') => get<FileItem[]>(`/fs/search?policyId=${policyId}&keyword=${encodeURIComponent(keyword)}&path=${encodeURIComponent(path)}`),
   globalSearch: (q: string, kind?: string) => get<SearchHit[]>(`/fs/global-search?q=${encodeURIComponent(q)}${kind ? `&kind=${kind}` : ''}`),
   properties: (policyId: number, path: string) => get<FileProps>(`/fs/properties?policyId=${policyId}&path=${encodeURIComponent(path)}`),
@@ -330,7 +339,11 @@ export const fsApi = {
   starAdd: (policyId: number, path: string, name: string, isDir = true) => post('/stars', { policyId, path, name, isDir }),
   starRemove: (policyId: number, path: string) => del('/stars', { policyId, path }),
   // 重复文件清理（存储分析「同内容多副本」行动入口）：指定路径批量移入回收站
-  dupPurge: (policyId: number, paths: string[]) => post('/fs/dup-purge', { policyId, paths }),
+  dupPurge: async (policyId: number, paths: string[]) => {
+    const r = await post('/fs/dup-purge', { policyId, paths })
+    notifyRecycleChanged()
+    return r
+  },
   // 标签体系（整组替换语义：tagSet 传入该路径的最终标签集）
   tagList: () => get<TagItem[]>('/tags'),
   tagCreate: (name: string, color: string) => post<TagItem>('/tags', { name, color }),
@@ -348,8 +361,16 @@ export const fsApi = {
   fileVersionDownloadUrl: (policyId: number, path: string, version: number) =>
     `/api/fileversions/download?policyId=${policyId}&path=${encodeURIComponent(path)}&version=${version}&t=${getToken()}`,
   recycleList: () => get<RecycleItem[]>('/recycle'),
-  recycleRestore: (ids: number[]) => post('/recycle/restore', { ids }),
-  recyclePurge: (ids: number[], all = false) => post('/recycle/purge', { ids, all }),
+  recycleRestore: async (ids: number[]) => {
+    const r = await post('/recycle/restore', { ids })
+    notifyRecycleChanged()
+    return r
+  },
+  recyclePurge: async (ids: number[], all = false) => {
+    const r = await post('/recycle/purge', { ids, all })
+    notifyRecycleChanged()
+    return r
+  },
   // 内容全文检索（懒索引：仅本地盘文本文件；返回包装体带 partial/note）
   searchContent: (q: string) => get<ContentSearchResult>(`/fs/global-search?q=${encodeURIComponent(q)}&kind=content`),
   // PDF 工具箱（pdfcpu 云端处理）

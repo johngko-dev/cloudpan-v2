@@ -1,9 +1,10 @@
 <template>
-  <div class="desktop" :class="wallpaperClass(session.wallpaper)"
-    @mousedown="onDeskDown" @contextmenu.prevent="onDeskCtx" @dragover.prevent @drop="onDeskDrop">
+  <div ref="deskEl" class="desktop" :class="[wallpaperClass(session.wallpaper), { 'marquee-active': marqueeActive }]"
+    @mousedown="onDeskMouseDown" @contextmenu.prevent="onDeskCtx" @dragover.prevent @drop="onDeskDrop">
     <div class="desktop-icons" :class="'isz-' + appstate.iconSize">
-      <div v-for="ic in icons" :key="ic.id" class="desk-icon" :class="{ selected: sel === ic.id, 'is-shortcut': ic.shortcut }" draggable="true"
-        @mousedown.stop="sel = ic.id" @pointerup="onIconUp(ic, $event)" @dblclick="onIconDblClick(ic)" @contextmenu.stop.prevent="onIconCtx(ic, $event)"
+      <div v-for="ic in icons" :key="ic.id" class="desk-icon" :data-icon-id="ic.id" :aria-selected="isSelected(ic.id)"
+        :class="{ selected: isSelected(ic.id), 'is-shortcut': ic.shortcut }" draggable="true"
+        @mousedown.stop="onIconMouseDown(ic, $event)" @pointerup="onIconUp(ic, $event)" @dblclick="onIconDblClick(ic)" @contextmenu.stop.prevent="onIconCtx(ic, $event)"
         @dragstart="dragStart(ic, $event)" @dragover.prevent @drop.prevent="drop(ic)">
         <div class="ico"><AppIcon :name="ic.icon" :size="iconSz" /><span v-if="ic.shortcut" class="sc-badge"></span></div>
         <div class="lbl">{{ ic.name }}</div>
@@ -40,9 +41,11 @@ import { useWindows } from '../../stores/windows'
 import { useTransfer } from '../../stores/transfer'
 import { useContextMenu } from '../../stores/ui'
 import { useToast, useUiDialog } from '../../stores/dialog'
-import { useDesktopIcons, visibleApps } from '../../stores/apps'
+import { useDesktopIcons, visibleApps, type DesktopAppIcon } from '../../stores/apps'
 import { useAppState } from '../../stores/appstate'
-import { blankShortcutMenu, shortcutIconMenu } from '../../stores/desktopMenus'
+import { useRecycle } from '../../stores/recycle'
+import { blankShortcutMenu, selectionIconMenu } from '../../stores/desktopMenus'
+import { useDesktopSelection } from '../../shell/useDesktopSelection'
 import { fsApi } from '../../api/modules'
 import { wallpaperClass } from '../../assets/wallpapers'
 import WinWindowFrame from './WinWindowFrame.vue'
@@ -68,16 +71,19 @@ const ctx = useContextMenu()
 const toast = useToast()
 const uiDlg = useUiDialog()
 const appstate = useAppState()
+const recycle = useRecycle()
 const iconSz = computed(() => ({ sm: 32, md: 44, lg: 56 })[appstate.iconSize])
 
-const sel = ref('')
-const selRect = ref<null | { left: string; top: string; width: string; height: string }>(null)
-
-interface DeskIcon { id: string; name: string; icon: string; appId: string; shortcut?: boolean }
+const deskEl = ref<HTMLElement | null>(null)
+type DeskIcon = DesktopAppIcon
 const { icons, dragStart, drop } = useDesktopIcons([
   { id: 'thispc', name: '此电脑', icon: 'thispc', appId: 'explorer' },
   { id: 'recycle', name: '回收站', icon: 'recycle', appId: 'recycle' }
 ])
+const {
+  selRect, marqueeActive, isSelected, clearSelection, onIconMouseDown, onDeskMouseDown,
+  prepareIconContext, blurDesktop,
+} = useDesktopSelection({ icons, rootRef: deskEl, onDeleteShortcuts: deleteShortcuts })
 onMounted(async () => {
   window.addEventListener('cp-close-window', (e: any) => store.close(e.detail))
   if (!session.user) {
@@ -99,6 +105,7 @@ function onIconDblClick(ic: DeskIcon) {
 }
 
 function launch(ic: DeskIcon) {
+  blurDesktop()
   if (ic.appId === 'recycle') { store.open('recycle', null, { title: '回收站', icon: 'recycle' }); return }
   if (ic.appId === 'explorer' || ic.appId === 'thispc') {
     store.open('explorer', { thispc: true }, { title: '此电脑', icon: 'thispc', w: 1000, h: 640 })
@@ -107,13 +114,8 @@ function launch(ic: DeskIcon) {
   store.open(ic.appId)
 }
 
-function onDeskDown(e: MouseEvent) {
-  if (e.button !== 0) return
-  sel.value = ''
-  // 框选动画（简化：仅清除选择）
-}
-
 function onDeskCtx(e: MouseEvent) {
+  clearSelection()
   // 演示站桌面右键：刷新 / 切换主题 / 个性化 / 关于（1:1 项目集）
   // 个性化（主题/深色）为管理员全局设置：非管理员（含游客）不显示这些入口
   const isAdmin = session.user?.role === 'admin'
@@ -151,24 +153,23 @@ function onDeskCtx(e: MouseEvent) {
 
 // 图标右键：Windows 式——回收站菜单带「清空回收站」（一键永久物理删除，空时禁用）
 async function onIconCtx(ic: DeskIcon, e: MouseEvent) {
-  sel.value = ic.id
-  // 用户自建快捷方式：打开/重命名/删除；主题自有与系统桌面图标保持原菜单
-  const scMenu = shortcutIconMenu(ic, {
-    onOpen: () => launch(ic),
-    onRename: () => renameShortcut(ic),
-    onDelete: () => deleteShortcut(ic),
+  // 右键未选中图标先单选；右键多选集合中的图标保留多选
+  const selected = prepareIconContext(ic)
+  const menu = selectionIconMenu(selected, {
+    onOpen: (target) => launch(target),
+    onRename: (target) => renameShortcut(target),
+    onDelete: (ids) => deleteShortcuts(ids),
   })
-  if (scMenu) {
-    ctx.show(e.clientX, e.clientY, scMenu)
+  if (menu) {
+    ctx.show(e.clientX, e.clientY, menu)
     return
   }
   if (ic.appId === 'recycle') {
-    let count = 0
-    try { count = (await fsApi.recycleList()).length } catch { count = 1 /* 查询失败不禁用，确认后由清空结果兜底 */ }
+    if (!recycle.syncedAt) await recycle.refresh()
     ctx.show(e.clientX, e.clientY, [
       { label: '打开', icon: 'fwd', onClick: () => launch(ic) },
       { separator: true },
-      { label: '清空回收站', icon: 'trash', onClick: emptyRecycle, disabled: count === 0 }
+      { label: '清空回收站', icon: 'trash', onClick: emptyRecycle, disabled: recycle.syncedAt > 0 && !recycle.hasItems }
     ])
     return
   }
@@ -187,6 +188,7 @@ async function emptyRecycle() {
   try {
     await fsApi.recyclePurge([], true)
     toast.success('回收站已清空')
+    await recycle.refresh()
     window.dispatchEvent(new CustomEvent('cp-refresh-recycle'))
   } catch (e: any) {
     toast.error('清空失败：' + (e?.message || e))
@@ -209,10 +211,21 @@ async function renameShortcut(ic: DeskIcon) {
   appstate.renameShortcut(ic.id, name)
 }
 
-async function deleteShortcut(ic: DeskIcon) {
-  const ok = await uiDlg.confirm('删除快捷方式', `将删除桌面快捷方式「${ic.name}」，应用本体不受影响。`, { danger: true, okText: '删除' })
+async function deleteShortcuts(ids: string[]) {
+  const idSet = new Set(ids)
+  const targets = icons.value.filter(ic => ic.shortcut && idSet.has(ic.id))
+  if (!targets.length) return
+  const single = targets.length === 1
+  const ok = await uiDlg.confirm(
+    single ? '删除快捷方式' : `删除 ${targets.length} 个快捷方式`,
+    single
+      ? `将删除桌面快捷方式「${targets[0].name}」，应用本体不受影响。`
+      : `将删除选中的 ${targets.length} 个桌面快捷方式，应用本体不受影响。`,
+    { danger: true, okText: '删除' },
+  )
   if (!ok) return
-  appstate.removeShortcut(ic.id)
+  appstate.removeShortcuts(targets.map(ic => ic.id))
+  toast.success(single ? `已删除快捷方式「${targets[0].name}」` : `已删除 ${targets.length} 个快捷方式`)
 }
 
 // 会话恢复

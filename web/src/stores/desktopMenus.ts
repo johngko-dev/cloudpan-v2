@@ -47,3 +47,31 @@ export function shortcutIconMenu(
     { label: '删除快捷方式', icon: 'trash', danger: true, onClick: opts.onDelete },
   ]
 }
+
+/**
+ * 桌面多选后的右键菜单：
+ * - 单选取快捷方式：沿用「打开 / 重命名 / 删除快捷方式」；
+ * - 多选（含混合选择）：只统计并删除选区里的用户快捷方式，系统图标不可删；
+ * - 选区没有任何快捷方式：返回 null，由调用方回落到系统图标/空白菜单。
+ */
+export function selectionIconMenu(
+  selectedIcons: DesktopAppIcon[],
+  opts: { onOpen: (ic: DesktopAppIcon) => void; onRename: (ic: DesktopAppIcon) => void; onDelete: (ids: string[]) => void },
+): MenuItem[] | null {
+  const shortcuts = selectedIcons.filter(ic => ic.shortcut)
+  if (!shortcuts.length) return null
+  if (selectedIcons.length === 1) {
+    const ic = selectedIcons[0]
+    return shortcutIconMenu(ic, {
+      onOpen: () => opts.onOpen(ic),
+      onRename: () => opts.onRename(ic),
+      onDelete: () => opts.onDelete([ic.id]),
+    })
+  }
+  return [{
+    label: `删除 ${shortcuts.length} 个快捷方式`,
+    icon: 'trash',
+    danger: true,
+    onClick: () => opts.onDelete(shortcuts.map(ic => ic.id)),
+  }]
+}

@@ -133,4 +133,21 @@ describe('appstate 桌面快捷方式', () => {
     expect(s.hasShortcut('terminal')).toBe(false)
     expect(h.set).toHaveBeenCalledWith('desktop_shortcuts', '[]')
   })
+
+  it('removeShortcuts：一次批量删除多个快捷方式并只持久化一次，未命中不写入', () => {
+    const s = useAppState()
+    const a = s.addShortcut('notepad')
+    const b = s.addShortcut('terminal')
+    s.addShortcut('calculator')
+    h.set.mockClear()
+
+    s.removeShortcuts([a, b, 'not-exist'])
+    expect(s.shortcuts.map(x => x.appId)).toEqual(['calculator'])
+    expect(h.set).toHaveBeenCalledTimes(1)
+    expect(h.set).toHaveBeenCalledWith('desktop_shortcuts', JSON.stringify([{ id: s.shortcuts[0].id, appId: 'calculator' }]))
+
+    h.set.mockClear()
+    s.removeShortcuts(['not-exist'])
+    expect(h.set).not.toHaveBeenCalled()
+  })
 })
