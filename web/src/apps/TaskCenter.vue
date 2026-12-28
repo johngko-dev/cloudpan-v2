@@ -185,42 +185,44 @@
         </select>
         <button class="btn" @click="loadHistory(true)">筛选</button>
       </div>
-      <div v-if="histLoading && !histItems.length" class="tc-empty">正在加载操作记录…</div>
-      <div v-else-if="!histItems.length" class="tc-empty">暂无符合条件的操作记录</div>
-      <template v-for="grp in histGroups" :key="grp.date">
-        <div class="tc-date"><span>{{ grp.date }}</span><span class="tc-date-n">{{ grp.items.length }} 条</span></div>
-        <div v-for="it in grp.items" :key="it.id" class="tc-hist-row" :class="[it.status || 'success', { open: expandedId === it.id }]" @click="toggleHist(it.id)">
-          <div class="tc-hist-ico" :class="it.status || 'success'">
-            <AppIcon :name="histIcon(it)" :size="17" />
-          </div>
-          <div class="tc-hist-main">
-            <div class="tc-hist-line">
-              <span class="tc-hist-act">{{ actionLabel(it) }}</span>
-              <span v-if="it.status === 'failed'" class="tc-badge fail">失败</span>
-              <span v-else-if="it.status === 'running'" class="tc-badge run">进行中</span>
-              <span v-else-if="it.status === 'cancelled'" class="tc-badge idle">已取消</span>
-              <span v-else class="tc-badge ok">成功</span>
-              <span class="tc-hist-time" :title="fmtFullTime(it.createdAt)">{{ timeAgo(it.createdAt) }}</span>
+      <div class="tc-history-scroll">
+        <div v-if="histLoading && !histItems.length" class="tc-empty">正在加载操作记录…</div>
+        <div v-else-if="!histItems.length" class="tc-empty">暂无符合条件的操作记录</div>
+        <template v-for="grp in histGroups" :key="grp.date">
+          <div class="tc-date"><span>{{ grp.date }}</span><span class="tc-date-n">{{ grp.items.length }} 条</span></div>
+          <div v-for="it in grp.items" :key="it.id" class="tc-hist-row" :class="[it.status || 'success', { open: expandedId === it.id }]" @click="toggleHist(it.id)">
+            <div class="tc-hist-ico" :class="it.status || 'success'">
+              <AppIcon :name="histIcon(it)" :size="17" />
             </div>
-            <div class="tc-hist-target" :title="histTarget(it)">{{ it.detail || histTarget(it) }}</div>
-            <div v-if="it.error" class="tc-hist-err">原因：{{ it.error }}</div>
-            <div v-if="expandedId === it.id" class="tc-hist-detail">
-              <div><b>动作：</b>{{ it.action }}（{{ actionLabel(it) }}）</div>
-              <div v-if="it.policyName || it.policyId"><b>源位置：</b>{{ it.policyName || ('策略#' + it.policyId) }}:{{ it.path || '/' }}</div>
-              <div v-else-if="it.path"><b>路径：</b>{{ it.path }}</div>
-              <div v-if="it.destPolicyName || it.destPolicyId"><b>目标位置：</b>{{ it.destPolicyName || ('策略#' + it.destPolicyId) }}:{{ it.destPath || '/' }}</div>
-              <div v-if="it.itemCount"><b>项目数：</b>{{ it.itemCount }}<template v-if="it.sizeBytes"> · {{ fmtSize(it.sizeBytes) }}</template></div>
-              <div v-if="it.durationMs != null && it.durationMs > 0"><b>耗时：</b>{{ fmtDuration(it.durationMs) }}</div>
-              <div v-if="it.source"><b>来源：</b>{{ sourceLabel(it.source) }}</div>
-              <div v-if="it.taskId"><b>任务 ID：</b>{{ it.taskId }}</div>
-              <div><b>时间：</b>{{ fmtFullTime(it.createdAt) }}<template v-if="it.ip"> · IP {{ it.ip }}</template></div>
-              <div v-if="it.meta"><b>附加信息：</b><code>{{ it.meta }}</code></div>
+            <div class="tc-hist-main">
+              <div class="tc-hist-line">
+                <span class="tc-hist-act">{{ actionLabel(it) }}</span>
+                <span v-if="it.status === 'failed'" class="tc-badge fail">失败</span>
+                <span v-else-if="it.status === 'running'" class="tc-badge run">进行中</span>
+                <span v-else-if="it.status === 'cancelled'" class="tc-badge idle">已取消</span>
+                <span v-else class="tc-badge ok">成功</span>
+                <span class="tc-hist-time" :title="fmtFullTime(it.createdAt)">{{ timeAgo(it.createdAt) }}</span>
+              </div>
+              <div class="tc-hist-target" :title="histTarget(it)">{{ it.detail || histTarget(it) }}</div>
+              <div v-if="it.error" class="tc-hist-err">原因：{{ it.error }}</div>
+              <div v-if="expandedId === it.id" class="tc-hist-detail">
+                <div><b>动作：</b>{{ it.action }}（{{ actionLabel(it) }}）</div>
+                <div v-if="it.policyName || it.policyId"><b>源位置：</b>{{ it.policyName || ('策略#' + it.policyId) }}:{{ it.path || '/' }}</div>
+                <div v-else-if="it.path"><b>路径：</b>{{ it.path }}</div>
+                <div v-if="it.destPolicyName || it.destPolicyId"><b>目标位置：</b>{{ it.destPolicyName || ('策略#' + it.destPolicyId) }}:{{ it.destPath || '/' }}</div>
+                <div v-if="it.itemCount"><b>项目数：</b>{{ it.itemCount }}<template v-if="it.sizeBytes"> · {{ fmtSize(it.sizeBytes) }}</template></div>
+                <div v-if="it.durationMs != null && it.durationMs > 0"><b>耗时：</b>{{ fmtDuration(it.durationMs) }}</div>
+                <div v-if="it.source"><b>来源：</b>{{ sourceLabel(it.source) }}</div>
+                <div v-if="it.taskId"><b>任务 ID：</b>{{ it.taskId }}</div>
+                <div><b>时间：</b>{{ fmtFullTime(it.createdAt) }}<template v-if="it.ip"> · IP {{ it.ip }}</template></div>
+                <div v-if="it.meta"><b>附加信息：</b><code>{{ it.meta }}</code></div>
+              </div>
             </div>
           </div>
+        </template>
+        <div v-if="histItems.length < histTotal" class="tc-more">
+          <button class="btn" :disabled="histLoading" @click="loadHistory(false)">{{ histLoading ? '加载中…' : `加载更多（已显示 ${histItems.length}/${histTotal}）` }}</button>
         </div>
-      </template>
-      <div v-if="histItems.length < histTotal" class="tc-more">
-        <button class="btn" :disabled="histLoading" @click="loadHistory(false)">{{ histLoading ? '加载中…' : `加载更多（已显示 ${histItems.length}/${histTotal}）` }}</button>
       </div>
     </div>
 
@@ -694,15 +696,14 @@ onBeforeUnmount(stopPolling)
 </script>
 
 <style scoped>
-.tc-root { display: flex; flex-direction: column }
+.tc-root { display: flex; flex-direction: column; min-height: 0 }
 .tc-sub { font-size: 12px; color: var(--text-3); margin-left: 6px }
-.tc-body { flex: 1; overflow: auto; padding: 8px 16px 16px }
+.tc-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 8px 16px 16px }
 .tc-sec { margin-top: 10px }
 .tc-sec-title {
   display: flex; align-items: center; gap: 7px;
   font-size: 13px; font-weight: 600; color: var(--text-2);
-  padding: 6px 2px; position: sticky; top: 0;
-  background: var(--bg1); z-index: 1;
+  padding: 6px 2px;
 }
 .tc-sec-count {
   font-size: 11px; color: var(--text-3); font-weight: 400;
@@ -746,9 +747,11 @@ onBeforeUnmount(stopPolling)
 .tc-errmsg { width: 100%; font-size: 12px; color: var(--danger) }
 .tc-tabs { display: flex; gap: 2px; margin-left: 12px; background: rgba(127,127,127,.12); border-radius: 8px; padding: 2px; }
 .tc-tab { border: 0; background: transparent; color: var(--text-2); font-size: 12.5px; padding: 4px 10px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
-.tc-tab.on { background: var(--bg1, #fff); color: var(--text-1); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.tc-tab.on { background: var(--bg, #fff); color: var(--text-1); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .tc-tab-n { font-size: 10.5px; background: rgba(127,127,127,.18); border-radius: 999px; padding: 0 6px; }
-.tc-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 2px 12px; position: sticky; top: 0; background: var(--bg1); z-index: 2; }
+.tc-body.tc-history { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.tc-history-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 16px 4px; }
+.tc-filters { flex: none; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px 12px; }
 .tc-search { flex: 1; min-width: 180px; }
 .tc-date { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-2); padding: 12px 4px 4px; }
 .tc-date-n { font-weight: 400; font-size: 11px; color: var(--text-3); }

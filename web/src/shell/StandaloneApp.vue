@@ -33,7 +33,7 @@
     </div>
 
     <!-- 全屏应用（无桌面/任务栏外壳） -->
-    <div v-else-if="appComp" style="width: 100%; height: 100%; display: flex; flex-direction: column; background: var(--bg1)">
+    <div v-else-if="appComp" style="width: 100%; height: 100%; display: flex; flex-direction: column; background: var(--bg)">
       <div style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--stroke); flex: none; background: var(--card)">
         <AppIcon :name="app?.icon || 'app'" :size="17" />
         <b style="font-size: 13px">{{ app?.name }}</b>
