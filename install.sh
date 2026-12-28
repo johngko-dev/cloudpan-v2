@@ -129,11 +129,23 @@ gen_pass() {
 
 resolve_version() {
     if [ "$VERSION" = "latest" ] || [ -z "$VERSION" ]; then
-        # 仓库还有 render-helper 等非核心 Release，/releases/latest 可能指向 helper-v*；
-        # 从 releases.atom 中筛选最新的 vX.Y.Z 核心发布标签。
-        local feed tag
-        feed="$(curl -fsSL --retry 3 --max-time 30 "https://github.com/$REPO/releases.atom" 2>/dev/null || true)"
-        tag="$(printf '%s' "$feed" | grep -oE '/releases/tag/[^"<]+' | sed 's#.*/releases/tag/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$' | head -1 || true)"
+        local tag=""
+        # 本地发布包（解压后的 Release 压缩包 / 源码包）优先读取包内 VERSION，避免把本地旧包误装成最新版
+        if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/VERSION" ]; then
+            tag="$(head -n 1 "$SCRIPT_DIR/VERSION" 2>/dev/null | tr -d '\r' | tr -d '[:space:]')"
+            case "$tag" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "本地发布包 VERSION 文件内容无效: $SCRIPT_DIR/VERSION" ;; esac
+        fi
+        # 兼容没有 VERSION 文件的旧发布包：尝试从目录名 cloudpan-<os>-<arch>-vX.Y.Z 识别版本
+        if [ -z "$tag" ] && [ -n "$SCRIPT_DIR" ]; then
+            tag="$(basename "$SCRIPT_DIR" | sed -nE 's/^cloudpan-[a-z0-9-]+-(v[0-9]+\.[0-9]+\.[0-9]+[-.0-9A-Za-z]*)$/\1/p')"
+        fi
+        if [ -z "$tag" ]; then
+            # 在线安装：仓库还有 render-helper 等非核心 Release，/releases/latest 可能指向 helper-v*；
+            # 从 releases.atom 中筛选最新的 vX.Y.Z 核心发布标签。
+            local feed
+            feed="$(curl -fsSL --retry 3 --max-time 30 "https://github.com/$REPO/releases.atom" 2>/dev/null || true)"
+            tag="$(printf '%s' "$feed" | grep -oE '/releases/tag/[^"<]+' | sed 's#.*/releases/tag/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$' | head -1 || true)"
+        fi
         [ -n "$tag" ] || die "无法解析最新核心 Release 版本（可检查网络或使用 --version vX.Y.Z 指定）"
         VERSION="$tag"
     fi
@@ -254,6 +266,15 @@ install_binary() {
     [ -f "$src_dir/env.example" ] && install -m 644 "$src_dir/env.example" "$INSTALL_DIR/env.example" || true
     [ -f "$src_dir/LICENSE" ] && install -m 644 "$src_dir/LICENSE" "$INSTALL_DIR/LICENSE" || true
     [ -f "$src_dir/README-install.txt" ] && install -m 644 "$src_dir/README-install.txt" "$INSTALL_DIR/README-install.txt" || true
+    [ -f "$src_dir/VERSION" ] && install -m 644 "$src_dir/VERSION" "$INSTALL_DIR/VERSION" || true
+    # 安装目录自带与发布包一致的启动/停止/状态等公开管理脚本（与 Windows 安装目录保持一致）
+    for helper in start.sh stop.sh restart.sh status.sh logs.sh upgrade.sh; do
+        if [ -f "$src_dir/$helper" ]; then
+            install -m 755 "$src_dir/$helper" "$INSTALL_DIR/$helper"
+        elif [ -f "$src_dir/deploy/user/unix/$helper" ]; then
+            install -m 755 "$src_dir/deploy/user/unix/$helper" "$INSTALL_DIR/$helper"
+        fi
+    done
     if [ -d "$src_dir/deploy" ]; then
         rm -rf "$INSTALL_DIR/deploy"
         cp -R "$src_dir/deploy" "$INSTALL_DIR/deploy"

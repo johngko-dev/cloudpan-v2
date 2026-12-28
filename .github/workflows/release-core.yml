@@ -125,7 +125,13 @@ jobs:
           tar -xzf "$asset" -C "$RUNNER_TEMP/pkg"
           cd "$RUNNER_TEMP/pkg"
           chmod +x install.sh cloudpan cloudpanctl
+          pkg_tag=$(tr -d '\r\n[:space:]' < VERSION)
+          [ -n "$pkg_tag" ] || { echo 'package VERSION missing' >&2; exit 1; }
           bash install.sh --dir "$RUNNER_TEMP/cloudpan-test" --port 18999 --admin-password 'SmokeTest12345' --no-start
+          grep -qx "VERSION=$pkg_tag" "$RUNNER_TEMP/cloudpan-test/cloudpan.meta"
+          for helper in start.sh stop.sh restart.sh status.sh logs.sh upgrade.sh; do
+            [ -x "$RUNNER_TEMP/cloudpan-test/$helper" ] || { echo "missing installed helper: $helper" >&2; exit 1; }
+          done
           "$RUNNER_TEMP/cloudpan-test/cloudpanctl" start
           ok=0
           for i in $(seq 1 45); do
@@ -155,8 +161,15 @@ jobs:
           $asset = Get-ChildItem dist -Filter 'cloudpan-windows-*.zip' | Select-Object -First 1
           $pkg = Join-Path $env:RUNNER_TEMP 'pkg'
           Expand-Archive -LiteralPath $asset.FullName -DestinationPath $pkg -Force
+          $verTag = (Get-Content -LiteralPath (Join-Path $pkg 'VERSION') -Raw).Trim()
+          if (-not $verTag -or $verTag -eq 'latest') { throw "package VERSION invalid: $verTag" }
           $dir = Join-Path $env:RUNNER_TEMP 'cloudpan-test'
           & powershell -ExecutionPolicy Bypass -File (Join-Path $pkg 'install.ps1') -Dir $dir -Port 18999 -AdminPassword 'SmokeTest12345' -NoStart
+          $meta = Get-Content -LiteralPath (Join-Path $dir 'cloudpan.meta') -Raw
+          if ($meta -notmatch ("(?m)^VERSION=" + [regex]::Escape($verTag) + "\r?$")) { throw "installed meta version mismatch: $meta" }
+          foreach ($helper in @('cloudpan-run.cmd','cloudpan-run.ps1','start.bat','stop.bat','restart.bat','status.bat','logs.bat','upgrade.bat','upgrade.ps1')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $dir $helper))) { throw "installed helper missing: $helper" }
+          }
           & powershell -ExecutionPolicy Bypass -File (Join-Path $dir 'cloudpanctl.ps1') start
           $ok = $false
           for ($i = 0; $i -lt 45; $i++) {

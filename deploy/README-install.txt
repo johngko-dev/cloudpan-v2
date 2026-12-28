@@ -5,6 +5,7 @@
 # 也可以下载对应平台压缩包后，在包目录内运行本地一键部署：
 #   Linux / macOS:  bash install.sh
 #   Windows x64:    powershell -ExecutionPolicy Bypass -File .\install.ps1
+#                   （也可直接双击 install.bat；在解压目录直接双击 start.bat 会自动完成安装并启动）
 #
 # 默认端口：18322
 # 默认数据目录：<安装目录>/data
@@ -15,3 +16,4 @@
 # 常用管理命令（安装完成后）：
 #   Linux / macOS: cloudpanctl status|logs|restart|stop|uninstall [--purge]
 #   Windows:       powershell -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\Programs\CloudPan\cloudpanctl.ps1" status
+#                  安装目录内同样提供 start.bat / stop.bat / restart.bat / status.bat / logs.bat / upgrade.bat 可直接双击

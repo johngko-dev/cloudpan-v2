@@ -51,26 +51,56 @@ $tmpDir = Join-Path $env:TEMP ("cloudpan-install-" + [guid]::NewGuid().ToString(
 New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 try {
 
+function Normalize-Version([string]$Raw) {
+    if (-not $Raw) { return '' }
+    $v = $Raw.Trim()
+    if ($v -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$') { return '' }
+    if (-not $v.StartsWith('v')) { $v = "v$v" }
+    return $v
+}
+
 function Resolve-Version {
-    if (-not $Version -or $Version -eq 'latest') {
-        # 仓库还发布 render-helper 等非核心 Release，/releases/latest 可能指向 helper-v*；
-        # 从 releases.atom 中筛选最新的 vX.Y.Z 核心发布标签。
-        $feed = ''
-        try {
-            $feed = (Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/releases.atom" -TimeoutSec 30).Content
-        } catch {
-            Die "无法获取 Release 列表（可检查网络或使用 -Version vX.Y.Z）"
-        }
-        $tag = $null
-        foreach ($m in [regex]::Matches($feed, '/releases/tag/([^"<]+)')) {
-            $candidate = $m.Groups[1].Value
-            if ($candidate -match '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$') { $tag = $candidate; break }
-        }
-        if (-not $tag) { Die '无法解析最新核心 Release 版本（可检查网络或使用 -Version vX.Y.Z）' }
-        $Version = $tag
+    # 1) 命令行显式指定的版本优先
+    if ($Version -and $Version -ne 'latest') {
+        $norm = Normalize-Version $Version
+        if (-not $norm) { Die "版本号格式无效: $Version" }
+        $script:Version = $norm
+        return
     }
-    if (-not $Version.StartsWith('v')) { $Version = "v$Version" }
-    if ($Version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$') { Die "版本号格式无效: $Version" }
+    # 2) 本地发布包内附 VERSION 文件（或目录名 cloudpan-windows-amd64-vX.Y.Z）优先，避免把本地旧包误当成最新版
+    if ($scriptDir) {
+        $versionFile = Join-Path $scriptDir 'VERSION'
+        if (Test-Path -LiteralPath $versionFile) {
+            $raw = Get-Content -LiteralPath $versionFile -TotalCount 1 -ErrorAction SilentlyContinue
+            $norm = Normalize-Version ([string]$raw)
+            if (-not $norm) { Die "本地发布包 VERSION 文件内容无效: $versionFile" }
+            $script:Version = $norm
+            return
+        }
+        if (Test-Path -LiteralPath (Join-Path $scriptDir 'cloudpan.exe')) {
+            $leaf = Split-Path -Leaf $scriptDir
+            if ($leaf -match '^cloudpan-windows-amd64-(v?[0-9]+\.[0-9]+\.[0-9]+[-.0-9A-Za-z]*)$') {
+                $norm = Normalize-Version $Matches[1]
+                if ($norm) { $script:Version = $norm; return }
+            }
+            Die '无法从本地发布包确定版本，请使用 -Version vX.Y.Z 指定'
+        }
+    }
+    # 3) 在线安装：仓库还发布 render-helper 等非核心 Release，/releases/latest 可能指向 helper-v*；
+    # 从 releases.atom 中筛选最新的 vX.Y.Z 核心发布标签。
+    $feed = ''
+    try {
+        $feed = (Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/releases.atom" -TimeoutSec 30).Content
+    } catch {
+        Die "无法获取 Release 列表（可检查网络或使用 -Version vX.Y.Z）"
+    }
+    $tag = $null
+    foreach ($m in [regex]::Matches($feed, '/releases/tag/([^"<]+)')) {
+        $candidate = $m.Groups[1].Value
+        if ($candidate -match '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$') { $tag = $candidate; break }
+    }
+    if (-not $tag) { Die '无法解析最新核心 Release 版本（可检查网络或使用 -Version vX.Y.Z）' }
+    $script:Version = $tag
 }
 
 function Download-File([string]$url, [string]$out) {
@@ -243,7 +273,7 @@ if ($Mode -eq 'binary') {
     }
     if (-not (Test-Path (Join-Path $srcDir 'cloudpan.exe'))) { Die '发布包中缺少 cloudpan.exe' }
     Copy-Item -LiteralPath (Join-Path $srcDir 'cloudpan.exe') -Destination (Join-Path $Dir 'cloudpan.exe') -Force
-    foreach ($f in @('cloudpanctl.ps1', 'env.example', 'LICENSE', 'README-install.txt')) {
+    foreach ($f in @('cloudpanctl.ps1', 'start.bat', 'stop.bat', 'restart.bat', 'status.bat', 'logs.bat', 'upgrade.bat', 'upgrade.ps1', 'env.example', 'LICENSE', 'README-install.txt')) {
         if (Test-Path (Join-Path $srcDir $f)) { Copy-Item -LiteralPath (Join-Path $srcDir $f) -Destination (Join-Path $Dir $f) -Force }
     }
     if (Test-Path (Join-Path $srcDir 'deploy')) {

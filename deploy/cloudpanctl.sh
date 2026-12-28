@@ -31,7 +31,12 @@ read_meta() {
 }
 read_meta
 MODE="${META_MODE:-binary}"
-[ -f "$ENV_FILE" ] || die "未找到配置文件 $ENV_FILE（请确认在安装目录运行）"
+if [ ! -f "$ENV_FILE" ]; then
+    if [ -f "$DIR/install.sh" ] && [ ! -f "$META_FILE" ]; then
+        die "当前目录是安装包解压目录，尚未安装。请先运行 bash install.sh 完成安装。"
+    fi
+    die "未找到配置文件 $ENV_FILE（请确认在安装目录运行）"
+fi
 
 load_env() {
     while IFS='=' read -r k v || [ -n "$k" ]; do

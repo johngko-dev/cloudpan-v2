@@ -37,10 +37,10 @@ powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.c
 powershell -ExecutionPolicy Bypass -Command "$env:CP_INSTALL_SOURCE='1'; irm https://raw.githubusercontent.com/johngko-dev/cloudpan-v2/main/install.ps1 | iex"
 ```
 
-也可以到 [GitHub Releases](https://github.com/johngko-dev/cloudpan-v2/releases) 下载对应平台的二进制包（Linux / macOS 为 `.tar.gz`，Windows 为 `.zip`，附 `SHA256SUMS`），解压后在包目录执行 `bash install.sh`（Windows：`powershell -ExecutionPolicy Bypass -File .\install.ps1`）即可本地一键部署。指定安装目录、端口或管理员密码时追加 `--dir` / `--port` / `--admin-user` / `--admin-password`（Windows 参数为 `-Dir` / `-Port` / `-AdminUser` / `-AdminPassword`）；安装脚本会自动下载并校验 SHA-256。
+也可以到 [GitHub Releases](https://github.com/johngko-dev/cloudpan-v2/releases) 下载对应平台的二进制包（Linux / macOS 为 `.tar.gz`，Windows 为 `.zip`，附 `SHA256SUMS`），解压后在包目录执行 `bash install.sh`（Windows：双击 `install.bat`，或执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`；在解压目录直接双击 `start.bat` 也会自动安装并启动）即可本地一键部署。指定安装目录、端口或管理员密码时追加 `--dir` / `--port` / `--admin-user` / `--admin-password`（Windows 参数为 `-Dir` / `-Port` / `-AdminUser` / `-AdminPassword`）；安装脚本会自动下载并校验 SHA-256。
 
 - **发布资产矩阵**：`cloudpan-linux-amd64-vX.Y.Z.tar.gz`、`cloudpan-linux-arm64-vX.Y.Z.tar.gz`、`cloudpan-darwin-amd64-vX.Y.Z.tar.gz`、`cloudpan-darwin-arm64-vX.Y.Z.tar.gz`、`cloudpan-windows-amd64-vX.Y.Z.zip` 与 `SHA256SUMS`；源码压缩包直接使用 GitHub tag 自动生成的归档。
-- **安装后管理**：Linux / macOS 执行 `cloudpanctl status|logs|restart|stop|uninstall [--purge]`；Windows 执行 `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\CloudPan\cloudpanctl.ps1" status`。Linux root 安装使用 systemd，macOS 使用 launchd，Windows 使用计划任务；非 root 环境使用后台进程。
+- **安装后管理**：Linux / macOS 执行 `cloudpanctl status|logs|restart|stop|uninstall [--purge]`；Windows 执行 `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\CloudPan\cloudpanctl.ps1" status`，或直接双击安装目录内的 `start.bat` / `stop.bat` / `restart.bat` / `status.bat` / `logs.bat` / `upgrade.bat`。Linux root 安装使用 systemd，macOS 使用 launchd，Windows 使用计划任务；非 root 环境使用后台进程。
 - **应用中心统一从官方商店安装插件**：无论源码版还是二进制版，安装完成后都只有一个纯核心程序；打开桌面「应用中心」后，所有可选应用（白板、云绘、云幕剪辑、Office 编辑器、天气等）统一从 `https://yun.johngko.com/appstore/v1` 下载并按官方 Ed25519 公钥验签安装，源码版与二进制版共用同一插件来源，不随包分发任何插件源码或插件二进制。
 - **在线升级**：核心支持在管理后台检查并安装新版本；更新器会按当前系统与架构自动选择对应平台的 Release 资产，下载校验后替换并重启（Windows 通过重启进程完成替换）。
 

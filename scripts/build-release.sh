@@ -56,6 +56,7 @@ mkdir -p "$TMP"
 
 copy_common_unix() {
     local stage="$1"
+    printf '%s\n' "$VERSION" > "$stage/VERSION"
     cp "$ROOT/install.sh" "$stage/install.sh"
     cp "$ROOT/env.example" "$stage/env.example"
     cp "$ROOT/LICENSE" "$stage/LICENSE" 2>/dev/null || true
@@ -72,6 +73,7 @@ copy_common_unix() {
 }
 copy_common_windows() {
     local stage="$1"
+    printf '%s\n' "$VERSION" > "$stage/VERSION"
     cp "$ROOT/install.ps1" "$stage/install.ps1"
     cp "$ROOT/env.example" "$stage/env.example"
     cp "$ROOT/LICENSE" "$stage/LICENSE" 2>/dev/null || true
@@ -209,6 +211,8 @@ for f in ("start.bat", "stop.bat", "restart.bat", "status.bat", "logs.bat", "upg
     add_root(os.path.join("deploy", "user", "windows", f), f)
 add_root(os.path.join("deploy", "cloudpanctl.sh"), "cloudpanctl", 0o755)
 add_root(os.path.join("deploy", "cloudpanctl.ps1"), "cloudpanctl.ps1")
+with open(os.path.join(stage, "VERSION"), "w", encoding="utf-8") as vf:
+    vf.write(version + "\n")
 with tarfile.open(out, "w:gz") as tar:
     for base, dirs, files in os.walk(stage):
         dirs[:] = sorted(dirs)

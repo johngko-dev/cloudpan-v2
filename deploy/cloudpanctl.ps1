@@ -21,6 +21,36 @@ $LogFile = Join-Path $Dir 'logs\cloudpan.log'
 
 function Say([string]$m) { Write-Host "[cloudpanctl] $m" }
 function Die([string]$m) { Write-Host "[cloudpanctl] 错误: $m" -ForegroundColor Red; exit 1 }
+
+# 从 Release 压缩包解压目录直接双击/运行管理脚本时的兜底：
+# - 若本机已有正式安装（默认 %LOCALAPPDATA%\Programs\CloudPan），把命令转交给已安装目录；
+# - 若尚未安装且命令是 start，自动执行同目录 install.ps1 完成安装并启动。
+$IsPackageDir = (Test-Path -LiteralPath (Join-Path $Dir 'install.ps1')) -and -not (Test-Path -LiteralPath $MetaFile) -and -not (Test-Path -LiteralPath $Runner)
+if ($IsPackageDir) {
+    $installedCtl = ''
+    if ($env:LOCALAPPDATA) {
+        $stdCtl = Join-Path $env:LOCALAPPDATA 'Programs\CloudPan\cloudpanctl.ps1'
+        if ((Test-Path -LiteralPath $stdCtl) -and ([IO.Path]::GetFullPath($stdCtl) -ine [IO.Path]::GetFullPath((Join-Path $Dir 'cloudpanctl.ps1')))) { $installedCtl = $stdCtl }
+    }
+    if ($installedCtl) {
+        Say "当前目录是发布包解压目录，已检测到已安装的 CloudPan，转交已安装目录执行: $installedCtl"
+        $fwd = @($Command)
+        if ($Arg1) { $fwd += $Arg1 }
+        if ($Rest -and $Rest.Count -gt 0) { $fwd += $Rest }
+        if ($Purge) { $fwd += '-Purge' }
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installedCtl @fwd
+        exit $LASTEXITCODE
+    }
+    if ($Command.ToLowerInvariant() -eq 'start') {
+        Say '当前目录是发布包解压目录，尚未安装；开始执行一键安装 ...'
+        $installArgs = @()
+        if ($Rest -and $Rest.Count -gt 0) { $installArgs += $Rest }
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Dir 'install.ps1') @installArgs
+        exit $LASTEXITCODE
+    }
+    Die "当前目录是发布包解压目录，尚未安装。请先运行同目录的 install.bat，或执行: powershell -ExecutionPolicy Bypass -File `"$Dir\install.ps1`" 完成安装。"
+}
+
 if (-not (Test-Path $EnvFile)) { Die "未找到配置文件 $EnvFile" }
 
 function Load-Env {
@@ -72,7 +102,7 @@ function Start-Service {
         Start-Sleep -Seconds 2
         if (Get-CloudPanProc) { Say '已通过计划任务启动 CloudPan'; return }
     }
-    if (-not (Test-Path $Runner)) { Die "缺少启动包装脚本 $Runner" }
+    if (-not (Test-Path $Runner)) { Die "缺少启动包装脚本 $Runner（安装目录不完整，请重新运行 install.ps1 修复安装）" }
     Say '后台启动 CloudPan ...'
     Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"$Runner`"" -WindowStyle Hidden
 }
