@@ -10,10 +10,14 @@ import (
 )
 
 func TestValidateLocalRootPathDefaultsAndRejections(t *testing.T) {
-	dataDir := t.TempDir()
+	projectRoot := t.TempDir()
+	dataDir := filepath.Join(projectRoot, "server", "data")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	programDir, installDir := serverInstallDirs()
-	// 默认路径允许并自动准备对象存储结构
-	def := filepath.Join(dataDir, "storage", "c")
+	// 默认路径允许并自动准备对象存储结构：项目根目录 storage/c，而不是 dataDir/storage
+	def := filepath.Join(projectRoot, "storage", "c")
 	got, err := validateLocalRootPath(def, dataDir, 0)
 	if err != nil || got != def {
 		t.Fatalf("默认绝对路径应合法: got=%q err=%v", got, err)
@@ -29,6 +33,9 @@ func TestValidateLocalRootPathDefaultsAndRejections(t *testing.T) {
 	}
 	if _, err := validateLocalRootPath(filepath.Join(dataDir, "other"), dataDir, 0); err == nil {
 		t.Fatal("程序数据目录内非 storage 路径必须拒绝，避免误覆盖数据库/回收站")
+	}
+	if _, err := validateLocalRootPath(filepath.Join(dataDir, "storage", "c"), dataDir, 0); err == nil {
+		t.Fatal("新挂载不允许使用 server/data 下的 storage 路径")
 	}
 	if programDir != "" {
 		if _, err := validateLocalRootPath(programDir, dataDir, 0); err == nil {
@@ -82,5 +89,27 @@ func TestValidateLocalRootPathDefaultsAndRejections(t *testing.T) {
 	}
 	if _, err := validateLocalRootPath(foreign, dataDir, 0); err == nil {
 		t.Fatal("非空非 CloudPan 目录必须拒绝")
+	}
+}
+
+func TestValidateLocalRootPathAllowsLegacyDataStorageOnlyWhenEditing(t *testing.T) {
+	projectRoot := t.TempDir()
+	dataDir := filepath.Join(projectRoot, "server", "data")
+	legacy := filepath.Join(dataDir, "storage", "y")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fscore.InitBlobStore(legacy); err != nil {
+		t.Fatalf("init legacy blob store: %v", err)
+	}
+	p := model.Policy{Name: "旧版默认盘", Letter: "Y", Type: "local", RootPath: legacy, Status: "active"}
+	if err := model.DB.Create(&p).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateLocalRootPath(legacy, dataDir, 0); err == nil {
+		t.Fatal("新策略仍不应允许 server/data/storage 路径")
+	}
+	if got, err := validateLocalRootPath(legacy, dataDir, p.ID); err != nil || got != legacy {
+		t.Fatalf("编辑存量旧策略应兼容原路径: got=%q err=%v", got, err)
 	}
 }

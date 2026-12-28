@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"cloudpan/internal/config"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/fscore"
 	"cloudpan/internal/model"
@@ -33,10 +34,10 @@ func (h *AdminHandler) StoragePaths(c *gin.Context) {
 	if abs, err := filepath.Abs(dataDir); err == nil {
 		dataDir = filepath.Clean(abs)
 	}
-	storageRoot = filepath.Join(dataDir, "storage")
+	storageRoot = config.DefaultStorageRoot(dataDir)
 	programDir, installDir := serverInstallDirs()
 	letter := sanitizeStorageLetter(c.Query("letter"))
-	defaultRoot := filepath.Join(storageRoot, strings.ToLower(letter))
+	defaultRoot := config.DefaultLocalDiskRoot(dataDir, strings.ToLower(letter))
 	dto.OK(c, gin.H{
 		"os":          runtime.GOOS,
 		"programDir":  programDir,
@@ -118,7 +119,7 @@ func resolveStoragePath(raw string) (string, error) {
 		raw = filepath.FromSlash(raw)
 	}
 	if !filepath.IsAbs(raw) {
-		return "", errors.New("根目录必须填写服务器上的完整绝对路径（例如 /www/wwwroot/yun.johngko.com/server/data/storage）")
+		return "", errors.New("根目录必须填写服务器上的完整绝对路径（例如 /www/wwwroot/yun.johngko.com/storage/c）")
 	}
 	abs, err := filepath.Abs(raw)
 	if err != nil {
@@ -175,16 +176,23 @@ func validateLocalRootPath(raw string, dataDir string, currentID uint) (string, 
 	}
 	rootAbs = filepath.Clean(rootAbs)
 
-	// 1) 禁止程序数据目录/可执行文件目录及其内部关键目录
+	// 1) 禁止程序数据目录/可执行文件目录及其内部关键目录；
+	// 新挂载默认统一放在项目根目录的 storage 下，不再允许写入 server/data。
+	defaultStorageRoot := config.DefaultStorageRoot(dataDir)
+	allowedStorages := []string{defaultStorageRoot}
 	if dataDir != "" {
 		if dAbs, e := filepath.Abs(dataDir); e == nil {
 			dAbs = filepath.Clean(dAbs)
 			if rv, e2 := resolveStoragePath(dAbs); e2 == nil {
 				dAbs = rv
 			}
-			allowedStorage := filepath.Join(dAbs, "storage")
-			if storageWithin(rootAbs, dAbs) && !storageWithin(rootAbs, allowedStorage) {
-				return "", fmt.Errorf("不能使用程序数据目录或其中的系统子目录作为存储根；数据目录下请使用默认目录 %s", allowedStorage)
+			if storageWithin(rootAbs, dAbs) {
+				// 仅为兼容存量实例：编辑已有策略且其原根目录仍在旧版 dataDir/storage 下时放行。
+				legacyAllowed := currentID > 0 && storageWithin(rootAbs, filepath.Join(dAbs, "storage"))
+				if !legacyAllowed {
+					return "", fmt.Errorf("不能使用程序数据目录作为存储根；请使用项目根目录下的默认目录 %s", defaultStorageRoot)
+				}
+				allowedStorages = append(allowedStorages, filepath.Join(dAbs, "storage"))
 			}
 		}
 	}
@@ -208,17 +216,18 @@ func validateLocalRootPath(raw string, dataDir string, currentID uint) (string, 
 			fRes = rv
 		}
 		if storageWithin(rootAbs, fRes) {
-			// 程序数据目录下的 storage（默认存储根）即使是程序目录子目录也必须放行
 			allowed := false
-			if dataDir != "" {
-				if dAbs, e := filepath.Abs(dataDir); e == nil {
-					allowedStorage := filepath.Join(filepath.Clean(dAbs), "storage")
-					if rv, e2 := resolveStoragePath(filepath.Clean(dAbs)); e2 == nil {
-						allowedStorage = filepath.Join(rv, "storage")
-					}
-					if storageWithin(rootAbs, allowedStorage) {
-						allowed = true
-					}
+			for _, allowedRoot := range allowedStorages {
+				if strings.TrimSpace(allowedRoot) == "" {
+					continue
+				}
+				aRes := filepath.Clean(allowedRoot)
+				if rv, e2 := resolveStoragePath(allowedRoot); e2 == nil {
+					aRes = rv
+				}
+				if storageWithin(rootAbs, aRes) {
+					allowed = true
+					break
 				}
 			}
 			if !allowed {

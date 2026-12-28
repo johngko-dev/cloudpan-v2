@@ -25,7 +25,7 @@
         <div v-if="storageInfo" class="ac-guide" style="margin-top: 4px; line-height: 1.6">
           已自动抓取当前程序默认目录：<code>{{ storageInfo.defaultRoot }}</code><br />
           程序运行目录：<code>{{ storageInfo.programDir }}</code>；数据目录：<code>{{ storageInfo.dataDir }}</code><br />
-          如不想放在默认目录，可直接把上方路径改成服务器上其他真实绝对目录（例如 <code>{{ storageInfo.installDir }}{{ storageInfo.separator }}storage</code>）。
+          如不想放在默认目录，可直接把上方路径改成服务器上其他真实绝对目录（默认存储根：<code>{{ storageInfo.storageRoot }}</code>）。
           <button class="btn" type="button" style="padding: 2px 8px; margin-left: 6px" @click="resetPolicyRootToDefault">恢复默认路径</button>
         </div>
         <div v-else class="ac-guide" style="margin-top: 4px">正在自动读取程序当前运行目录与默认存储路径…</div>

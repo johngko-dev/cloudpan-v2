@@ -184,6 +184,8 @@ for rel in candidates:
         continue
     if rel.startswith(exclude_prefixes) and rel != "server/internal/web/dist/.keep":
         continue
+    if rel == "storage" or rel.startswith("storage/"):
+        continue
     if skip(os.path.join(root, rel)):
         continue
     full = os.path.join(root, rel)

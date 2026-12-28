@@ -80,7 +80,7 @@ CloudPan 是一套用 **Go + Vue 3** 编写的私有云盘与网页桌面系统�
 
 ### 文件管理
 
-- **多存储策略与多盘符**：GitHub 公开版全新安装默认只预置一个 **1GB 本地 C 盘**（已有部署的磁盘与文件不会被改动），可在管理控制台按需增删改容量、名称与根目录或挂载更多本地盘；云盘挂载后同样出现在「此电脑」。
+- **多存储策略与多盘符**：GitHub 公开版全新安装默认只预置一个 **1GB 本地 C 盘**，挂载目录为项目根目录下的 `storage/c`（不是 `server/data` 内；已有部署的磁盘与文件不会被改动），可在管理控制台按需增删改容量、名称与根目录或挂载更多本地盘；云盘挂载后同样出现在「此电脑」。
 - **多用户权限与云盘隔离**：管理员在用户组权限矩阵里显式勾选可用的存储盘、核心功能和应用中心插件（默认全部关闭）；普通用户访问管理员挂载的百度/阿里等云盘时，只能在自动创建的个人目录内查看、上传和删除，管理员保持全盘视图。
 - **资源管理器**：多标签、网格/列表双视图、虚拟滚动大目录、侧栏快速访问、最近使用、用户标签、多选批量操作与右键菜单。
 - **上传与传输**：分片上传（默认 8MB）、断点续传、并发控制、SHA-256 秒传、同名文件跳过/覆盖/重命名策略、配额预检；传输面板支持暂停、继续、取消、失败重试与实时速度。
@@ -166,7 +166,7 @@ CloudPan 是一套用 **Go + Vue 3** 编写的私有云盘与网页桌面系统�
 - **站点设置**：站点名称、Logo、公告、演示文档分享、全局主题、公开地址、注册开放/邀请码、游客登录、独立应用模式、WebDAV/S3 开关、ONLYOFFICE 与邮件等配置。
 - **审计与任务**：分享审计、共享审计、审计日志（可导出）、通知记录、任务监控。
 - **系统更新（GitHub 公开免费版）**：从 `johngko-dev/cloudpan-v2` 的 Release 自动识别系统与架构，按二进制版或源码版分别更新，校验 `SHA256SUMS`，健康检查失败自动回滚；官方母程序不提供此更新入口。
-- **备份建议**：SQLite 部署定期备份 `server/data/`（数据库、密钥与上传文件同目录）；MySQL 部署用 `mysqldump` 备库并备份 `CP_DATA` 目录；迁移前备份 `env.local`、`server/data/` 与 `logs/`。
+- **备份建议**：SQLite 部署定期备份 `CP_DATA` 目录（`server/data/`，含数据库与密钥）和项目根目录下的 `storage/`（用户文件存储）；MySQL 部署用 `mysqldump` 备库，并备份 `CP_DATA`、`storage/` 与 `logs/`。迁移前一并迁移这些目录和 `env.local`。
 
 ### 多端体验
 
@@ -391,9 +391,9 @@ bash build.sh                       # 源码版手动重新构建
 
 - 运行配置存放在 `env.local`（含数据库密码，已被 .gitignore 排除，绝不提交）：安装脚本会自动生成，也可手动 `cp env.example env.local` 后修改；模板里每项都有注释（端口 / 数据目录 / SQLite 或 MySQL / 管理员账号 / 反代网段等）
 - **管理员账号**：安装时可传 `--admin-user` / `--admin-password`（密码至少 8 位）；未指定密码时随机生成并仅在安装输出中显示一次，登录后请立即修改
-- 默认端口 `18322`（`CP_PORT` 修改）；数据目录默认 `server/data/`（`CP_DATA` 重定向），上传的文件全在这里，请定期备份
+- 默认端口 `18322`（`CP_PORT` 修改）；数据目录默认 `server/data/`（`CP_DATA` 重定向，存数据库/密钥/回收站/临时区），本地盘默认挂载在项目根目录 `storage/`（C 盘为 `storage/c`），两者都要定期备份
 - 首次使用：管理员登录 → 管理控制台 → 存储策略 → 挂载/调整磁盘，桌面「此电脑」即出现对应盘符
-- **服务器运维与迁移**：Linux root 用 `install.sh` 安装为 systemd 服务（macOS 为 launchd），由 `cloudpanctl` 管理；迁移或重装前请备份 `env.local`、`server/data/`（数据库、密钥、上传文件）以及 `logs/`。作者母程序专用的私有开发与插件发布脚本（`private/`、私有 `start.sh`）不随公开仓库分发
+- **服务器运维与迁移**：Linux root 用 `install.sh` 安装为 systemd 服务（macOS 为 launchd），由 `cloudpanctl` 管理；迁移或重装前请备份 `env.local`、`server/data/`（数据库与密钥）、项目根目录 `storage/`（用户文件）以及 `logs/`。作者母程序专用的私有开发与插件发布脚本（`private/`、私有 `start.sh`）不随公开仓库分发
 
 #### Windows
 
@@ -477,7 +477,7 @@ cloudpan/
 | 变量 | 说明 | 默认值 |
 |---|---|---|
 | `CP_PORT` | 监听端口 | 18322 |
-| `CP_DATA` | 数据目录 | server/data/ |
+| `CP_DATA` | 运行数据目录（数据库、密钥、回收站、临时区；本地存储默认在项目根目录 `storage/`） | server/data/ |
 | `CP_DB` | 数据库类型 | sqlite |
 | `CP_MYSQL_HOST` | MySQL 主机 | localhost |
 | `CP_MYSQL_PORT` | MySQL 端口 | 3306 |
@@ -530,7 +530,7 @@ Nginx 参考：`location / { proxy_pass http://127.0.0.1:18322; proxy_set_header
 - **游客 TTL**：24h 临时工作区，写白名单 default-deny
 - **收集分享上限**：单文件 2GB、会话配额预检、IP 限速
 - **dlink 限速**：20MB/s
-- 备份建议：SQLite 部署定期备份 `server/data/`（数据库与上传文件同目录）；MySQL 部署用 `mysqldump` 备库 + 备份 `CP_DATA` 上传文件目录；重装或重置前请先手动备份这两者
+- 备份建议：SQLite 部署定期备份 `CP_DATA`（默认 `server/data/`）和项目根目录 `storage/`；MySQL 部署用 `mysqldump` 备库 + 备份 `CP_DATA` 与 `storage/`；重装或重置前请先手动备份这些目录
 
 ### 云盘接入与扫码绑定教程
 

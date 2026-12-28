@@ -95,3 +95,43 @@ func (c *Config) Sub(name string) string {
 	_ = os.MkdirAll(p, 0o755)
 	return p
 }
+
+// ProjectRootFromDataDir 根据数据目录的部署布局推断项目/安装根目录：
+// 源码版与母程序为 <项目根>/server/data，二进制发布版为 <安装根>/data。
+func ProjectRootFromDataDir(dataDir string) string {
+	d := strings.TrimSpace(dataDir)
+	if d == "" {
+		if wd, err := os.Getwd(); err == nil {
+			d = wd
+		} else {
+			d = "."
+		}
+	}
+	if abs, err := filepath.Abs(d); err == nil {
+		d = abs
+	}
+	d = filepath.Clean(d)
+	if strings.EqualFold(filepath.Base(d), "data") {
+		parent := filepath.Dir(d)
+		if strings.EqualFold(filepath.Base(parent), "server") {
+			return filepath.Dir(parent)
+		}
+		return parent
+	}
+	return filepath.Dir(d)
+}
+
+// DefaultStorageRoot 返回项目根目录下的统一存储根（<项目根>/storage），
+// 本地盘默认挂载到其盘符子目录，不再放进 server/data。
+func DefaultStorageRoot(dataDir string) string {
+	return filepath.Join(ProjectRootFromDataDir(dataDir), "storage")
+}
+
+// DefaultLocalDiskRoot 返回默认本地盘挂载目录（<项目根>/storage/<盘符>）。
+func DefaultLocalDiskRoot(dataDir, letter string) string {
+	l := strings.ToLower(strings.TrimSpace(letter))
+	if l == "" {
+		l = "c"
+	}
+	return filepath.Join(DefaultStorageRoot(dataDir), l)
+}

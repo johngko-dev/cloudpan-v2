@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"cloudpan/internal/authz"
+	"cloudpan/internal/config"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/fscore"
 	"cloudpan/internal/middleware"
@@ -504,8 +505,8 @@ func (h *AdminHandler) PolicyCreate(c *gin.Context) {
 	if in.Type == "local" {
 		dataDir := h.adminDataDir()
 		if rootPath == "" {
-			// 不填写时自动抓取当前程序实际数据目录下的默认绝对路径
-			rootPath = filepath.Join(dataDir, "storage", strings.ToLower(sanitizeStorageLetter(in.Letter)))
+			// 不填写时使用项目根目录 storage 下的默认绝对路径
+			rootPath = config.DefaultLocalDiskRoot(dataDir, sanitizeStorageLetter(in.Letter))
 		}
 		cleaned, verr := validateLocalRootPath(rootPath, dataDir, 0)
 		if verr != nil {

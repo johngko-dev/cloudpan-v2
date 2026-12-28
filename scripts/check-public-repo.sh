@@ -12,6 +12,7 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     done
     if git ls-files | grep -Eq '(^|/)(private|plugins|cloudpan-appstore|release-artifacts|ops)(/|$)'; then bad "检测到私有目录或私有运维脚本被 Git 跟踪"; fi
     if git ls-files | grep -Eq '^web/public/downloads/'; then bad "检测到官方下载中心页面/安装包进入公开仓库（应迁入母程序 private/downloads）"; fi
+    if git ls-files | grep -Eq '^storage/'; then bad "检测到运行期用户存储目录 storage/ 被 Git 跟踪"; fi
     if git ls-files | grep -Eq '\.(cpapp|key|pem|p12|pfx)$'; then bad "检测到插件包或密钥文件被 Git 跟踪"; fi
 fi
 

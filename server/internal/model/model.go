@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"cloudpan/internal/apps"
+	"cloudpan/internal/config"
 )
 
 var DB *gorm.DB
@@ -959,7 +960,8 @@ func seed(dataDir string) {
 			DB.Create(&SiteSetting{Key: k, Value: v})
 		}
 	}
-	// 存储策略默认预置：全新部署自动挂载本地 C/D/E 盘（标称容量 C=200G / D=1000G / E=500G）。
+	// 存储策略默认预置：无论公开版还是官方母程序，全新数据库都只挂载一个本地 C 盘，
+	// 默认落盘到项目根目录下的 storage/c（不在 server/data 下）；容量按发布形态区分。
 	// 只做一次（default_policies_seeded 标记）：此后管理员可随意增删改，重启不会复活预置盘；
 	// 已有策略的存量部署不触碰，仅落标记。
 	var dpMarker SiteSetting
@@ -974,31 +976,21 @@ func seed(dataDir string) {
 			}
 			gb := int64(1) << 30
 			official := strings.EqualFold(strings.TrimSpace(os.Getenv("CP_EDITION")), "official")
-			var defaultPolicies []Policy
+			quotaGB := int64(1)
 			if official {
-				defaultPolicies = []Policy{
-					{Name: "本地磁盘", Letter: "C", Type: "local", RootPath: filepath.Join(dataDir, "storage", "c"), Options: "{}", QuotaBytes: 200 * gb, CreatedBy: adminID},
-					{Name: "本地磁盘", Letter: "D", Type: "local", RootPath: filepath.Join(dataDir, "storage", "d"), Options: "{}", QuotaBytes: 1000 * gb, CreatedBy: adminID},
-					{Name: "本地磁盘", Letter: "E", Type: "local", RootPath: filepath.Join(dataDir, "storage", "e"), Options: "{}", QuotaBytes: 500 * gb, CreatedBy: adminID},
-				}
-			} else {
-				// 公开版全新部署默认仅一个 1GB C 盘，管理员可后续按需挂载更多存储。
-				defaultPolicies = []Policy{
-					{Name: "本地磁盘", Letter: "C", Type: "local", RootPath: filepath.Join(dataDir, "storage", "c"), Options: "{}", QuotaBytes: 1 * gb, CreatedBy: adminID},
-				}
+				quotaGB = 200
+			}
+			defaultPolicies := []Policy{
+				{Name: "本地磁盘", Letter: "C", Type: "local", RootPath: config.DefaultLocalDiskRoot(dataDir, "C"), Options: "{}", QuotaBytes: quotaGB * gb, CreatedBy: adminID},
 			}
 			for i := range defaultPolicies {
 				p := &defaultPolicies[i]
 				_ = os.MkdirAll(p.RootPath, 0o755)
 				DB.Create(p)
 			}
-			if official {
-				log.Printf("[CloudPan] 已预置默认存储策略：C(200G) / D(1000G) / E(500G)，可在管理后台调整")
-			} else {
-				log.Printf("[CloudPan] 已预置默认存储策略：C(1G)，可在管理后台按需挂载更多存储")
-			}
+			log.Printf("[CloudPan] 已预置默认存储策略：C(%dG，路径 %s)，可在管理后台调整", quotaGB, defaultPolicies[0].RootPath)
+			DB.Create(&SiteSetting{Key: "default_policies_seeded", Value: "1"})
 		}
-		DB.Create(&SiteSetting{Key: "default_policies_seeded", Value: "1"})
 	}
 
 	// 系统功能应用：按清单补种（已存在的保留其启用状态）

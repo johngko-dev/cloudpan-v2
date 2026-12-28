@@ -957,7 +957,7 @@ func skipSourceCopy(rel string, isDir bool) bool {
 	case "env.local", "cloudpan.meta", "cloudpan.pid", "AGENTS.md":
 		return true
 	}
-	for _, p := range []string{"data", "logs", "backups", "private", ".git", "release-artifacts", "server/data", "web/node_modules", "web/dist"} {
+	for _, p := range []string{"data", "logs", "backups", "private", ".git", "release-artifacts", "server/data", "storage", "web/node_modules", "web/dist"} {
 		if rel == p || strings.HasPrefix(rel, p+"/") {
 			return true
 		}
