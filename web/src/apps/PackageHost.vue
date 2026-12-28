@@ -51,7 +51,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { appStoreApi, fsApi, settingsApi, type PackageManifest, type Policy } from '../api/modules'
 import { get, getToken } from '../api/http'
 import { requestFilePick, saveBlob } from '../webapp/bridge'
-import { getLocalComputeStatus, connectLocalCompute, runLocalJob, cancelLocalJob } from '../webapp/localCompute'
+import { getLocalComputeStatus, connectLocalCompute, prepareLocalJob, updateLocalJobStage, runLocalJob, cancelLocalJob } from '../webapp/localCompute'
 import { useWindows } from '../stores/windows'
 import { useToast } from '../stores/dialog'
 import { useAppState } from '../stores/appstate'
@@ -285,6 +285,15 @@ async function handleRpc(method: string, params: any): Promise<any> {
     case 'localCompute.connect': {
       if (!allowed.has('localCompute')) throw new Error('应用无本机渲染权限')
       return await connectLocalCompute(String(params.reason || ''))
+    }
+    case 'localCompute.prepareJob': {
+      if (!allowed.has('localCompute')) throw new Error('应用无本机渲染权限')
+      const profile = params.profile === 'audio' ? 'audio' : 'video'
+      return await prepareLocalJob(String(params.requestId || ''), profile, params.options || {})
+    }
+    case 'localCompute.updateJob': {
+      if (!allowed.has('localCompute')) throw new Error('应用无本机渲染权限')
+      return await updateLocalJobStage(String(params.requestId || ''), String(params.stage || ''), Number(params.progress || 0))
     }
     case 'localCompute.runJob': {
       if (!allowed.has('localCompute')) throw new Error('应用无本机渲染权限')

@@ -20,6 +20,8 @@ export interface HelperCapabilities {
   gpu?: string
   supportedProfiles?: string[]
   supportedTargets?: string[]
+  /** 0.1.3+：支持导出开始时预创建任务并上报浏览器合成阶段进度 */
+  preparedJobs?: boolean
 }
 export type LoopbackPermissionState = 'granted' | 'prompt' | 'denied' | 'unsupported'
 export interface LocalComputeStatus {
@@ -58,10 +60,20 @@ export interface LocalJobOptions {
 }
 export interface LocalJobRequest {
   requestId?: string
+  /** prepareLocalJob 成功返回的任务编号；存在时直接向该任务附加媒体并上传 */
+  preparedJobId?: string
   profile: 'video' | 'audio'
   options: LocalJobOptions
   main: Blob | ArrayBuffer | Uint8Array
   audio?: Blob | ArrayBuffer | Uint8Array | null
+}
+export interface PreparedLocalJob {
+  supported: boolean
+  requestId: string
+  jobId?: string
+  port?: number
+  error?: string
+  reason?: string
 }
 export interface LocalJobProgress {
   requestId: string
@@ -84,8 +96,8 @@ const TOKEN_KEY = 'cp.localCompute.session.v1'
 const HELPER_NAME = 'CloudPan Render Helper'
 const HELPER_PORTS = [38471, 38472, 38473, 38474, 38475]
 // 本地增强组件由官方母程序分发；从 GitHub 下载部署到其他域名的实例也统一指向 yun.johngko.com 下载。
-export const HELPER_DOWNLOAD_URL = 'https://yun.johngko.com/downloads/cloudpan-render-helper/CloudPanRenderHelper-Setup-0.1.2.exe'
-export const HELPER_DOWNLOAD_NAME = 'CloudPanRenderHelper-Setup-0.1.2.exe'
+export const HELPER_DOWNLOAD_URL = 'https://yun.johngko.com/downloads/cloudpan-render-helper/CloudPanRenderHelper-Setup-0.1.3.exe'
+export const HELPER_DOWNLOAD_NAME = 'CloudPanRenderHelper-Setup-0.1.3.exe'
 export const HELPER_DOWNLOAD_SIZE = '约 50 MB'
 
 const activeJobs = new Map<string, { port: number; jobId: string; cancelled: boolean }>()
@@ -500,38 +512,112 @@ function sanitizeOptions(o: LocalJobOptions): LocalJobOptions {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/** 导出开始前预创建本机助手任务，使浏览器逐帧合成母版期间助手控制台就能看到进行中任务。
+ * 旧版助手（不支持 preparedJobs）返回 supported:false，调用方继续沿用原流程即可。 */
+export async function prepareLocalJob(
+  requestId: string,
+  profile: 'video' | 'audio',
+  options: LocalJobOptions
+): Promise<PreparedLocalJob> {
+  const status = await getLocalComputeStatus()
+  if (!status.installed || !status.paired || !status.port) {
+    return { supported: false, requestId, reason: status.reason || '本机渲染助手未安装或尚未配对' }
+  }
+  if (!status.capabilities?.preparedJobs) return { supported: false, requestId }
+  const body = JSON.stringify({ profile, options: sanitizeOptions(options) })
+  const res = await signedFetch(status.port, 'POST', '/api/jobs/prepare', body, { 'Content-Type': 'application/json' }, 15000)
+  if (res.status === 404 || res.status === 405) return { supported: false, requestId }
+  if (!res.ok) return { supported: true, requestId, port: status.port, error: await parseError(res) }
+  const created = await res.json()
+  const jobId = String(created?.jobId || '')
+  if (!jobId) return { supported: true, requestId, port: status.port, error: '本机助手未返回任务编号' }
+  activeJobs.set(requestId, { port: status.port, jobId, cancelled: false })
+  return { supported: true, requestId, jobId, port: status.port }
+}
+
+/** 上报浏览器侧准备阶段（例如逐帧合成母版）的进度，失败静默忽略，不影响导出主流程。 */
+export async function updateLocalJobStage(requestId: string, stage: string, progress: number): Promise<boolean> {
+  const entry = activeJobs.get(requestId)
+  if (!entry || entry.cancelled) return false
+  const body = JSON.stringify({
+    stage: String(stage || '').slice(0, 160),
+    progress: Math.max(0, Math.min(99, Math.round(Number(progress) || 0)))
+  })
+  try {
+    const res = await signedFetch(entry.port, 'POST', `/api/jobs/${encodeURIComponent(entry.jobId)}/stage`, body, { 'Content-Type': 'application/json' }, 3000)
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
 export async function runLocalJob(req: LocalJobRequest, onProgress?: (p: LocalJobProgress) => void): Promise<LocalJobResult> {
   const requestId = req.requestId || `lc-${randomHex(6)}`
   const baseReport = (p: Omit<LocalJobProgress, 'requestId'>) => {
     try { onProgress?.({ requestId, ...p }) } catch { /* 忽略回调异常 */ }
   }
-  const status = await getLocalComputeStatus()
-  if (!status.installed || !status.paired || !status.port) {
-    throw new Error(status.reason || '本机渲染助手未安装或尚未配对')
+  let entry = activeJobs.get(requestId)
+  let port = entry?.port || 0
+  let jobId = entry?.jobId || ''
+  const reusePrepared = !!(entry && req.preparedJobId && entry.jobId === req.preparedJobId)
+  if (!reusePrepared) {
+    // 没有可用的预创建任务时（旧助手或页面刷新），保留原有新建任务路径
+    entry = undefined
+    const status = await getLocalComputeStatus()
+    if (!status.installed || !status.paired || !status.port) {
+      throw new Error(status.reason || '本机渲染助手未安装或尚未配对')
+    }
+    port = status.port
   }
-  const port = status.port
+  if (entry?.cancelled) throw new Error('已取消本机渲染')
   const main = asBlob(req.main, 'application/octet-stream')
   const audio = req.audio ? asBlob(req.audio, 'audio/wav') : null
   if (main.size === 0) throw new Error('本机渲染输入视频为空')
   baseReport({ phase: 'preparing', progress: 0 })
-  const createBody = JSON.stringify({
-    profile: req.profile,
-    options: sanitizeOptions(req.options),
-    mainSize: main.size,
-    audioSize: audio ? audio.size : 0
-  })
-  const cr = await signedFetch(port, 'POST', '/api/jobs', createBody, { 'Content-Type': 'application/json' }, 30000)
-  if (!cr.ok) throw new Error(await parseError(cr))
-  const created = await cr.json()
-  const jobId: string = created.jobId
-  if (!jobId) throw new Error('本机助手未返回任务编号')
-  const entry = { port, jobId, cancelled: false }
-  activeJobs.set(requestId, entry)
-  const chunkSize = Math.max(64 * 1024, Number(created.chunkSize) || 4 * 1024 * 1024)
+  let chunkSize = 4 * 1024 * 1024
+  if (reusePrepared && entry) {
+    const attachBody = JSON.stringify({ mainSize: main.size, audioSize: audio ? audio.size : 0 })
+    const ar = await signedFetch(port, 'POST', `/api/jobs/${encodeURIComponent(jobId)}/attach`, attachBody, { 'Content-Type': 'application/json' }, 30000)
+    if (!ar.ok) {
+      if (ar.status === 404) {
+        // 任务在浏览器合成期间已丢失（例如助手重启），改走普通新建任务
+        activeJobs.delete(requestId)
+        entry = undefined
+        const status = await getLocalComputeStatus()
+        if (!status.installed || !status.paired || !status.port) throw new Error(status.reason || '本机渲染助手未安装或尚未配对')
+        port = status.port
+      } else {
+        const msg = await parseError(ar)
+        activeJobs.delete(requestId)
+        try { await signedFetch(port, 'DELETE', `/api/jobs/${encodeURIComponent(jobId)}`, null, undefined, 4000) } catch { /* ignore */ }
+        throw new Error(msg)
+      }
+    } else {
+      const attached = await ar.json().catch(() => ({}))
+      chunkSize = Math.max(64 * 1024, Number(attached.chunkSize) || 4 * 1024 * 1024)
+    }
+  }
+  if (!entry) {
+    const createBody = JSON.stringify({
+      profile: req.profile,
+      options: sanitizeOptions(req.options),
+      mainSize: main.size,
+      audioSize: audio ? audio.size : 0
+    })
+    const cr = await signedFetch(port, 'POST', '/api/jobs', createBody, { 'Content-Type': 'application/json' }, 30000)
+    if (!cr.ok) throw new Error(await parseError(cr))
+    const created = await cr.json()
+    jobId = created.jobId
+    if (!jobId) throw new Error('本机助手未返回任务编号')
+    entry = { port, jobId, cancelled: false }
+    activeJobs.set(requestId, entry)
+    chunkSize = Math.max(64 * 1024, Number(created.chunkSize) || 4 * 1024 * 1024)
+  }
+  const activeEntry = entry
   const uploadOne = async (blob: Blob, isAudio: boolean, basePct: number, spanPct: number) => {
     const totalChunks = Math.max(1, Math.ceil(blob.size / chunkSize))
     for (let i = 0; i < totalChunks; i++) {
-      if (entry.cancelled) throw new Error('已取消本机渲染')
+      if (activeEntry.cancelled) throw new Error('已取消本机渲染')
       const part = blob.slice(i * chunkSize, Math.min(blob.size, (i + 1) * chunkSize))
       const path = isAudio
         ? `/api/jobs/${encodeURIComponent(jobId)}/upload/audio/${i}`
@@ -542,7 +628,6 @@ export async function runLocalJob(req: LocalJobRequest, onProgress?: (p: LocalJo
     }
     return totalChunks
   }
-  let completed = false
   try {
     const mainFraction = audio ? 0.6 : 1
     const mainChunks = await uploadOne(main, false, 0, Math.round(18 * mainFraction))
@@ -553,7 +638,7 @@ export async function runLocalJob(req: LocalJobRequest, onProgress?: (p: LocalJo
     if (!fr.ok) throw new Error(await parseError(fr))
     const deadline = Date.now() + 6 * 60 * 60 * 1000
     for (;;) {
-      if (entry.cancelled) throw new Error('已取消本机渲染')
+      if (activeEntry.cancelled) throw new Error('已取消本机渲染')
       if (Date.now() > deadline) throw new Error('本机渲染超时')
       const sr = await signedFetch(port, 'GET', `/api/jobs/${encodeURIComponent(jobId)}`, null, undefined, 15000)
       if (sr.status === 404) throw new Error('本机渲染任务已失效，请重新导出')
@@ -580,21 +665,18 @@ export async function runLocalJob(req: LocalJobRequest, onProgress?: (p: LocalJo
       renderer: st.renderer || '本机渲染助手',
       jobId
     }
-    completed = true
     baseReport({ jobId, phase: 'done', state: 'done', progress: 100, renderer: result.renderer })
     return result
   } catch (e: any) {
-    if (entry.cancelled) baseReport({ jobId, phase: 'cancelled', error: '已取消本机渲染' })
+    if (activeEntry.cancelled) baseReport({ jobId, phase: 'cancelled', error: '已取消本机渲染' })
     else baseReport({ jobId, phase: 'error', error: e?.message || String(e) })
     throw e
   } finally {
     activeJobs.delete(requestId)
-    // 任务结束（成功/失败/取消）立即请助手清理临时目录；成功时文件已读入浏览器 Blob
-    if (!completed || !entry.cancelled) {
-      try {
-        await signedFetch(port, 'DELETE', `/api/jobs/${encodeURIComponent(jobId)}`, null, undefined, 4000)
-      } catch { /* 忽略清理失败，助手会在 15 分钟后自动回收 */ }
-    }
+    // 任务结束（成功/失败/取消）立即请助手清理临时文件和分片；0.1.3+ 会保留“最近任务”记录，旧版会直接删除任务。
+    try {
+      await signedFetch(port, 'DELETE', `/api/jobs/${encodeURIComponent(jobId)}`, null, undefined, 4000)
+    } catch { /* 忽略清理失败，助手会在 15 分钟后自动回收 */ }
   }
 }
 
