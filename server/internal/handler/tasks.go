@@ -462,9 +462,10 @@ func (p *TaskPool) runOffline(t *model.Task) error {
 // runCompress 异步压缩：把若干路径打包为 zip 写入网盘，按文件数报进度
 func (p *TaskPool) runCompress(t *model.Task) error {
 	var props struct {
-		PolicyID uint     `json:"policyId"`
-		Paths    []string `json:"paths"`
-		Name     string   `json:"name"`
+		PolicyID           uint     `json:"policyId"`
+		Paths              []string `json:"paths"`
+		Name               string   `json:"name"`
+		LegacyChineseNames bool     `json:"legacyChineseNames"`
 	}
 	if err := json.Unmarshal([]byte(t.Props), &props); err != nil {
 		return err
@@ -537,7 +538,9 @@ func (p *TaskPool) runCompress(t *model.Task) error {
 	if kind == "tar" {
 		archSize, aerr = p.Svc.BuildTar(d, items, tmpZip, tarCompress, onFile)
 	} else {
-		archSize, aerr = p.Svc.BuildZip(d, items, tmpZip, onFile)
+		archSize, aerr = p.Svc.BuildZipWithOptions(d, items, tmpZip, onFile, fscore.ZipOptions{
+			LegacyChineseNames: props.LegacyChineseNames,
+		})
 	}
 	if aerr != nil {
 		return aerr

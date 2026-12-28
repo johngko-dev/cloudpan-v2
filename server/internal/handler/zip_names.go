@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -56,4 +57,19 @@ func buildDownloadZip(c *gin.Context, svc *fscore.Service, d fscore.Driver, item
 	return svc.BuildZipWithOptions(d, items, outPath, nil, fscore.ZipOptions{
 		LegacyChineseNames: wantsLegacyWindowsZipNames(c),
 	})
+}
+
+// compressTaskProps 构造异步压缩任务参数，并把请求客户端的 ZIP 文件名兼容偏好
+// 固化到任务里：中文 Windows 生成 GBK，其他系统保持标准 UTF-8。
+func compressTaskProps(c *gin.Context, policyID uint, paths []string, name string) string {
+	props := map[string]interface{}{
+		"policyId": policyID,
+		"paths":    paths,
+		"name":     name,
+	}
+	if wantsLegacyWindowsZipNames(c) {
+		props["legacyChineseNames"] = true
+	}
+	b, _ := json.Marshal(props)
+	return string(b)
 }

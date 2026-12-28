@@ -1115,10 +1115,7 @@ func (h *SiteHandler) Archive(c *gin.Context) {
 	}
 	// 归一化归档后缀（zip / tar / tar.gz / tar.bz2），格式由文件名决定
 	_, _, name = archiveFormatOf(name)
-	props, _ := json.Marshal(map[string]interface{}{
-		"policyId": in.PolicyID, "paths": in.Paths, "name": name,
-	})
-	t := &model.Task{UserID: x.user.ID, Type: "compress", Props: string(props)}
+	t := &model.Task{UserID: x.user.ID, Type: "compress", Props: compressTaskProps(c, in.PolicyID, in.Paths, name)}
 	if err := pool.submit(t); err != nil {
 		dto.Fail(c, 500, err.Error())
 		return
