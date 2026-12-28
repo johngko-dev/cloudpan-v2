@@ -1,7 +1,6 @@
 <template>
   <div class="ms-root" :class="{ 'has-app': !!activeWin && !home }" @pointerdown="onEdgeStart" @pointerup="onEdgeEnd">
     <div class="ms-wallpaper" :style="wallpaperStyle"></div>
-    <MobileStatusBar @control="ccOpen = true" />
 
     <main class="ms-main">
       <MobileAppFrame
@@ -53,7 +52,6 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import MobileStatusBar from './MobileStatusBar.vue'
 import MobileHome from './MobileHome.vue'
 import MobileDock from './MobileDock.vue'
 import MobileDrawer from './MobileDrawer.vue'

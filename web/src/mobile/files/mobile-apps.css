@@ -28,7 +28,8 @@ html.dark .mf-root, html.dark .mt-root, html.dark .mr-root, html.dark .mset-root
   --mf-shadow: 0 6px 22px rgba(0, 0, 0, .24);
 }
 .mf-top, .mt-top, .mr-top, .mset-top, .mapp-top {
-  flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px 6px; min-height: 52px;
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 6px; min-height: calc(52px + env(safe-area-inset-top, 0px)); box-sizing: border-box;
 }
 .mf-top h1, .mt-top h1, .mr-top h1, .mset-top h1, .mapp-top h1 {
   margin: 0; flex: 1; min-width: 0; font-size: 22px; font-weight: 800; letter-spacing: .2px;
@@ -198,9 +199,9 @@ html.dark .mf-root, html.dark .mt-root, html.dark .mr-root, html.dark .mset-root
 .mf-dest-foot .mf-sheet-btn { margin-top: 0; }
 
 /* 全屏预览 */
-.mf-preview { position: fixed; top: calc(30px + env(safe-area-inset-top, 0px)); left: 0; right: 0; bottom: 0; z-index: 950; display: flex; flex-direction: column; background: #070b14; color: #f4f7ff; font-family: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+.mf-preview { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 950; display: flex; flex-direction: column; background: #070b14; color: #f4f7ff; font-family: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
 @media (min-width: 641px) { .mf-preview { left: 50%; right: auto; width: min(100vw, 520px); transform: translateX(-50%); } }
-.mp-top { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px; background: linear-gradient(180deg, rgba(7,11,20,.94), rgba(7,11,20,.55) 78%, transparent); z-index: 3; }
+.mp-top { flex: none; display: flex; align-items: center; gap: 6px; padding: calc(8px + env(safe-area-inset-top, 0px)) 8px 8px; background: linear-gradient(180deg, rgba(7,11,20,.94), rgba(7,11,20,.55) 78%, transparent); z-index: 3; }
 .mp-top.light { background: rgba(255, 255, 255, .92); color: #142039; }
 .mp-top b { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 650; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-btn { flex: none; width: 42px; height: 42px; border: 0; border-radius: 50%; background: transparent; color: inherit; display: grid; place-items: center; font-size: 25px; line-height: 1; }
