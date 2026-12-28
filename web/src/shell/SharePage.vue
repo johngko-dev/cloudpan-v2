@@ -439,12 +439,12 @@ async function openItem(f: any) {
         try {
           const blob = encDecryptBlob(await fetchCipher(rel), pwd.value, info.value.encSalt, mimeOf(f.ext))
           const url = URL.createObjectURL(blob)
-          window.open(url)
+          window.open(url, '_blank', 'noopener')
           // 新标签页需要时间接管这个 blob URL：延迟回收，避免每次预览都常驻一份图片内存
           setTimeout(() => URL.revokeObjectURL(url), 60000)
         } catch (e: any) { errMsg.value = '预览失败：' + (e.message || '未知错误') }
       } else {
-        window.open(`/api/s/${token}/raw?st=${stoken.value}&path=${encodeURIComponent(rel)}`)
+        window.open(`/api/s/${token}/raw?st=${stoken.value}&path=${encodeURIComponent(rel)}`, '_blank', 'noopener')
       }
     }
   }
@@ -500,7 +500,7 @@ function downloadCurrent() {
     return
   }
   const p = currentRel.value || ''
-  window.open(`/api/s/${token}/download?st=${stoken.value}&path=${encodeURIComponent(p)}`)
+  window.open(`/api/s/${token}/download?st=${stoken.value}&path=${encodeURIComponent(p)}`, '_blank', 'noopener')
 }
 async function downloadItem(f: any) {
   if (info.value.encrypted) {
@@ -511,7 +511,7 @@ async function downloadItem(f: any) {
     } catch (e: any) { errMsg.value = '下载失败：' + (e.message || '未知错误') }
     return
   }
-  window.open(`/api/s/${token}/download?st=${stoken.value}&path=${encodeURIComponent(f.relPath)}`)
+  window.open(`/api/s/${token}/download?st=${stoken.value}&path=${encodeURIComponent(f.relPath)}`, '_blank', 'noopener')
 }
 function triggerDownload(blob: Blob, name: string) {
   const u = URL.createObjectURL(blob)

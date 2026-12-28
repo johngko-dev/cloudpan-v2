@@ -675,13 +675,14 @@ var siteSettingKeys = map[string]bool{
 	"notify_webhook_url":   true,
 	"notify_email_enabled": true, "notify_email_host": true, "notify_email_port": true,
 	"notify_email_user": true, "notify_email_from": true, "notify_email_to": true,
-	"update_proxy": true,
 }
 
 // 敏感设置：只写不回显；前端提交非空值表示覆盖，提交空串表示清除。
 var siteSettingSecretKeys = map[string]bool{
 	"notify_webhook_token": true,
 	"notify_email_pass":    true,
+	// 更新下载代理前缀可能包含 http://user:pass@example.com 凭据：按敏感项加密保存、不回显
+	"update_proxy": true,
 }
 
 func buildAdminSettingsView() AdminSettingsView {

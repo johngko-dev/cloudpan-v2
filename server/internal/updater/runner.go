@@ -885,9 +885,9 @@ func updateMetaVersion(root, tag string) error {
 
 func rootScriptNames() []string {
 	if isWindows() {
-		return []string{"cloudpanctl.ps1", "start.bat", "stop.bat", "restart.bat", "status.bat", "logs.bat", "upgrade.bat", "upgrade.ps1", "install.bat", "README-install.txt"}
+		return []string{"cloudpanctl.ps1", "start.bat", "stop.bat", "restart.bat", "status.bat", "logs.bat", "upgrade.bat", "upgrade.ps1", "install.bat", "install.ps1", "README-install.txt"}
 	}
-	return []string{"cloudpanctl", "start.sh", "stop.sh", "restart.sh", "status.sh", "logs.sh", "upgrade.sh", "README-install.txt", "env.example", "LICENSE"}
+	return []string{"cloudpanctl", "start.sh", "stop.sh", "restart.sh", "status.sh", "logs.sh", "upgrade.sh", "install.sh", "README-install.txt", "env.example", "LICENSE"}
 }
 
 func dirExists(p string) bool {

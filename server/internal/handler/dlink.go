@@ -117,12 +117,25 @@ func (h *DLHandler) Serve(c *gin.Context) {
 		dto.FailHTTP(c, 403, err.Error())
 		return
 	}
+	owner := userOfID(t.UID)
+	if owner == nil || owner.Disabled {
+		dto.FailHTTP(c, 403, "分享者账号不可用")
+		return
+	}
 	var p model.Policy
 	if err := model.DB.First(&p, t.PolicyID).Error; err != nil {
 		dto.FailHTTP(c, 404, "存储不存在")
 		return
 	}
-	d, err := h.Site.Fs.DriverFor(&p, userOfID(t.UID)) // 文件属主的隔离目录
+	if p.Type == "builtin" && owner.Role != "admin" {
+		dto.FailHTTP(c, 403, "内置资源库直链不可用")
+		return
+	}
+	if !policyUsable(owner, nil, &p) {
+		dto.FailHTTP(c, 403, "存储权限已失效")
+		return
+	}
+	d, err := h.Site.Fs.DriverFor(&p, owner) // 文件属主的隔离目录
 	if err != nil {
 		dto.FailHTTP(c, 400, err.Error())
 		return
@@ -142,13 +155,7 @@ func (h *DLHandler) Serve(c *gin.Context) {
 	}
 	defer rc.Close()
 	name := baseOf(t.Path)
-	// html/svg 等可执行文档类型即使请求 inline 也强制 attachment（XSS 防护）
-	disposition := dispositionOf(name)
-	if c.Query("att") == "1" {
-		disposition = "attachment"
-	}
-	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, disposition, urlEscape(name)))
 	// 免登录直链：全局共享桶限速（20MB/s），防签名 URL 被滥用
 	rc = wrapDlink(rc)
-	http.ServeContent(c.Writer, c.Request, name, modTimeOf(rc), rc)
+	serveSafeContent(c, name, modTimeOf(rc), rc, c.Query("att") == "1")
 }

@@ -14,6 +14,7 @@ const (
 
 type Config struct {
 	Port        string
+	Bind        string // 可选监听地址 CP_BIND（如 127.0.0.1）；空 = 监听所有网卡（原行为）
 	DataDir     string // 绝对路径：数据库、回收站、上传临时区
 	Secret      []byte // JWT/签名共用密钥（持久化在 DataDir/secret.key）
 	PublicURL   string // 对外可访问地址（ONLYOFFICE 拉取文件/回调用）
@@ -37,6 +38,7 @@ func Load() *Config {
 	if p := os.Getenv("CP_PORT"); p != "" {
 		c.Port = p
 	}
+	c.Bind = strings.TrimSpace(os.Getenv("CP_BIND"))
 	dataDir := os.Getenv("CP_DATA")
 	if dataDir == "" {
 		dataDir = "./data"

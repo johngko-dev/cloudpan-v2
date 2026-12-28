@@ -17,7 +17,9 @@
     <div class="ac-set-row">
       <div class="ac-set-lbl"><b>下载代理前缀</b><span>可选，如 https://ghproxy.example.com 或自建镜像；只拼接在 GitHub 资产下载地址前，留空 = 直连</span></div>
       <div style="display: flex; gap: 8px; align-items: center">
-        <input class="input" v-model="settings.update_proxy" style="width: 340px" placeholder="留空 = 直连 GitHub" />
+        <input class="input" type="password" autocomplete="new-password" v-model="settings.update_proxy" @input="onSecretInput('update_proxy')" :disabled="settingsSecretClear.update_proxy" style="width: 340px"
+          :placeholder="settingsSecrets.update_proxy ? '已保存，留空保持不变' : '留空 = 直连 GitHub'" />
+        <button v-if="settingsSecrets.update_proxy" class="mini-btn" @click="toggleSecretClear('update_proxy')">{{ settingsSecretClear.update_proxy ? '撤销清除' : '清除' }}</button>
         <button class="btn" @click="saveUpdSource"><AppIcon name="check" :size="14" />保存</button>
       </div>
     </div>
@@ -98,7 +100,8 @@
 import { computed } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import {
-  settings, updStatus, updInfo, updHistory, updChecking, updBusy, updMsgText,
+  settings, settingsSecrets, settingsSecretClear, toggleSecretClear, onSecretInput,
+  updStatus, updInfo, updHistory, updChecking, updBusy, updMsgText,
   checkUpdate, startUpdate, saveUpdSource
 } from './state'
 import { fmtBytes, fmtRate } from './format'

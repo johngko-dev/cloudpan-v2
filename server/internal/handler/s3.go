@@ -18,11 +18,9 @@ import (
 	"net/url"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"cloudpan/internal/dto"
-	"cloudpan/internal/fscore"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
 
@@ -31,23 +29,6 @@ import (
 )
 
 const s3TimeSkew = 15 * time.Minute
-
-// s3Handlers 每用户缓存一个 gofakes3 实例（backend 闭包持有该用户身份）
-var (
-	s3HandlersMu sync.Mutex
-	s3Handlers   = map[uint]http.Handler{}
-)
-
-func s3HandlerFor(u *model.User, svc *fscore.Service) http.Handler {
-	s3HandlersMu.Lock()
-	defer s3HandlersMu.Unlock()
-	if x, ok := s3Handlers[u.ID]; ok {
-		return x
-	}
-	x := gofakes3.New(&s3Backend{u: u, svc: svc}).Server()
-	s3Handlers[u.ID] = x
-	return x
-}
 
 // awsEscape SigV4 规范要求的 URI 编码：仅 A-Za-z0-9-._~ 与 '/' 不转义
 func awsEscape(s string) string {
@@ -207,7 +188,8 @@ func (h *SiteHandler) S3Serve(c *gin.Context) {
 	}
 	r.URL.Path = trimmed
 	r.URL.RawPath = ""
-	s3HandlerFor(&u, h.Fs).ServeHTTP(c.Writer, r)
+	// 每次请求都使用刚重新加载的用户对象（角色/用户组/禁用状态立即生效），不做跨请求缓存。
+	gofakes3.New(&s3Backend{u: &u, svc: h.Fs}).Server().ServeHTTP(c.Writer, r)
 }
 
 // RegisterS3 挂到 gin（非 /api 前缀，自带 SigV4 鉴权，独立 IP 限流）

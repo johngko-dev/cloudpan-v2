@@ -305,9 +305,6 @@ func (h *AdminHandler) UserAccessSave(c *gin.Context) {
 					return nil, false
 				}
 			}
-			if !strings.HasPrefix(aid, "core:") {
-				aid = aid
-			}
 			if _, ok := validateAccessAppID(aid); !ok || seen[aid] {
 				continue
 			}

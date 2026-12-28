@@ -577,34 +577,12 @@ func (r *tarEntryReader) Close() error { return r.rc.Close() }
 
 // Extract7zOrRar 用 mholt/archives（纯 Go）解压 7z/rar，支持密码；
 // 与 zip/tar 同一套资源上限、路径安全校验与 mask/dst 语义。返回写入总字节数。
-func (s *Service) Extract7zOrRar(d Driver, arcVP, mask, dst, password string, onFile ZipEntryProgress) (int64, error) {
+func (s *Service) Extract7zOrRar(d Driver, arcVP, mask, dst, password string, onFile ZipEntryProgress, precheck func(total int64) error) (int64, error) {
 	tmpPath, err := s.copyToTmp(d, arcVP, "archive-extract-*")
 	if err != nil {
 		return 0, err
 	}
 	defer os.Remove(tmpPath)
-	zf, err := os.Open(tmpPath)
-	if err != nil {
-		return 0, err
-	}
-	defer zf.Close()
-	ctx := context.Background()
-	format, readStream, err := archives.Identify(ctx, arcVP, zf)
-	if err != nil {
-		return 0, errors.New("无法识别的归档格式")
-	}
-	extractor, ok := format.(archives.Extractor)
-	if !ok {
-		return 0, errors.New("该归档格式不支持在线解压")
-	}
-	if sevenZip, ok := extractor.(archives.SevenZip); ok && password != "" {
-		sevenZip.Password = password
-		extractor = sevenZip
-	}
-	if rar, ok := extractor.(archives.Rar); ok && password != "" {
-		rar.Password = password
-		extractor = rar
-	}
 	rootVP := dst
 	if rootVP == "" {
 		rootVP, err = resolveExtractRoot(d, arcVP)
@@ -616,54 +594,142 @@ func (s *Service) Extract7zOrRar(d Driver, arcVP, mask, dst, password string, on
 	if mask != "" && !strings.HasSuffix(mask, "/") {
 		flatMask = mask
 	}
-	_ = d.Mkdir(rootVP)
-	var written int64
-	n := 0
-	err = extractor.Extract(ctx, readStream, func(_ context.Context, f archives.FileInfo) error {
-		if n >= extractMaxEntries {
-			return errors.New("归档条目数超过 10 万，已拒绝解压")
+	ctx := context.Background()
+	openPass := func() (archives.Extractor, io.Reader, *os.File, error) {
+		f, err := os.Open(tmpPath)
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		name := normalizeArchiveName(f.NameInArchive)
+		format, readStream, err := archives.Identify(ctx, arcVP, f)
+		if err != nil {
+			f.Close()
+			return nil, nil, nil, errors.New("无法识别的归档格式")
+		}
+		extractor, ok := format.(archives.Extractor)
+		if !ok {
+			f.Close()
+			return nil, nil, nil, errors.New("该归档格式不支持在线解压")
+		}
+		if sevenZip, ok := extractor.(archives.SevenZip); ok && password != "" {
+			sevenZip.Password = password
+			extractor = sevenZip
+		}
+		if rar, ok := extractor.(archives.Rar); ok && password != "" {
+			rar.Password = password
+			extractor = rar
+		}
+		return extractor, readStream, f, nil
+	}
+	resolveTarget := func(name string, isDir bool) (string, bool) {
+		var vp string
+		if flatMask != "" {
+			if isDir || name != flatMask {
+				return "", false
+			}
+			var cerr error
+			vp, cerr = Clean(rootVP + "/" + path.Base(flatMask))
+			if cerr != nil {
+				return "", false
+			}
+		} else {
+			if !matchMask(name, mask) {
+				return "", false
+			}
+			var cerr error
+			vp, cerr = Clean(rootVP + "/" + name)
+			if cerr != nil {
+				return "", false
+			}
+		}
+		if !strings.HasPrefix(vp, rootVP+"/") {
+			return "", false // 路径逃逸兜底
+		}
+		return vp, true
+	}
+
+	// 第一遍只扫描归档元数据累计选中条目总大小与条目数：写盘前完成 20GB 硬上限
+	// 与用户配额预检，超限整体中止、不创建目录也不写任何目标文件。
+	extractor, readStream, f, err := openPass()
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	n := 0
+	err = extractor.Extract(ctx, readStream, func(_ context.Context, fi archives.FileInfo) error {
+		name := normalizeArchiveName(fi.NameInArchive)
 		if name == "" {
 			return nil
 		}
 		if err := ArchiveCheckPath(name); err != nil {
 			return err
 		}
-		var vp string
-		if flatMask != "" {
-			// 单文件平铺解压：只取该文件，直接落到目标目录
-			if f.FileInfo.IsDir() || name != flatMask {
-				return nil
-			}
-			vp, err = Clean(rootVP + "/" + path.Base(flatMask))
-		} else {
-			if !matchMask(name, mask) {
-				return nil
-			}
-			vp, err = Clean(rootVP + "/" + name)
-		}
-		if err != nil {
+		if _, ok := resolveTarget(name, fi.FileInfo.IsDir()); !ok {
 			return nil
 		}
-		if !strings.HasPrefix(vp, rootVP+"/") {
-			return nil // 路径逃逸兜底
+		if fi.FileInfo.IsDir() {
+			return nil
 		}
-		if f.FileInfo.IsDir() {
+		if n >= extractMaxEntries {
+			return errors.New("归档条目数超过 10 万，已拒绝解压")
+		}
+		size := fi.FileInfo.Size()
+		if size < 0 || size > extractTotalCap || total > extractTotalCap-size {
+			return fmt.Errorf("解压后总大小超过 20GB 上限，已拒绝")
+		}
+		total += size
+		n++
+		return nil
+	})
+	f.Close()
+	if err != nil {
+		return 0, err
+	}
+	if precheck != nil && total > 0 {
+		if err := precheck(total); err != nil {
+			return 0, err
+		}
+	}
+
+	// 第二遍正式解压写入
+	extractor, readStream, f, err = openPass()
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	_ = d.Mkdir(rootVP)
+	var written int64
+	n = 0
+	err = extractor.Extract(ctx, readStream, func(_ context.Context, fi archives.FileInfo) error {
+		name := normalizeArchiveName(fi.NameInArchive)
+		if name == "" {
+			return nil
+		}
+		if err := ArchiveCheckPath(name); err != nil {
+			return err
+		}
+		vp, ok := resolveTarget(name, fi.FileInfo.IsDir())
+		if !ok {
+			return nil
+		}
+		if fi.FileInfo.IsDir() {
 			_ = d.Mkdir(vp)
 			return nil
 		}
-		size := f.FileInfo.Size()
-		if written+size > extractTotalCap {
+		if n >= extractMaxEntries {
+			return errors.New("归档条目数超过 10 万，已拒绝解压")
+		}
+		size := fi.FileInfo.Size()
+		if size < 0 || size > extractTotalCap || written > extractTotalCap-size {
 			return fmt.Errorf("解压后总大小超过 20GB 上限，已拒绝")
 		}
-		fr, err := f.Open()
+		fr, err := fi.Open()
 		if err != nil {
 			return err
 		}
-		defer fr.Close()
-		if err := d.CreateFile(vp, io.LimitReader(fr, size)); err != nil {
-			return err
+		cerr := d.CreateFile(vp, io.LimitReader(fr, size))
+		fr.Close()
+		if cerr != nil {
+			return cerr
 		}
 		written += size
 		n++

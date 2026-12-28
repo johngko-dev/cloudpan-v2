@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"io"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -283,7 +282,20 @@ func (h *SiteHandler) Copy(c *gin.Context) {
 	x := ctxOf(c)
 	var add int64
 	for _, src := range in.Paths {
-		sz, serr := entryBytes(d, src)
+		srcClean, cerr := fscore.Clean(src)
+		if cerr != nil {
+			dto.Fail(c, 400, fmt.Sprintf("非法源路径 %s", src))
+			return
+		}
+		if srcClean == "/" {
+			dto.Fail(c, 400, "不能复制根目录或用户目录")
+			return
+		}
+		if dst == srcClean || strings.HasPrefix(dst+"/", srcClean+"/") {
+			dto.Fail(c, 400, fmt.Sprintf("不能将 %s 复制到其自身内部", src))
+			return
+		}
+		sz, serr := entryBytes(d, srcClean)
 		if serr != nil {
 			dto.Fail(c, 404, fmt.Sprintf("源 %s 不存在", src))
 			return
@@ -294,7 +306,8 @@ func (h *SiteHandler) Copy(c *gin.Context) {
 		return
 	}
 	for _, src := range in.Paths {
-		if err := d.Copy(src, dst); err != nil {
+		srcClean, _ := fscore.Clean(src)
+		if err := d.Copy(srcClean, dst); err != nil {
 			dto.Fail(c, 400, fmt.Sprintf("复制 %s 失败: %s", src, err.Error()))
 			return
 		}
@@ -457,6 +470,14 @@ func (h *SiteHandler) CrossCopy(c *gin.Context) {
 			dto.Fail(c, 400, fmt.Sprintf("非法源路径 %s", it.Path))
 			return
 		}
+		if src == "/" {
+			dto.Fail(c, 400, "不能复制根目录或用户目录")
+			return
+		}
+		if it.PolicyID == dp.ID && (dstDir == src || strings.HasPrefix(dstDir+"/", src+"/")) {
+			dto.Fail(c, 400, fmt.Sprintf("不能将 %s 复制到其自身内部", it.Path))
+			return
+		}
 		sd := drivers[it.PolicyID]
 		sz, serr := entryBytes(sd, src)
 		if serr != nil {
@@ -528,6 +549,14 @@ func (h *SiteHandler) CrossMove(c *gin.Context) {
 		src, err := fscore.Clean(it.Path)
 		if err != nil {
 			dto.Fail(c, 400, fmt.Sprintf("非法源路径 %s", it.Path))
+			return
+		}
+		if src == "/" {
+			dto.Fail(c, 400, "不能剪切根目录")
+			return
+		}
+		if it.PolicyID == dp.ID && (dstDir == src || strings.HasPrefix(dstDir+"/", src+"/")) {
+			dto.Fail(c, 400, fmt.Sprintf("不能将 %s 移动到其自身内部", it.Path))
 			return
 		}
 		// B13 协作硬锁：移走他人正在编辑的源文件会断掉其保存路径
@@ -957,19 +986,6 @@ func (h *SiteHandler) Properties(c *gin.Context) {
 
 // ---- 原始流（预览）与下载 ----
 
-// forceAttachmentExts 浏览器会当作可执行文档渲染的扩展名：
-// 若以 inline 方式直接响应，内容里的脚本会在本站域执行（存储型 XSS 面）。
-// 这些类型一律强制 attachment 下载（图片查看器等预览入口按扩展名白名单工作，不受影响）。
-var forceAttachmentExts = map[string]bool{"html": true, "htm": true, "xhtml": true, "svg": true}
-
-// dispositionOf 按扩展名决定 Content-Disposition：危险文档类型强制下载，其余 inline
-func dispositionOf(name string) string {
-	if forceAttachmentExts[strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))] {
-		return "attachment"
-	}
-	return "inline"
-}
-
 func (h *SiteHandler) Download(c *gin.Context) {
 	p, d, ok := h.resolve(c)
 	if !ok {
@@ -993,9 +1009,8 @@ func (h *SiteHandler) Download(c *gin.Context) {
 				return
 			}
 			defer rc.Close()
-			c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename*=UTF-8''%s`, urlEscape(e.Name)))
 			rc = wrapThrottle(rc, ctxOf(c).group.DownloadSpeedKB)
-			http.ServeContent(c.Writer, c.Request, e.Name, time.UnixMilli(e.ModTime), rc)
+			serveSafeContent(c, e.Name, time.UnixMilli(e.ModTime), rc, true)
 			return
 		}
 	}
@@ -1186,10 +1201,12 @@ func (h *SiteHandler) ArchiveRaw(c *gin.Context) {
 	}
 	defer rc.Close()
 	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
-	disp := "attachment"
-	if previewInlineExts[ext] && !forceAttachmentExts[ext] {
-		disp = "inline"
+	ctype, disp := safeServeType(name, !previewInlineExts[ext])
+	if !previewInlineExts[ext] {
+		ctype = "application/octet-stream"
 	}
+	c.Header("Content-Type", ctype)
+	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, disp, urlEscape(name)))
 	c.Header("Content-Length", fmt.Sprintf("%d", size))
 	c.Header("Cache-Control", "no-cache")
@@ -1524,9 +1541,8 @@ func (h *SiteHandler) FileVersionDownload(c *gin.Context) {
 	}
 	defer f.Close()
 	name := baseOf(vp)
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename*=UTF-8''%s`, urlEscape(name)))
 	rc := wrapThrottle(f, x.group.DownloadSpeedKB)
-	http.ServeContent(c.Writer, c.Request, name, ver.CreatedAt, rc)
+	serveSafeContent(c, name, ver.CreatedAt, rc, true)
 }
 
 func parentOf(p string) string {

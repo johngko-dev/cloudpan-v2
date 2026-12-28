@@ -112,6 +112,10 @@ func (h *PushHandler) Subscribe(c *gin.Context) {
 		dto.Fail(c, 400, "推送端点必须为 https")
 		return
 	}
+	if err := validateFetchURL(in.Endpoint); err != nil {
+		dto.Fail(c, 400, "推送端点不合法："+err.Error())
+		return
+	}
 	u := middleware.CurrentUser(c)
 	row := model.PushSub{UserID: u.ID, Endpoint: in.Endpoint, P256dh: in.P256dh, Auth: in.Auth, CreatedAt: time.Now()}
 	model.DB.Clauses(clause.OnConflict{
@@ -205,6 +209,12 @@ func asGone(err error, target **pushGone) bool {
 }
 
 func pushOne(s model.PushSub, payload []byte) error {
+	if !strings.HasPrefix(s.Endpoint, "https://") {
+		return fmt.Errorf("推送端点必须为 https")
+	}
+	if err := validateFetchURL(s.Endpoint); err != nil {
+		return fmt.Errorf("推送端点不合法: %w", err)
+	}
 	priv, err := loadOrCreateVapid()
 	if err != nil {
 		return err
@@ -227,7 +237,11 @@ func pushOne(s model.PushSub, payload []byte) error {
 	req.Header.Set("TTL", "86400")
 	req.Header.Set("Urgency", "normal")
 	req.Header.Set("Authorization", "application/jwt="+jwt)
-	cl := &http.Client{Timeout: 15 * time.Second}
+	cl := &http.Client{
+		Timeout:       15 * time.Second,
+		Transport:     ssrfHTTP.Transport, // 拨号层 IP 复检，阻断内网/元数据地址
+		CheckRedirect: ssrfCheckRedirect,
+	}
 	resp, err := cl.Do(req)
 	if err != nil {
 		return err

@@ -48,9 +48,8 @@ func NewService(tmpDir, recycleDir, thumbDir, zipTmp string) *Service {
 // Invalidate 失效某策略的全部驱动缓存（含各用户的本地/云盘隔离实例）
 func (s *Service) Invalidate(policyID uint) {
 	s.mu.Lock()
-	suffix := fmt.Sprintf(":%d", policyID)
-	for k := range s.drivers {
-		if k == fmt.Sprintf("p%d", policyID) || strings.HasSuffix(k, suffix) {
+	for k, cd := range s.drivers {
+		if cd != nil && cd.policyID == policyID {
 			delete(s.drivers, k)
 		}
 	}
@@ -695,6 +694,46 @@ func copyArchiveInput(rc io.Reader, tmp *os.File) error {
 	return nil
 }
 
+// exactSizeReader 限制读取不超过声明的未压缩大小，并探测是否存在多余字节。
+// 用于防止归档头伪造小尺寸绕过配额预检/20GB 硬上限。
+type exactSizeReader struct {
+	r    io.Reader
+	left int64
+	done bool
+}
+
+var errArchiveSizeMismatch = errors.New("归档条目实际大小与声明不符")
+
+func (e *exactSizeReader) Read(p []byte) (int, error) {
+	if e.left > 0 {
+		if int64(len(p)) > e.left {
+			p = p[:e.left]
+		}
+		n, err := e.r.Read(p)
+		e.left -= int64(n)
+		if err == io.EOF && e.left > 0 {
+			return n, io.ErrUnexpectedEOF
+		}
+		return n, err
+	}
+	if e.done {
+		return 0, io.EOF
+	}
+	var probe [1]byte
+	n, err := e.r.Read(probe[:])
+	if n > 0 {
+		return 0, errArchiveSizeMismatch
+	}
+	if err == nil {
+		return 0, nil
+	}
+	e.done = true
+	if err == io.EOF {
+		return 0, io.EOF
+	}
+	return 0, err
+}
+
 // ExtractZip 解压 zip。参数：
 //   - encodingName 文件名编码（GBK 等，见 ZipEncodings；空 = 不转码）
 //   - mask 只解压指定条目：尾 "/" = 目录子树（保留层级）；否则 = 单文件平铺到目标目录
@@ -786,6 +825,9 @@ func (s *Service) ExtractZip(d Driver, zipVP, encodingName, mask, dst string, on
 			continue
 		}
 		totalFiles++
+		if f.UncompressedSize64 > uint64(extractTotalCap) || totalUncompressed > extractTotalCap-int64(f.UncompressedSize64) {
+			return 0, fmt.Errorf("解压后总大小超过 20GB 上限，已拒绝")
+		}
 		totalUncompressed += int64(f.UncompressedSize64)
 	}
 	if mask != "" && totalFiles == 0 {
@@ -832,7 +874,9 @@ func (s *Service) ExtractZip(d Driver, zipVP, encodingName, mask, dst string, on
 		if err != nil {
 			continue
 		}
-		err = d.CreateFile(vp, fr)
+		// 按中央目录声明的未压缩大小精确读取：实际流比声明更长（伪造大小绕过配额/炸弹）
+		// 或更短（截断包）都会返回错误，不会把超量内容写进目标存储。
+		err = d.CreateFile(vp, &exactSizeReader{r: fr, left: int64(f.UncompressedSize64)})
 		fr.Close()
 		if err != nil {
 			return 0, err
@@ -977,7 +1021,7 @@ func tarCheckPath(name string) error {
 // mask：尾 "/" = 目录子树（保留层级）；否则 = 单文件平铺到目标目录。
 // dst：目标根目录（空 = 归档同目录下的同名文件夹，原有行为）。
 // tar 无中央目录，无法预先得知总大小，故不做 precheck（记账在解压完成后）。
-func (s *Service) ExtractTar(d Driver, arcVP, mask, dst string, onFile ZipEntryProgress) (int64, error) {
+func (s *Service) ExtractTar(d Driver, arcVP, mask, dst string, onFile ZipEntryProgress, precheck func(total int64) error) (int64, error) {
 	rc, err := d.Open(arcVP)
 	if err != nil {
 		return 0, err
@@ -997,15 +1041,6 @@ func (s *Service) ExtractTar(d Driver, arcVP, mask, dst string, onFile ZipEntryP
 		return 0, err
 	}
 	tmp.Close()
-	zf, err := os.Open(tmpPath)
-	if err != nil {
-		return 0, err
-	}
-	defer zf.Close()
-	tr, _, err := openTarReader(zf)
-	if err != nil {
-		return 0, errors.New("不是有效的 tar 文件")
-	}
 	rootVP := dst
 	if rootVP == "" {
 		rootVP, err = resolveExtractRoot(d, arcVP)
@@ -1017,10 +1052,101 @@ func (s *Service) ExtractTar(d Driver, arcVP, mask, dst string, onFile ZipEntryP
 	if mask != "" && !strings.HasSuffix(mask, "/") {
 		flatMask = mask
 	}
-	_ = d.Mkdir(rootVP)
-	var written int64
+	resolveTarget := func(name string, typ byte) (string, bool) {
+		if flatMask != "" {
+			if typ != tar.TypeReg || name != flatMask {
+				return "", false
+			}
+			vp, cerr := Clean(rootVP + "/" + path.Base(flatMask))
+			if cerr != nil {
+				return "", false
+			}
+			return vp, true
+		}
+		if !matchMask(name, mask) {
+			return "", false
+		}
+		vp, cerr := Clean(rootVP + "/" + name)
+		if cerr != nil {
+			return "", false
+		}
+		return vp, true
+	}
+
+	// 第一遍只扫描 tar 头累计选中条目的总大小与条目数：tar 无中央目录，
+	// 必须在写任何目标文件前完成 20GB 硬上限与用户配额预检（超限整体中止、不落盘）。
+	scan, err := os.Open(tmpPath)
+	if err != nil {
+		return 0, err
+	}
+	tr, _, err := openTarReader(scan)
+	if err != nil {
+		scan.Close()
+		return 0, errors.New("不是有效的 tar 文件")
+	}
+	var total int64
 	n := 0
 	matched := false
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			scan.Close()
+			return 0, err
+		}
+		name := normalizeArchiveName(hdr.Name)
+		if name == "" {
+			continue
+		}
+		if err := tarCheckPath(name); err != nil {
+			scan.Close()
+			return 0, err
+		}
+		if _, ok := resolveTarget(name, hdr.Typeflag); !ok {
+			continue
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			matched = true
+		case tar.TypeReg:
+			if n >= extractMaxEntries {
+				scan.Close()
+				return 0, errors.New("归档条目数超过 10 万，已拒绝解压")
+			}
+			if hdr.Size < 0 || hdr.Size > extractTotalCap || total > extractTotalCap-hdr.Size {
+				scan.Close()
+				return 0, fmt.Errorf("解压后总大小超过 20GB 上限，已拒绝")
+			}
+			total += hdr.Size
+			n++
+			matched = true
+		}
+	}
+	scan.Close()
+	if mask != "" && !matched {
+		return 0, errors.New("归档中未找到指定条目")
+	}
+	if precheck != nil && total > 0 {
+		if err := precheck(total); err != nil {
+			return 0, err
+		}
+	}
+
+	// 第二遍正式解压写入
+	zf, err := os.Open(tmpPath)
+	if err != nil {
+		return 0, err
+	}
+	defer zf.Close()
+	tr, _, err = openTarReader(zf)
+	if err != nil {
+		return 0, errors.New("不是有效的 tar 文件")
+	}
+	_ = d.Mkdir(rootVP)
+	var written int64
+	n = 0
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -1036,31 +1162,18 @@ func (s *Service) ExtractTar(d Driver, arcVP, mask, dst string, onFile ZipEntryP
 		if err := tarCheckPath(name); err != nil {
 			return 0, err
 		}
-		var vp string
-		if flatMask != "" {
-			// 单文件平铺：只取该文件，直接落目标目录
-			if hdr.Typeflag != tar.TypeReg || name != flatMask {
-				continue
-			}
-			vp, err = Clean(rootVP + "/" + path.Base(flatMask))
-		} else {
-			if !matchMask(name, mask) {
-				continue
-			}
-			vp, err = Clean(rootVP + "/" + name)
-		}
-		if err != nil {
+		vp, ok := resolveTarget(name, hdr.Typeflag)
+		if !ok {
 			continue
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
 			_ = d.Mkdir(vp)
-			matched = true
 		case tar.TypeReg:
 			if n >= extractMaxEntries {
 				return 0, errors.New("归档条目数超过 10 万，已拒绝解压")
 			}
-			if written+hdr.Size > extractTotalCap {
+			if hdr.Size < 0 || hdr.Size > extractTotalCap || written > extractTotalCap-hdr.Size {
 				return 0, fmt.Errorf("解压后总大小超过 20GB 上限，已拒绝")
 			}
 			if err := d.CreateFile(vp, io.LimitReader(tr, hdr.Size)); err != nil {
@@ -1068,7 +1181,6 @@ func (s *Service) ExtractTar(d Driver, arcVP, mask, dst string, onFile ZipEntryP
 			}
 			written += hdr.Size
 			n++
-			matched = true
 			if onFile != nil {
 				// 总数未知：done 递增、total 传 0（前端进度按「处理中」显示）
 				if cerr := onFile(n, 0); cerr != nil {
@@ -1079,9 +1191,6 @@ func (s *Service) ExtractTar(d Driver, arcVP, mask, dst string, onFile ZipEntryP
 			// 符号链接/硬链接/设备等一律跳过（避免链接逃逸与设备文件风险）
 			continue
 		}
-	}
-	if mask != "" && !matched {
-		return 0, errors.New("归档中未找到指定条目")
 	}
 	return written, nil
 }

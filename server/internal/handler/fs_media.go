@@ -66,11 +66,10 @@ func (h *SiteHandler) Raw(c *gin.Context) {
 		h.servePV(c, x, d, vp, pv)
 		return
 	}
-	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, dispositionOf(name), urlEscape(name)))
 	// no-cache 允许 304 协商缓存，但文件被在线编辑覆盖后必须重新拉取最新内容
 	c.Header("Cache-Control", "no-cache")
 	rc = wrapThrottle(rc, x.group.DownloadSpeedKB)
-	http.ServeContent(c.Writer, c.Request, name, modTimeOf(rc), rc)
+	serveSafeContent(c, name, modTimeOf(rc), rc, false)
 }
 
 var thumbExts = map[string]bool{"png": true, "jpg": true, "jpeg": true, "gif": true, "webp": true, "bmp": true}
@@ -123,9 +122,8 @@ func (h *SiteHandler) serveThumb(c *gin.Context, x ctx3, d fscore.Driver, rc fsc
 	}
 	if derr != nil {
 		// 解码失败（可能是伪装扩展名）：回退原流，不落缓存
-		c.Header("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, dispositionOf(name), urlEscape(name)))
 		c.Header("Cache-Control", "no-cache")
-		http.ServeContent(c.Writer, c.Request, name, time.UnixMilli(e.ModTime), bytes.NewReader(data))
+		serveSafeContent(c, name, time.UnixMilli(e.ModTime), bytes.NewReader(data), false)
 		return
 	}
 	if err := os.WriteFile(cachePath, thumbBytes, 0o644); err != nil {
@@ -170,9 +168,8 @@ func decodeScaledJPEG(data []byte, targetW int) ([]byte, error) {
 
 // serveRawStream 无缩略图语义时的原流输出（inline + no-cache）
 func (h *SiteHandler) serveRawStream(c *gin.Context, rc fscore.ReadSeekCloser, name string) {
-	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, dispositionOf(name), urlEscape(name)))
 	c.Header("Cache-Control", "no-cache")
-	http.ServeContent(c.Writer, c.Request, name, modTimeOf(rc), rc)
+	serveSafeContent(c, name, modTimeOf(rc), rc, false)
 }
 
 var coverExts = map[string]bool{"mp3": true, "flac": true, "ogg": true, "oga": true, "opus": true}

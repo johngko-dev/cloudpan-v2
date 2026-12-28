@@ -40,29 +40,43 @@ func NewAdminLocalView(rootPath, adminDir string) (Driver, error) {
 	return &AdminLocalDriver{own: own, full: full, adminDir: adminDir}, nil
 }
 
-// ShareView 返回"不合并其他用户目录"的同构视图，专供共享 / 公开链接解析使用。
-//
-// 为什么需要：管理员的视图在列根目录时会把策略根下每个用户目录合并成一级目录
-// （管理员应有的能力）。但共享是"把我的文件给别人看"——若整盘共享时沿用该视图，
-// 被共享者/游客会直接看到所有其他注册用户的目录（实测缺陷：游客在共享盘里看到了
-// 用户 13519160136 的目录）。
-//
-// 只关闭"根目录合并"这一件事：共享若显式落在某个用户目录内部（管理员刻意共享
-// 某用户的文件夹），route 仍会走 full，路径照常可访问，不误伤该场景。
+// ShareView 返回"不合并其他用户目录"的同构视图，专供显式共享某个用户子目录时使用。
+// 整盘共享（path="/"）必须使用 ForSharePath(d, "/")，它只返回管理员本人的隔离目录，
+// 防止被共享者沿一级路径访问其他注册用户的目录。
 func (d *AdminLocalDriver) ShareView() *AdminLocalDriver {
 	return &AdminLocalDriver{own: d.own, full: d.full, adminDir: d.adminDir, noMerge: true}
 }
 
-// ForShareResolution 把驱动调整为"共享安全"形态：管理员的跨用户视图不再合并他人目录，
-// 其余驱动原样返回。所有解析"他人共享内容"的入口都应经过它。
-func ForShareResolution(d Driver) Driver {
+// ForSharePath 按共享根路径返回共享安全驱动：
+//   - 整盘共享（"/"）：管理员也只能解析自己命名空间内的文件，不能路由到其他用户目录；
+//   - 显式共享某用户目录（如 "/alice/docs"）：保留管理员视图的跨用户子路径访问能力。
+//
+// 非管理员驱动原样返回。
+func ForSharePath(d Driver, sharePath string) Driver {
+	clean, err := Clean(sharePath)
+	wholeDisk := err == nil && clean == "/"
 	if av, ok := d.(*AdminLocalDriver); ok {
+		if wholeDisk {
+			return av.own
+		}
 		return av.ShareView()
 	}
 	if mv, ok := d.(*MetaDriver); ok && mv.Admin {
+		if wholeDisk {
+			cp := *mv
+			cp.Admin = false
+			cp.NoMerge = true
+			return &cp
+		}
 		return mv.ShareView()
 	}
 	return d
+}
+
+// ForShareResolution 兼容旧调用，默认按最严格场景（整盘共享）处理。
+// 新代码应使用 ForSharePath 并传入共享根路径。
+func ForShareResolution(d Driver) Driver {
+	return ForSharePath(d, "/")
 }
 
 // firstSegment 取虚拟路径的第一段（"/a/b" → "a"；"/" → ""）

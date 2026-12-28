@@ -67,7 +67,7 @@ func runUpgradeCLI(args []string) int {
 		model.InitDB(dep.DataDir)
 		var row model.SiteSetting
 		if err := model.DB.Where("`key` = ?", "update_proxy").First(&row).Error; err == nil {
-			proxy = strings.TrimSpace(row.Value)
+			proxy = strings.TrimSpace(handler.OpenSecretSetting(row.Value))
 		}
 	}
 	current := handler.Version

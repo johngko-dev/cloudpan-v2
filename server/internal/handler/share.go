@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -456,7 +455,7 @@ func (h *ShareHandler) SaveToDrive(c *gin.Context) {
 		dto.Fail(c, 400, "分享所在存储已停用")
 		return
 	}
-	sdrv, err := h.Site.Fs.DriverForShare(&p, owner)
+	sdrv, err := h.Site.Fs.DriverForSharePath(&p, owner, sh.Path)
 	if err != nil {
 		dto.Fail(c, 400, err.Error())
 		return
@@ -544,7 +543,7 @@ func (h *ShareHandler) Info(c *gin.Context) {
 		if !sh.IsDir {
 			var p model.Policy
 			if err := model.DB.First(&p, sh.PolicyID).Error; err == nil {
-				if d, err := h.Site.Fs.DriverForShare(&p, owner); err == nil { // 分享内容在分享者的隔离目录内
+				if d, err := h.Site.Fs.DriverForSharePath(&p, owner, sh.Path); err == nil { // 分享内容在分享者的隔离目录内
 					if e, err := d.Stat(sh.Path); err == nil {
 						size = e.Size
 					}
@@ -663,7 +662,7 @@ func (h *ShareHandler) List(c *gin.Context) {
 		dto.Fail(c, 404, "存储已失效")
 		return
 	}
-	d, err := h.Site.Fs.DriverForShare(&p, owner)
+	d, err := h.Site.Fs.DriverForSharePath(&p, owner, sh.Path)
 	if err != nil {
 		dto.Fail(c, 400, err.Error())
 		return
@@ -750,7 +749,7 @@ func (h *ShareHandler) serveShareFile(c *gin.Context, sh *model.Share, target st
 		dto.FailHTTP(c, 404, "存储已失效")
 		return
 	}
-	d, err := h.Site.Fs.DriverForShare(&p, userOfID(sh.UserID)) // 分享内容在分享者的隔离目录内
+	d, err := h.Site.Fs.DriverForSharePath(&p, userOfID(sh.UserID), sh.Path) // 分享内容在分享者的隔离目录内
 	if err != nil {
 		dto.FailHTTP(c, 400, err.Error())
 		return
@@ -778,15 +777,9 @@ func (h *ShareHandler) serveShareFile(c *gin.Context, sh *model.Share, target st
 		return
 	}
 	defer rc.Close()
-	// dispositionOf 对 html/svg 等可执行文档类型强制 attachment（XSS 防护）
-	disposition := dispositionOf(e.Name)
-	if attachment {
-		disposition = "attachment"
-	}
-	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, disposition, urlEscape(e.Name)))
 	// 分享文件按分享者所在用户组的限速执行
 	rc = wrapThrottle(rc, shareOwnerSpeed(sh.UserID))
-	http.ServeContent(c.Writer, c.Request, e.Name, time.UnixMilli(e.ModTime), rc)
+	serveSafeContent(c, e.Name, time.UnixMilli(e.ModTime), rc, attachment)
 }
 
 // serveEncryptedFile 从密文目录取密文直出（接收方客户端用提取码解密）。
@@ -825,13 +818,8 @@ func (h *ShareHandler) serveEncryptedFile(c *gin.Context, sh *model.Share, targe
 			mtime = time.UnixMilli(meta.Mtime)
 		}
 	}
-	disposition := dispositionOf(displayName)
-	if attachment {
-		disposition = "attachment"
-	}
-	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, disposition, urlEscape(displayName)))
 	c.Header("Cache-Control", "no-store")
-	http.ServeContent(c.Writer, c.Request, displayName, mtime, f)
+	serveSafeContent(c, displayName, mtime, f, attachment)
 	_ = fi
 }
 

@@ -10,7 +10,9 @@ import (
 func TestDispositionOf(t *testing.T) {
 	cases := []struct{ name, want string }{
 		{"a.html", "attachment"}, {"b.HTM", "attachment"}, {"c.svg", "attachment"}, {"d.XHTML", "attachment"},
-		{"e.pdf", "inline"}, {"f.png", "inline"}, {"noext", "inline"}, {"g.html.exe", "inline"}, // 取最后扩展名（exe 不属危险清单）
+		{"x.xht", "attachment"}, {"y.svgz", "attachment"}, {"z.mhtml", "attachment"}, {"m.xml", "attachment"},
+		{"e.pdf", "inline"}, {"f.png", "inline"}, {"t.txt", "inline"}, {"j.json", "inline"},
+		{"noext", "attachment"}, {"g.html.exe", "attachment"}, {"trailing.", "attachment"},
 	}
 	for _, c := range cases {
 		if got := dispositionOf(c.name); got != c.want {

@@ -268,7 +268,11 @@ func redactAppStoreSid(pathQuery string) string {
 // 格式镜像 gin v1.12 defaultLogFormatter；gin 的 Logger 在请求开始时即读取 RawQuery，
 // 因此无法用"先脱敏再还原"的中间件实现，只能在 Formatter 层处理。
 func AccessLogger(redactParams ...string) gin.HandlerFunc {
-	set := make(map[string]struct{}, len(redactParams))
+	set := make(map[string]struct{}, len(redactParams)+3)
+	// 密码类查询参数默认一律脱敏，避免新增归档/解压端点时漏配
+	for _, k := range []string{"password", "passwd", "pwd"} {
+		set[k] = struct{}{}
+	}
 	for _, k := range redactParams {
 		set[k] = struct{}{}
 	}

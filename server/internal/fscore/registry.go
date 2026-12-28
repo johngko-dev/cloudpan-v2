@@ -1,6 +1,8 @@
 package fscore
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sync"
 	"time"
@@ -38,8 +40,9 @@ func factoryOf(policyType string) (DriverFactory, error) {
 
 // cachedDriver 带过期缓存的驱动实例（云盘驱动有 token 与目录缓存）
 type cachedDriver struct {
-	drv     Driver
-	expires time.Time
+	drv      Driver
+	expires  time.Time
+	policyID uint
 }
 
 // DriverFor 返回指定用户视角下的驱动。
@@ -82,28 +85,50 @@ func (s *Service) DriverFor(p *model.Policy, user *model.User) (Driver, error) {
 	if p.Type != "local" {
 		ttl = 10 * time.Minute // 云盘 token 可能刷新，缓存短一些
 	}
-	s.drivers[key] = &cachedDriver{drv: d, expires: time.Now().Add(ttl)}
+	s.drivers[key] = &cachedDriver{drv: d, expires: time.Now().Add(ttl), policyID: p.ID}
 	return d, nil
 }
 
-// DriverForShare 解析"他人共享内容"专用的驱动：在 DriverFor 之上套 ShareView，
-// 使管理员的跨用户可见视图不会把其他用户目录一并暴露给被共享者（详见 ForShareResolution）。
-func (s *Service) DriverForShare(p *model.Policy, user *model.User) (Driver, error) {
+// DriverForSharePath 解析"他人共享内容"专用的驱动：在 DriverFor 之上按共享根路径
+// 套共享安全视图。整盘共享时管理员也只能解析自己命名空间，显式共享他人子目录时
+// 保留管理员视图的显式路径访问能力（详见 ForSharePath）。
+func (s *Service) DriverForSharePath(p *model.Policy, user *model.User, sharePath string) (Driver, error) {
 	d, err := s.DriverFor(p, user)
 	if err != nil {
 		return nil, err
 	}
-	return ForShareResolution(d), nil
+	return ForSharePath(d, sharePath), nil
+}
+
+// DriverForShare 兼容旧调用，按最严格的整盘共享场景解析。
+func (s *Service) DriverForShare(p *model.Policy, user *model.User) (Driver, error) {
+	return s.DriverForSharePath(p, user, "/")
 }
 
 // driverCacheKey 本地盘与云盘个人沙箱均按用户维度缓存，绝不能跨用户复用包装实例。
+// 同时纳入策略配置指纹（根路径/只读/云盘凭据/状态）：管理员修改策略后即使没来得及
+// 调用 Invalidate（或跨进程更新），旧驱动也不会继续被命中，避免读写越权/读写到旧目录。
 func driverCacheKey(p *model.Policy, user *model.User) string {
+	fp := policyFingerprint(p)
 	if user != nil && (p.Type == "local" || (user.Role != "admin" && p.Type != "builtin")) {
 		root := ""
 		if p.Type != "local" {
 			root = IsolationRootOf(p)
 		}
-		return fmt.Sprintf("u%d:%s:%d", user.ID, root, p.ID)
+		return fmt.Sprintf("u%d:%s:%d:%s", user.ID, root, p.ID, fp)
 	}
-	return fmt.Sprintf("p%d", p.ID)
+	return fmt.Sprintf("p%d:%s", p.ID, fp)
+}
+
+// policyFingerprint 计算影响驱动构造结果的策略字段摘要（不含 Name/UsageBytes 等展示字段）。
+func policyFingerprint(p *model.Policy) string {
+	h := sha256.New()
+	for _, s := range []string{p.Type, p.RootPath, p.Options, p.Status, IsolationRootOf(p)} {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	if p.ReadOnly {
+		_, _ = h.Write([]byte{1})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }

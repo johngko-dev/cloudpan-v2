@@ -194,18 +194,37 @@ function Invoke-Schtasks {
     }
 }
 
+function Get-CloudPanTaskName([string]$installDir) {
+    $full = [IO.Path]::GetFullPath($installDir).TrimEnd('\')
+    $std = ''
+    if ($env:LOCALAPPDATA) { $std = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\CloudPan')).TrimEnd('\') }
+    if ($std -and ($full -ieq $std)) { return 'CloudPan' }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($full.ToLowerInvariant())
+        $hex = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+    } finally { $sha.Dispose() }
+    return 'CloudPan-' + $hex.Substring(0, 8)
+}
+
 function Register-Service([string]$installDir) {
     $runner = Join-Path $installDir 'cloudpan-run.cmd'
+    $taskName = Get-CloudPanTaskName $installDir
+    $taskAction = '"' + $runner + '"'
     if (Is-Admin) {
-        $rc = Invoke-Schtasks /Create /TN 'CloudPan' /TR $runner /SC ONSTART /RU 'SYSTEM' /RL HIGHEST /F
+        $rc = Invoke-Schtasks /Create /TN $taskName /TR $taskAction /SC ONSTART /RU 'SYSTEM' /RL HIGHEST /F
     } else {
-        $rc = Invoke-Schtasks /Create /TN 'CloudPan' /TR $runner /SC ONLOGON /F
+        $rc = Invoke-Schtasks /Create /TN $taskName /TR $taskAction /SC ONLOGON /F
     }
-    if ($rc -ne 0) { Die '创建 Windows 计划任务（开机/登录自启）失败' }
-    $null = Invoke-Schtasks /Run /TN 'CloudPan'
-    # 计划任务拉起失败时直接后台启动
+    if ($rc -ne 0) { Die "创建 Windows 计划任务（$taskName）失败" }
+    $null = Invoke-Schtasks /Run /TN $taskName
+    # 计划任务拉起失败时直接后台启动；只认当前安装目录的 cloudpan.exe，避免误判其他实例进程
     Start-Sleep -Seconds 2
-    if (-not (Get-Process -Name 'cloudpan' -ErrorAction SilentlyContinue)) {
+    $exePath = [IO.Path]::GetFullPath((Join-Path $installDir 'cloudpan.exe'))
+    $ours = @(Get-Process -Name 'cloudpan' -ErrorAction SilentlyContinue | Where-Object {
+        try { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq $exePath) } catch { $false }
+    })
+    if ($ours.Count -eq 0) {
         Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"$runner`"" -WindowStyle Hidden
     }
 }
@@ -242,7 +261,10 @@ if (-not $Dir) {
     $Dir = Join-Path $env:LOCALAPPDATA 'Programs\CloudPan'
 }
 $Dir = [IO.Path]::GetFullPath($Dir)
-if ($Dir -match '\s') { Die "安装目录不能包含空格: $Dir" }
+# 盘符后的冒号是合法路径前缀；其余位置禁止冒号（防 NTFS 备用数据流）及 Windows 非法文件名字符
+$dirCheck = $Dir
+if ($dirCheck -match '^[A-Za-z]:') { $dirCheck = $dirCheck.Substring(2) }
+if ($dirCheck -match '[\x00-\x1f<>:"|?*]') { Die "安装目录包含非法字符: $Dir" }
 
 Resolve-Version
 Say "目标版本: $Version  平台: windows-amd64  模式: $Mode"
@@ -273,7 +295,7 @@ if ($Mode -eq 'binary') {
     }
     if (-not (Test-Path (Join-Path $srcDir 'cloudpan.exe'))) { Die '发布包中缺少 cloudpan.exe' }
     Copy-Item -LiteralPath (Join-Path $srcDir 'cloudpan.exe') -Destination (Join-Path $Dir 'cloudpan.exe') -Force
-    foreach ($f in @('cloudpanctl.ps1', 'start.bat', 'stop.bat', 'restart.bat', 'status.bat', 'logs.bat', 'upgrade.bat', 'upgrade.ps1', 'env.example', 'LICENSE', 'README-install.txt')) {
+    foreach ($f in @('cloudpanctl.ps1', 'install.ps1', 'install.bat', 'start.bat', 'stop.bat', 'restart.bat', 'status.bat', 'logs.bat', 'upgrade.bat', 'upgrade.ps1', 'env.example', 'LICENSE', 'README-install.txt')) {
         if (Test-Path (Join-Path $srcDir $f)) { Copy-Item -LiteralPath (Join-Path $srcDir $f) -Destination (Join-Path $Dir $f) -Force }
     }
     if (Test-Path (Join-Path $srcDir 'deploy')) {

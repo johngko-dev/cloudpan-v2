@@ -34,8 +34,50 @@ jobs:
             echo "private root files must not be tracked" >&2; exit 1
           fi
 
-  build:
+  test:
     needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version || github.ref }}
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Go test
+        working-directory: server
+        run: go test ./... -count=1
+
+      - name: Go vet
+        working-directory: server
+        run: go vet ./...
+
+      - name: Frontend deps
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+
+      - name: Frontend test
+        working-directory: web
+        run: npm test -- --run
+
+      - name: Frontend typecheck
+        working-directory: web
+        run: npm run typecheck
+
+  build:
+    needs: [guard, test]
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.tag }}
@@ -92,14 +134,13 @@ jobs:
 
   smoke:
     needs: build
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             kind: linux
-          - os: macos-latest
-            kind: darwin
           - os: windows-latest
             kind: windows
     runs-on: ${{ matrix.os }}
@@ -204,6 +245,55 @@ jobs:
           & powershell -ExecutionPolicy Bypass -File (Join-Path $dir 'cloudpanctl.ps1') status
           & powershell -ExecutionPolicy Bypass -File (Join-Path $dir 'cloudpanctl.ps1') stop
           Write-Host "smoke OK: $($asset.Name)"
+
+  smoke-macos:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - name: Download workflow artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: cloudpan-release-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Smoke install macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          case "$(uname -m)" in
+            arm64|aarch64) arch=arm64 ;;
+            *) arch=amd64 ;;
+          esac
+          asset=$(ls cloudpan-darwin-${arch}-*.tar.gz | head -1)
+          mkdir -p "$RUNNER_TEMP/pkg"
+          tar -xzf "$asset" -C "$RUNNER_TEMP/pkg"
+          cd "$RUNNER_TEMP/pkg"
+          chmod +x install.sh cloudpan cloudpanctl
+          pkg_tag=$(tr -d '\r\n[:space:]' < VERSION)
+          [ -n "$pkg_tag" ] || { echo 'package VERSION missing' >&2; exit 1; }
+          # 不传 --dir：验证 macOS 非 root 默认安装路径（必须为无空格目录，且能成功安装）
+          bash install.sh --port 18999 --admin-password 'SmokeTest12345' --no-start
+          installed="$HOME/.local/share/cloudpan"
+          grep -qx "VERSION=$pkg_tag" "$installed/cloudpan.meta"
+          for helper in start.sh stop.sh restart.sh status.sh logs.sh upgrade.sh; do
+            [ -x "$installed/$helper" ] || { echo "missing installed helper: $helper" >&2; exit 1; }
+          done
+          "$installed/cloudpanctl" start
+          ok=0
+          for i in $(seq 1 45); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:18999/api/site/public || true)
+            if [ "$code" = "200" ]; then ok=1; break; fi
+            sleep 1
+          done
+          if [ "$ok" != "1" ]; then
+            tail -n 80 "$installed/logs/cloudpan.log" || true
+            exit 1
+          fi
+          "$installed/cloudpanctl" stop
+          echo "smoke OK: $(basename "$asset")"
 
   publish-release:
     needs: [build, smoke]

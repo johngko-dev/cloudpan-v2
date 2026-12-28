@@ -1,8 +1,12 @@
 package middleware
 
 import (
+	"bytes"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 )
 
 // 安全关键纯函数：日志脱敏与 CSP/frame 例外清单——回归即凭据泄露/点击劫持面扩大
@@ -10,10 +14,10 @@ func TestRedactQueryValues(t *testing.T) {
 	set := map[string]struct{}{"t": {}, "token": {}, "st": {}, "pt": {}}
 	cases := []struct{ in, want string }{
 		{"/api/fs/raw?path=a&t=eyJhbGci&x=1", "/api/fs/raw?path=a&t=***&x=1"},
-		{"/api/fs/raw?t=abc", "/api/fs/raw?t=***"},          // 单参数
-		{"/api/fs/raw?x=1", "/api/fs/raw?x=1"},             // 非敏感参数不动
-		{"/api/fs/raw", "/api/fs/raw"},                     // 无 query 原样
-		{"/api/fs/raw?t=", "/api/fs/raw?t=***"},            // 空值也打码
+		{"/api/fs/raw?t=abc", "/api/fs/raw?t=***"},             // 单参数
+		{"/api/fs/raw?x=1", "/api/fs/raw?x=1"},                 // 非敏感参数不动
+		{"/api/fs/raw", "/api/fs/raw"},                         // 无 query 原样
+		{"/api/fs/raw?t=", "/api/fs/raw?t=***"},                // 空值也打码
 		{"/api/fs/raw?pt=1&st=2", "/api/fs/raw?pt=***&st=***"}, // 多敏感参数
 	}
 	for _, c := range cases {
@@ -70,5 +74,27 @@ func TestGuestWriteAllowlist(t *testing.T) {
 		if guestWriteAllowed(p) {
 			t.Errorf("guestWriteAllowed(%q) 应为 false（default-deny）", p)
 		}
+	}
+}
+
+// 回归：归档密码参数即使未在 main.go 显式列出，AccessLogger 也必须默认脱敏。
+func TestAccessLoggerRedactsPasswordByDefault(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var buf bytes.Buffer
+	old := gin.DefaultWriter
+	gin.DefaultWriter = &buf
+	defer func() { gin.DefaultWriter = old }()
+	r := gin.New()
+	r.Use(AccessLogger("t"))
+	r.GET("/api/fs/archive/list", func(c *gin.Context) { c.String(200, "ok") })
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/fs/archive/list?path=/a.zip&password=SuperSecret123&t=JWT", nil)
+	r.ServeHTTP(w, req)
+	out := buf.String()
+	if strings.Contains(out, "SuperSecret123") || strings.Contains(out, "JWT") {
+		t.Fatalf("访问日志泄漏密码/令牌: %s", out)
+	}
+	if !strings.Contains(out, "password=***") {
+		t.Fatalf("访问日志未打码 password: %s", out)
 	}
 }

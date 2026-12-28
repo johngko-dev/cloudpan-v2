@@ -206,7 +206,11 @@ export function stopUpdPoll() {
 }
 export async function saveUpdSource() {
   try {
-    const view = await adminApi.settingsSet({ update_proxy: settings.value.update_proxy || '' })
+    // update_proxy 属敏感设置：留空表示保持原值（不下发），点“清除”才提交空串
+    const payload: Record<string, string> = {}
+    if (settingsSecretClear.value.update_proxy) payload.update_proxy = ''
+    else if ((settings.value.update_proxy || '').trim()) payload.update_proxy = settings.value.update_proxy.trim()
+    const view = await adminApi.settingsSet(payload)
     applySettingsView(view)
     toast.success('下载代理设置已保存')
   } catch (e: any) {

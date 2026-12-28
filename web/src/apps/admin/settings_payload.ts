@@ -1,4 +1,4 @@
-export const SECRET_SETTING_KEYS = ['notify_webhook_token', 'notify_email_pass'] as const
+export const SECRET_SETTING_KEYS = ['notify_webhook_token', 'notify_email_pass', 'update_proxy'] as const
 
 /**
  * 构造站点设置 PUT payload：

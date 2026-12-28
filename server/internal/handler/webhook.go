@@ -307,19 +307,21 @@ func webhookDeliver(d model.WebhookDelivery) {
 	})
 }
 
+const webhookMaxConcurrent = 4
+
+// webhookInflight 记录当前进程内正在投递的 delivery ID：ticker 每 5 秒会重新查询
+// pending 队列，必须防止同一 delivery 在慢请求尚未结束时被下一次扫描重复投递。
+var webhookInflight sync.Map
+
 // startWebhookWorker 随 TaskPool 的清扫协程一起拉起（同一生命周期，无需单独接线）。
+// 有限并发投递：最多 webhookMaxConcurrent 条同时在途，单个慢/超时目标不会阻塞整批队列。
 func startWebhookWorker() {
 	go func() {
 		t := time.NewTicker(5 * time.Second)
+		sem := make(chan struct{}, webhookMaxConcurrent)
 		tick := 0
 		for range t.C {
-			var pend []model.WebhookDelivery
-			if err := model.DB.Where("status = ? AND next_try <= ?", "pending", time.Now()).
-				Order("id").Limit(20).Find(&pend).Error; err == nil {
-				for _, d := range pend {
-					webhookDeliver(d)
-				}
-			}
+			dispatchWebhookBatch(sem)
 			tick++
 			if tick%720 == 0 { // ~每小时清扫
 				model.DB.Where("status = ? AND created_at < ?", "delivered", time.Now().Add(-7*24*time.Hour)).Delete(&model.WebhookDelivery{})
@@ -329,6 +331,35 @@ func startWebhookWorker() {
 			}
 		}
 	}()
+}
+
+// dispatchWebhookBatch 领取一批到期的 pending 投递并按信号量并发执行；
+// 正在投递中的 ID 通过 webhookInflight 去重，不会重复发送。
+func dispatchWebhookBatch(sem chan struct{}) {
+	var pend []model.WebhookDelivery
+	if err := model.DB.Where("status = ? AND next_try <= ?", "pending", time.Now()).
+		Order("id").Limit(50).Find(&pend).Error; err != nil {
+		return
+	}
+dispatch:
+	for _, d := range pend {
+		select {
+		case sem <- struct{}{}:
+		default:
+			break dispatch // 并发槽已满，剩余留待下一轮扫描
+		}
+		if _, loaded := webhookInflight.LoadOrStore(d.ID, struct{}{}); loaded {
+			<-sem
+			continue
+		}
+		go func(d model.WebhookDelivery) {
+			defer func() {
+				webhookInflight.Delete(d.ID)
+				<-sem
+			}()
+			webhookDeliver(d)
+		}(d)
+	}
 }
 
 // ---- CRUD ----

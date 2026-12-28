@@ -43,8 +43,11 @@ func openSecret(val string) string {
 
 // migrateSiteSecrets 启动时把历史明文的敏感设置一次性密封（幂等：带前缀的跳过）。
 // 在 router 装配处（termSecret 已注入）之后调用。
+// OpenSecretSetting 供非 handler 包（如命令行更新器）解密站点敏感设置。
+func OpenSecretSetting(val string) string { return openSecret(val) }
+
 func migrateSiteSecrets() {
-	secretKeys := []string{"notify_email_pass", "notify_webhook_token", "vapid_keys"}
+	secretKeys := []string{"notify_email_pass", "notify_webhook_token", "update_proxy", "vapid_keys"}
 	for _, key := range secretKeys {
 		var rows []model.SiteSetting
 		if err := model.DB.Where("`key` = ? AND value != ''", key).Find(&rows).Error; err != nil {

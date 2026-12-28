@@ -254,7 +254,8 @@ install_binary() {
         if [ "$IS_ROOT" = "1" ]; then
             [ "$TARGET_OS" = "darwin" ] && INSTALL_DIR="/usr/local/cloudpan" || INSTALL_DIR="/opt/cloudpan"
         else
-            [ "$TARGET_OS" = "darwin" ] && INSTALL_DIR="$HOME/Library/Application Support/CloudPan" || INSTALL_DIR="$HOME/.local/share/cloudpan"
+            # 统一使用无空格目录：macOS 旧的 ~/Library/Application Support 含空格，会被下方路径校验拒绝
+            INSTALL_DIR="$HOME/.local/share/cloudpan"
         fi
     fi
     ensure_not_installed "$INSTALL_DIR"

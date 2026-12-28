@@ -47,8 +47,8 @@ func TestShareViewHidesOtherUserDirs(t *testing.T) {
 		t.Error("管理员自己的视图应仍能看到其他用户目录（原有能力被误删）")
 	}
 
-	// 2) 共享视图：根目录只能出现管理员本人的内容
-	view := ForShareResolution(av)
+	// 2) 整盘共享视图：根目录只能出现管理员本人的内容，且显式子路径也不能越权
+	view := ForSharePath(av, "/")
 	shareEntries, err := view.List("/")
 	must(err)
 	if hasName(shareEntries, "13519160136") {
@@ -57,12 +57,19 @@ func TestShareViewHidesOtherUserDirs(t *testing.T) {
 	if !hasName(shareEntries, "我的文件.txt") {
 		t.Error("共享视图丢了管理员自己的文件（过度收紧）")
 	}
+	if _, err := view.Stat("/13519160136/他人文件.txt"); err == nil {
+		t.Error("整盘共享视图显式访问 /13519160136 时不应能读到其他用户文件")
+	}
+	if _, err := view.List("/13519160136"); err == nil {
+		t.Error("整盘共享视图不应能列出其他用户目录")
+	}
 
 	// 3) 不误伤：管理员刻意共享"某个用户目录内部"时仍可访问与列出
-	if _, err := view.Stat("/13519160136/他人文件.txt"); err != nil {
+	explicit := ForSharePath(av, "/13519160136")
+	if _, err := explicit.Stat("/13519160136/他人文件.txt"); err != nil {
 		t.Errorf("显式落在他人目录内的共享路径应仍可访问: %v", err)
 	}
-	sub, err := view.List("/13519160136")
+	sub, err := explicit.List("/13519160136")
 	must(err)
 	if !hasName(sub, "他人文件.txt") {
 		t.Error("显式共享的用户目录内容应可列出（否则会把该场景一起挡掉）")

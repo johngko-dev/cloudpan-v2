@@ -644,15 +644,16 @@ func (p *TaskPool) runDecompress(t *model.Task) error {
 		}
 		return nil
 	}
-	// 解压写入的字节计入用户配额（与删除/清空回收站的冲销配对，避免账目漂移）
-	// zip 有中央目录可先预检；tar/7z/rar 无中央目录，解压后再记账
+	// 解压写入的字节计入用户配额（与删除/清空回收站的冲销配对，避免账目漂移）。
+	// 三种格式都在落盘前完成配额预检：zip 读中央目录；tar/7z/rar 先扫描一遍元数据
+	// 累计总大小再预检，超限直接中止，不会写出半截目录/文件。
 	var written int64
 	var err2 error
 	switch fscore.ArchiveKindOf(props.Path) {
 	case "tar":
-		written, err2 = p.Svc.ExtractTar(d, props.Path, props.Mask, props.Dst, onFile)
+		written, err2 = p.Svc.ExtractTar(d, props.Path, props.Mask, props.Dst, onFile, precheck)
 	case "7z", "rar":
-		written, err2 = p.Svc.Extract7zOrRar(d, props.Path, props.Mask, props.Dst, props.Password, onFile)
+		written, err2 = p.Svc.Extract7zOrRar(d, props.Path, props.Mask, props.Dst, props.Password, onFile, precheck)
 	case "zip":
 		written, err2 = p.Svc.ExtractZip(d, props.Path, props.Encoding, props.Mask, props.Dst, onFile, precheck)
 	default:

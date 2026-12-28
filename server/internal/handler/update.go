@@ -46,7 +46,7 @@ func (h *UpdateHandler) deployment() (updater.Deployment, error) {
 }
 
 func updateProxy() string {
-	return strings.TrimSpace(GetSiteSettings()["update_proxy"])
+	return strings.TrimSpace(openSecret(GetSiteSettings()["update_proxy"]))
 }
 
 // Check 检查可用更新（不下载）。

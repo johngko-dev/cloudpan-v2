@@ -609,6 +609,10 @@ func (d *MetaDriver) Copy(src, dstDir string) error {
 	if err != nil {
 		return err
 	}
+	// 禁止把目录复制进自身子树，否则克隆出的新节点会再次成为源目录子节点，无限递归。
+	if srcNode.IsDir && sOwner == dOwner && (sInner == dInner || strings.HasPrefix(dInner+"/", sInner+"/")) {
+		return fmt.Errorf("不能将 %s 复制到其自身内部", srcNode.Name)
+	}
 	dstParentID := uint(0)
 	if dInner != "/" {
 		dp, err := findNodeTx(model.DB, d.PolicyID, dOwner, dInner)
@@ -646,6 +650,15 @@ func uniqueNodeNameTx(tx *gorm.DB, policyID, ownerID, parentID uint, name string
 
 // cloneNodeTx 深拷贝元数据子树；文件节点共享同一个 Blob（只增加引用，零字节物理复制）。
 func cloneNodeTx(tx *gorm.DB, d *MetaDriver, src *model.FsNode, dstOwner, dstParentID uint, name string, copyVersions bool) (*model.FsNode, error) {
+	return cloneNodeTxDepth(tx, d, src, dstOwner, dstParentID, name, copyVersions, 0)
+}
+
+const maxCloneDepth = 256
+
+func cloneNodeTxDepth(tx *gorm.DB, d *MetaDriver, src *model.FsNode, dstOwner, dstParentID uint, name string, copyVersions bool, depth int) (*model.FsNode, error) {
+	if depth > maxCloneDepth {
+		return nil, fmt.Errorf("目录层级超过上限 %d，已中止复制", maxCloneDepth)
+	}
 	now := time.Now()
 	n := model.FsNode{PolicyID: d.PolicyID, OwnerID: dstOwner, ParentID: dstParentID, Name: name,
 		IsDir: src.IsDir, Size: src.Size, BlobHash: src.BlobHash, Ext: extOf(name), ModTime: now}
@@ -662,7 +675,7 @@ func cloneNodeTx(tx *gorm.DB, d *MetaDriver, src *model.FsNode, dstOwner, dstPar
 			return nil, err
 		}
 		for i := range children {
-			if _, err := cloneNodeTx(tx, d, &children[i], dstOwner, n.ID, children[i].Name, copyVersions); err != nil {
+			if _, err := cloneNodeTxDepth(tx, d, &children[i], dstOwner, n.ID, children[i].Name, copyVersions, depth+1); err != nil {
 				return nil, err
 			}
 		}

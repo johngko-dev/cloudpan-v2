@@ -245,11 +245,11 @@ function close() {
 
 function download() {
   if (isShare.value) {
-    window.open(`/api/s/${shareToken}/download?st=${encodeURIComponent(q.st || '')}&path=${encodeURIComponent(q.path || '')}`)
+    window.open(`/api/s/${shareToken}/download?st=${encodeURIComponent(q.st || '')}&path=${encodeURIComponent(q.path || '')}`, '_blank', 'noopener')
   } else if (q.shareId) {
-    window.open(userShareApi.dlUrl(Number(q.shareId), q.rel || ''))
+    window.open(userShareApi.dlUrl(Number(q.shareId), q.rel || ''), '_blank', 'noopener')
   } else {
-    window.open(downloadUrl(Number(q.policyId), [q.path || '']))
+    window.open(downloadUrl(Number(q.policyId), [q.path || '']), '_blank', 'noopener')
   }
 }
 

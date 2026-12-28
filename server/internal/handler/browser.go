@@ -528,6 +528,16 @@ func toUTF8(body []byte, contentType string, html string) string {
 // Proxy 代取目标地址：:b64 是 base64url(目标绝对 URL)。
 // HTML 走重写分支，其余透传。
 func (h *BrowserHandler) Proxy(c *gin.Context) {
+	// 代理响应被清除了 XFO/CSP 供插件沙箱 iframe 嵌套渲染；绝不允许作为顶层文档打开，
+	// 否则第三方页面会继承 CloudPan 同源并读取 sessionStorage 凭据。
+	// 现代浏览器导航均带 Sec-Fetch-*：顶层document直接拒绝，仅放行 iframe 内加载与页内资源请求。
+	dest := strings.ToLower(strings.TrimSpace(c.GetHeader("Sec-Fetch-Dest")))
+	mode := strings.ToLower(strings.TrimSpace(c.GetHeader("Sec-Fetch-Mode")))
+	if dest == "document" || (dest == "" && mode == "navigate") {
+		c.String(http.StatusForbidden, "浏览器代理仅允许在内置浏览器沙箱中使用")
+		return
+	}
+
 	// 代理响应（含 400/502 错误 JSON）都要能在插件沙箱的嵌套 iframe 内渲染：
 	// 插件本身运行在 opaque-origin sandbox 中，XFO SAMEORIGIN/DENY 都会导致浏览器拒绝显示，
 	// 因此这里清除全局 SecurityHeaders 的 XFO 与 CSP frame 限制。

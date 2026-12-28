@@ -16,7 +16,19 @@ $EnvFile = Join-Path $Dir 'env.local'
 $MetaFile = Join-Path $Dir 'cloudpan.meta'
 $Exe = Join-Path $Dir 'cloudpan.exe'
 $Runner = Join-Path $Dir 'cloudpan-run.cmd'
-$TaskName = 'CloudPan'
+function Get-CloudPanTaskName([string]$installDir) {
+    $full = [IO.Path]::GetFullPath($installDir).TrimEnd('\')
+    $std = ''
+    if ($env:LOCALAPPDATA) { $std = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\CloudPan')).TrimEnd('\') }
+    if ($std -and ($full -ieq $std)) { return 'CloudPan' }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($full.ToLowerInvariant())
+        $hex = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+    } finally { $sha.Dispose() }
+    return 'CloudPan-' + $hex.Substring(0, 8)
+}
+$TaskName = Get-CloudPanTaskName $Dir
 $LogFile = Join-Path $Dir 'logs\cloudpan.log'
 
 function Say([string]$m) { Write-Host "[cloudpanctl] $m" }

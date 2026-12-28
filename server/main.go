@@ -142,7 +142,7 @@ func main() {
 		_ = r.SetTrustedProxies(nil)
 	}
 	// 访问日志打码敏感查询参数：t=JWT、token=直链签名、st=分享提取码、pt=浏览器代理票据
-	r.Use(middleware.AccessLogger("t", "token", "st", "pt", "sid"), gin.Recovery(), middleware.SecurityHeaders())
+	r.Use(middleware.AccessLogger("t", "token", "st", "pt", "sid", "password"), gin.Recovery(), middleware.SecurityHeaders())
 	r.MaxMultipartMemory = 64 << 20
 
 	site := &handler.SiteHandler{Cfg: cfg, Fs: fsService(cfg), ZipTmp: cfg.Sub("ziptmp")}
@@ -163,12 +163,18 @@ func main() {
 	}
 	web.Register(r)
 
-	// 显式监听器（而非 r.Run）：便于优雅退出与端口管理
-	ln, err := net.Listen("tcp", ":"+cfg.Port)
-	if err != nil {
-		log.Fatalf("监听 :%s 失败: %v", cfg.Port, err)
+	// 显式监听器（而非 r.Run）：便于优雅退出与端口管理。
+	// CP_BIND 可选指定监听地址（反向代理同机部署可设 127.0.0.1 避免端口直接暴露公网）；
+	// 未设置时保持原行为监听所有网卡。
+	listenAddr := ":" + cfg.Port
+	if cfg.Bind != "" {
+		listenAddr = net.JoinHostPort(cfg.Bind, cfg.Port)
 	}
-	log.Printf("CloudPan 启动: http://localhost:%s  数据目录: %s", cfg.Port, cfg.DataDir)
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		log.Fatalf("监听 %s 失败: %v", listenAddr, err)
+	}
+	log.Printf("CloudPan 启动: http://localhost:%s（监听 %s）  数据目录: %s", cfg.Port, listenAddr, cfg.DataDir)
 	// 读侧超时：卡住不传 body 的分片连接会无限占用 goroutine/FD/已创建的分片文件
 	// （慢速上传 4MB 分片远小于 30min，正常流量不受影响）。
 	// 不设 WriteTimeout：SSE/通知长连接会被误杀。

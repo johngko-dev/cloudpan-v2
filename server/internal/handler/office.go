@@ -205,7 +205,7 @@ func (h *OfficeHandler) resolveShared(t *officeTarget) (*model.UserShare, *model
 	if !ok {
 		return nil, nil, nil, "", errors.New("路径越界")
 	}
-	d, err := h.Site.Fs.DriverForShare(&p, userOfID(sh.OwnerID))
+	d, err := h.Site.Fs.DriverForSharePath(&p, userOfID(sh.OwnerID), sh.Path)
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
@@ -250,7 +250,7 @@ func (h *OfficeHandler) resolvePub(t *officeTarget) (*model.Share, *model.Policy
 	if !ok {
 		return nil, nil, nil, "", errors.New("路径越界")
 	}
-	d, err := h.Site.Fs.DriverForShare(&p, userOfID(sh.UserID))
+	d, err := h.Site.Fs.DriverForSharePath(&p, userOfID(sh.UserID), sh.Path)
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
@@ -489,7 +489,7 @@ func (h *OfficeHandler) ConfigShare(c *gin.Context) {
 		dto.Fail(c, 404, "存储已失效")
 		return
 	}
-	d, err := h.Site.Fs.DriverForShare(&p, userOfID(sh.UserID))
+	d, err := h.Site.Fs.DriverForSharePath(&p, userOfID(sh.UserID), sh.Path)
 	if err != nil {
 		dto.Fail(c, 400, err.Error())
 		return
@@ -639,7 +639,7 @@ func (h *OfficeHandler) StatusShare(c *gin.Context) {
 		dto.Fail(c, 404, "存储已失效")
 		return
 	}
-	d, err := h.Site.Fs.DriverForShare(&p, userOfID(sh.UserID))
+	d, err := h.Site.Fs.DriverForSharePath(&p, userOfID(sh.UserID), sh.Path)
 	if err != nil {
 		dto.Fail(c, 400, err.Error())
 		return
@@ -778,9 +778,16 @@ func (h *OfficeHandler) File(c *gin.Context) {
 		return
 	}
 	defer rc.Close()
-	// 不预设 Content-Type：由 ServeContent 按扩展名/内容嗅探，Document Server 依赖正确类型识别文档
+	// Document Server 依赖正确类型识别 Office 文档；但主动内容类型（HTML/XHTML/SVG/XML/MHTML）
+	// 以及无扩展名文件必须强制下载，避免此端点被当作同源页面执行脚本。
+	name := path.Base(vp)
+	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+	if ext == "" || activeContentExts[ext] {
+		serveSafeContent(c, name, time.Now(), rc, true)
+		return
+	}
 	c.Header("Cache-Control", "no-cache")
-	http.ServeContent(c.Writer, c.Request, path.Base(vp), time.Now(), rc)
+	http.ServeContent(c.Writer, c.Request, name, time.Now(), rc)
 }
 
 type dsCallback struct {

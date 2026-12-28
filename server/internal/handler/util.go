@@ -5,15 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -47,10 +44,6 @@ func nowUnix() int64 { return time.Now().Unix() }
 
 func bcryptCompare(hash, pwd string) error {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pwd))
-}
-
-func httpServe(c *gin.Context, name string, mod time.Time, rc io.ReadSeeker) {
-	http.ServeContent(c.Writer, c.Request, name, mod, rc)
 }
 
 func lastIndexByte(s string, b byte) int {

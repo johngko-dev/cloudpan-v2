@@ -284,7 +284,7 @@ func (h *UserShareHandler) loadShareByID(c *gin.Context, id uint) (*model.UserSh
 		return nil, nil, false
 	}
 	// 共享内容属于创建者：必须用创建者的隔离目录解析
-	d, err := h.Site.Fs.DriverForShare(&p, userOfID(sh.OwnerID))
+	d, err := h.Site.Fs.DriverForSharePath(&p, userOfID(sh.OwnerID), sh.Path)
 	if err != nil {
 		dto.Fail(c, 400, err.Error())
 		return nil, nil, false
@@ -400,8 +400,7 @@ func (h *UserShareHandler) Raw(c *gin.Context) {
 	bumpUserShare(sh.ID, "views")
 	defer rc.Close()
 	rc = wrapThrottle(rc, ctxOf(c).group.DownloadSpeedKB)
-	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, dispositionOf(e.Name), urlEscape(e.Name)))
-	httpServe(c, e.Name, modTimeOf(rc), rc)
+	serveSafeContent(c, e.Name, modTimeOf(rc), rc, false)
 }
 
 // Download 共享文件下载（文件直下 / 目录 zip）
@@ -442,8 +441,7 @@ func (h *UserShareHandler) Download(c *gin.Context) {
 	}
 	defer rc.Close()
 	rc = wrapThrottle(rc, ctxOf(c).group.DownloadSpeedKB)
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename*=UTF-8''%s`, urlEscape(e.Name)))
-	httpServe(c, e.Name, modTimeOf(rc), rc)
+	serveSafeContent(c, e.Name, modTimeOf(rc), rc, true)
 }
 
 // Mkdir 共享目录内新建文件夹（rw）

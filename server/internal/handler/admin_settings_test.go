@@ -23,6 +23,7 @@ func TestAdminSettingsRoundTripAndSecrets(t *testing.T) {
 	// 历史明文 VAPID 私钥：启动迁移后应密封，且不再出现在站点设置缓存
 	model.DB.Save(&model.SiteSetting{Key: "vapid_keys", Value: `{"public":"pub","private":"sec"}`})
 	model.DB.Save(&model.SiteSetting{Key: "notify_webhook_token", Value: "legacy-hook-token"})
+	model.DB.Save(&model.SiteSetting{Key: "update_proxy", Value: "http://legacy-user:legacy-pass@proxy.example.com:8080"})
 	migrateSiteSecrets()
 	var vk model.SiteSetting
 	model.DB.Where("`key` = ?", "vapid_keys").First(&vk)
@@ -65,7 +66,7 @@ func TestAdminSettingsRoundTripAndSecrets(t *testing.T) {
 	if _, ok := values["vapid_keys"]; ok {
 		t.Fatal("settings 响应不应包含 vapid_keys")
 	}
-	if secrets["notify_webhook_token"] != true || secrets["notify_email_pass"] != false {
+	if secrets["notify_webhook_token"] != true || secrets["notify_email_pass"] != false || secrets["update_proxy"] != true {
 		t.Fatalf("secrets 标记异常: %v", secrets)
 	}
 
@@ -86,6 +87,12 @@ func TestAdminSettingsRoundTripAndSecrets(t *testing.T) {
 	}
 	if openSecret(GetSiteSettings()["notify_webhook_token"]) != "wh-token" {
 		t.Fatal("webhook token 应加密保存并可解密")
+	}
+	if openSecret(GetSiteSettings()["update_proxy"]) != "https://proxy.example/" {
+		t.Fatal("update_proxy 应加密保存并可解密")
+	}
+	if _, ok := values["update_proxy"]; ok {
+		t.Fatal("settings 响应不应回显 update_proxy")
 	}
 
 	// 只改注册开关：敏感项保持原值（前端留空不发）

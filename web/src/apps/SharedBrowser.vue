@@ -108,9 +108,9 @@ async function openItem(f: any) {
   if (f.isDir) { goto(f.relPath); return }
   const e = (f.ext || '').toLowerCase()
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(e) || ['mp4', 'webm', 'mp3', 'wav', 'ogg', 'flac', 'm4a'].includes(e) || e === 'pdf') {
-    window.open(userShareApi.rawUrl(shareId, f.relPath))
+    window.open(userShareApi.rawUrl(shareId, f.relPath), '_blank', 'noopener')
   } else {
-    window.open(userShareApi.dlUrl(shareId, f.relPath))
+    window.open(userShareApi.dlUrl(shareId, f.relPath), '_blank', 'noopener')
   }
 }
 function iconOf(f: any) {
@@ -152,7 +152,7 @@ function onCtx(f: any, e: MouseEvent) {
   if (!sel.value.includes(f.relPath)) sel.value = [f.relPath]
   const menu: any[] = [
     { label: f.isDir ? '打开' : '预览/下载', icon: 'fwd', onClick: () => openItem(f) },
-    { label: '下载', icon: 'download', onClick: () => window.open(userShareApi.dlUrl(shareId, f.relPath)) }
+    { label: '下载', icon: 'download', onClick: () => window.open(userShareApi.dlUrl(shareId, f.relPath), '_blank', 'noopener') }
   ]
   if (info.value.perm === 'rw') {
     menu.push({ separator: true })

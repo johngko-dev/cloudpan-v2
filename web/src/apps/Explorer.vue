@@ -1561,13 +1561,13 @@ function openSharedItem(f: any) {
       }, { title: f.name + ' - Office', icon: 'office', w: 1240, h: 780 })
     } else {
       requirePkg('officeeditor')
-      window.open(userShareApi.dlUrl(sp.shareId, sp.rel))
+      window.open(userShareApi.dlUrl(sp.shareId, sp.rel), '_blank', 'noopener')
     }
     return
   }
   const previewExts = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'mp4', 'webm', 'mkv', 'mov', 'mp3', 'wav', 'ogg', 'flac', 'm4a', 'pdf']
-  if (previewExts.includes(ext)) window.open(userShareApi.rawUrl(sp.shareId, sp.rel))
-  else window.open(userShareApi.dlUrl(sp.shareId, sp.rel))
+  if (previewExts.includes(ext)) window.open(userShareApi.rawUrl(sp.shareId, sp.rel), '_blank', 'noopener')
+  else window.open(userShareApi.dlUrl(sp.shareId, sp.rel), '_blank', 'noopener')
 }
 
 async function openItem(f: FileItem) {
@@ -1588,8 +1588,8 @@ async function openItem(f: FileItem) {
   const siblings = sortedItems.value
     .filter((x: any) => !x.isDir)
     .map((x: any) => ({ policyId: (x as any).policyId || pid, path: x.path, name: x.name, size: x.size, ext: (x.ext || '').toLowerCase() }))
-  const rawFallback = () => window.open(rawUrl(pid, f.path))
-  const dlFallback = () => window.open(downloadUrl(pid, [f.path]))
+  const rawFallback = () => window.open(rawUrl(pid, f.path), '_blank', 'noopener')
+  const dlFallback = () => window.open(downloadUrl(pid, [f.path]), '_blank', 'noopener')
   if (['psd', 'psb', 'cpimg'].includes(ext)) {
     // 云绘原生工程/PSD 文件：直接进入专业编辑，不再落到下载
     if (hasApp('yunhui')) store.open('yunhui', p, { title: f.name + ' - 云绘', icon: 'imageedit', w: 1480, h: 920 })
@@ -2094,7 +2094,7 @@ function downloadSel() {
     // 共享盘：逐项走 /shared/:id/download（目录自动 zip）
     for (const p of selPaths.value) {
       const sp = sharedPathParse(p)
-      if (sp) window.open(userShareApi.dlUrl(sp.shareId, sp.rel))
+      if (sp) window.open(userShareApi.dlUrl(sp.shareId, sp.rel), '_blank', 'noopener')
     }
     return
   }
@@ -2543,7 +2543,7 @@ async function copyPropText(text: string, label: string) {
 }
 function downloadVersion(version: number) {
   if (!currentPolicy.value || !propData.value) return
-  window.open(fsApi.fileVersionDownloadUrl(currentPolicy.value.id, propData.value.path, version))
+  window.open(fsApi.fileVersionDownloadUrl(currentPolicy.value.id, propData.value.path, version), '_blank', 'noopener')
 }
 async function restoreVersion(path: string, version: number) {
   if (!currentPolicy.value || restoringVersion.value !== null) return
@@ -2594,7 +2594,7 @@ async function copyDl() {
     toast.error('复制失败，请选中上方直链后按 Ctrl+C 复制')
   }
 }
-function testDl() { window.open(dlUrl.value) }
+function testDl() { window.open(dlUrl.value, '_blank', 'noopener') }
 
 // ---- 右键菜单（严格遵循 Windows 逻辑） ----
 // 空白处：此电脑根视图 = 查看/刷新/粘贴(禁用)/属性，不允许新建；
