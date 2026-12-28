@@ -1021,7 +1021,7 @@ func (h *SiteHandler) Download(c *gin.Context) {
 	for i, pt := range paths {
 		items[i] = fscore.ZipItem{Path: pt}
 	}
-	size, err := h.Fs.BuildZip(d, items, tmpZip, nil)
+	size, err := buildDownloadZip(c, h.Fs, d, items, tmpZip)
 	if err != nil {
 		dto.Fail(c, 500, "打包失败："+err.Error())
 		return

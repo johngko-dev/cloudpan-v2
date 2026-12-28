@@ -427,7 +427,7 @@ func (h *UserShareHandler) Download(c *gin.Context) {
 	if e.IsDir {
 		tmpZip := tempZipName()
 		defer osRemove(tmpZip)
-		if _, err := h.Site.Fs.BuildZip(d, []fscore.ZipItem{{Path: full}}, tmpZip, nil); err != nil {
+		if _, err := buildDownloadZip(c, h.Site.Fs, d, []fscore.ZipItem{{Path: full}}, tmpZip); err != nil {
 			dto.FailHTTP(c, 500, "打包失败")
 			return
 		}

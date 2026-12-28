@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"cloudpan/internal/authz"
 	"cloudpan/internal/model"
@@ -373,14 +374,107 @@ func countZipFiles(d Driver, vp string, depth int) (int64, error) {
 	return n, nil
 }
 
-func (s *Service) BuildZip(d Driver, items []ZipItem, outPath string, onFile ZipFileProgress) (int64, error) {
+// ZipOptions 控制压缩包条目的写入方式。
+type ZipOptions struct {
+	// LegacyChineseNames 面向中文 Windows 资源管理器自带解压器：其 zipfldr 对
+	// ZIP 原始文件名字节数有 260 字节上限；长中文路径用 UTF-8（每字 3 字节）会
+	// 超限并使整个压缩包被判定为损坏。此时改用 GBK（CP936）写入原始名，
+	// 中文 Windows 的 ANSI 代码页会按 GBK 正确还原。不要附加 0x7075 Unicode Path
+	// 扩展字段：实测 Windows 自带解压器会因此跳过该长路径条目不落盘。
+	LegacyChineseNames bool
+}
+
+// zipEntry 是打包前收集到的一个归档条目（目录和文件）。
+type zipEntry struct {
+	vp      string
+	arcName string
+	isDir   bool
+	mod     time.Time
+}
+
+// collectZipEntries 递归收集待打包条目并返回普通文件总数（进度分母）。
+func collectZipEntries(d Driver, items []ZipItem) ([]zipEntry, int64, error) {
+	var out []zipEntry
 	var total int64
-	for _, item := range items {
-		n, err := countZipFiles(d, item.Path, 0)
-		if err != nil {
-			return 0, err
+	var walk func(vp, arcName string, depth int) error
+	walk = func(vp, arcName string, depth int) error {
+		if depth > 12 {
+			return errors.New("目录层级过深")
 		}
-		total += n
+		e, err := d.Stat(vp)
+		if err != nil {
+			return err
+		}
+		mod := zipModTime(e.ModTime)
+		if !e.IsDir {
+			total++
+			out = append(out, zipEntry{vp: vp, arcName: arcName, mod: mod})
+			return nil
+		}
+		if arcName != "" {
+			out = append(out, zipEntry{vp: vp, arcName: arcName, isDir: true, mod: mod})
+		}
+		children, err := d.List(vp)
+		if err != nil {
+			return err
+		}
+		for _, ch := range children {
+			childVP, err := Join(vp, ch.Name)
+			if err != nil {
+				continue
+			}
+			childArc := ch.Name
+			if arcName != "" {
+				childArc = arcName + "/" + ch.Name
+			}
+			if err := walk(childVP, childArc, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, item := range items {
+		// 条目名不能带前导斜杠（否则违反 zip 规范，且会被我们自己的安全校验拒绝）
+		base := item.Name
+		if base == "" {
+			base = strings.TrimPrefix(strings.TrimRight(item.Path, "/"), "/")
+		}
+		if err := walk(item.Path, base, 0); err != nil {
+			return nil, 0, err
+		}
+	}
+	return out, total, nil
+}
+
+func (s *Service) BuildZip(d Driver, items []ZipItem, outPath string, onFile ZipFileProgress) (int64, error) {
+	return s.BuildZipWithOptions(d, items, outPath, onFile, ZipOptions{})
+}
+
+func (s *Service) BuildZipWithOptions(d Driver, items []ZipItem, outPath string, onFile ZipFileProgress, opts ZipOptions) (int64, error) {
+	entries, total, err := collectZipEntries(d, items)
+	if err != nil {
+		return 0, err
+	}
+	namer := zipNamer{}
+	if opts.LegacyChineseNames {
+		gbk := simplifiedchinese.GBK.NewEncoder()
+		allOK := true
+		for _, ent := range entries {
+			if ent.arcName == "" {
+				continue
+			}
+			name := ent.arcName
+			if ent.isDir && !strings.HasSuffix(name, "/") {
+				name += "/"
+			}
+			if _, err := gbk.Bytes([]byte(name)); err != nil {
+				allOK = false
+				break
+			}
+		}
+		if allOK {
+			namer.gbk = gbk
+		}
 	}
 	var done int64
 	var lastErr error
@@ -400,13 +494,42 @@ func (s *Service) BuildZip(d Driver, items []ZipItem, outPath string, onFile Zip
 	}
 	defer out.Close()
 	zw := zip.NewWriter(out)
-	for _, item := range items {
-		// 条目名不能带前导斜杠（否则违反 zip 规范，且会被我们自己的安全校验拒绝）
-		base := item.Name
-		if base == "" {
-			base = strings.TrimPrefix(strings.TrimRight(item.Path, "/"), "/")
+	for _, ent := range entries {
+		if ent.arcName == "" {
+			continue
 		}
-		if err := zipWalk(d, zw, item.Path, base, 0, report); err != nil {
+		if ent.isDir {
+			if err := zipWriteDir(zw, namer, ent.arcName, ent.mod); err != nil {
+				zw.Close()
+				return 0, err
+			}
+			continue
+		}
+		if err := report(); err != nil {
+			zw.Close()
+			return 0, err
+		}
+		rc, err := d.Open(ent.vp)
+		if err != nil {
+			zw.Close()
+			return 0, err
+		}
+		hdr, err := namer.header(ent.arcName, zip.Deflate, ent.mod)
+		if err != nil {
+			rc.Close()
+			zw.Close()
+			return 0, err
+		}
+		hdr.SetMode(0o644)
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			rc.Close()
+			zw.Close()
+			return 0, err
+		}
+		_, err = io.Copy(w, rc.(io.Reader))
+		rc.Close()
+		if err != nil {
 			zw.Close()
 			return 0, err
 		}
@@ -432,66 +555,40 @@ func zipModTime(ms int64) time.Time {
 	return t
 }
 
+// zipNamer 为 ZIP 条目生成原始文件名。gbk 非空时用 GBK（CP936）写入原始名，
+// 以兼容中文 Windows 自带解压器的 260 字节路径长度上限。
+type zipNamer struct {
+	gbk *encoding.Encoder
+}
+
+func (n zipNamer) header(name string, method uint16, mod time.Time) (*zip.FileHeader, error) {
+	hdr := &zip.FileHeader{Method: method, Modified: mod}
+	if n.gbk != nil {
+		raw, err := n.gbk.Bytes([]byte(name))
+		if err != nil {
+			return nil, err
+		}
+		hdr.Name = string(raw)
+		hdr.NonUTF8 = true
+	} else {
+		hdr.Name = name
+	}
+	return hdr, nil
+}
+
 // zipWriteDir 写入显式目录条目（含空目录），并带上合法的修改时间与目录权限。
-func zipWriteDir(zw *zip.Writer, name string, mod time.Time) error {
+func zipWriteDir(zw *zip.Writer, namer zipNamer, name string, mod time.Time) error {
 	name = strings.TrimSuffix(name, "/") + "/"
 	if name == "/" {
 		return nil
 	}
-	hdr := &zip.FileHeader{Name: name, Method: zip.Store, Modified: mod}
+	hdr, err := namer.header(name, zip.Store, mod)
+	if err != nil {
+		return err
+	}
 	hdr.SetMode(fs.ModeDir | 0o755)
-	_, err := zw.CreateHeader(hdr)
+	_, err = zw.CreateHeader(hdr)
 	return err
-}
-
-func zipWalk(d Driver, zw *zip.Writer, vp, arcName string, depth int, onFile func() error) error {
-	if depth > 12 {
-		return errors.New("目录层级过深")
-	}
-	e, err := d.Stat(vp)
-	if err != nil {
-		return err
-	}
-	mod := zipModTime(e.ModTime)
-	if !e.IsDir {
-		if err := onFile(); err != nil {
-			return err
-		}
-		rc, err := d.Open(vp)
-		if err != nil {
-			return err
-		}
-		defer rc.Close()
-		hdr := &zip.FileHeader{Name: arcName, Method: zip.Deflate, Modified: mod}
-		hdr.SetMode(0o644)
-		w, err := zw.CreateHeader(hdr)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(w, rc.(io.Reader))
-		return err
-	}
-	if err := zipWriteDir(zw, arcName, mod); err != nil {
-		return err
-	}
-	children, err := d.List(vp)
-	if err != nil {
-		return err
-	}
-	for _, ch := range children {
-		childVP, err := Join(vp, ch.Name)
-		if err != nil {
-			continue
-		}
-		childArc := ch.Name
-		if arcName != "" {
-			childArc = arcName + "/" + ch.Name
-		}
-		if err := zipWalk(d, zw, childVP, childArc, depth+1, onFile); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // ---- 搜索 / 属性 ----

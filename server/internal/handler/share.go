@@ -764,7 +764,7 @@ func (h *ShareHandler) serveShareFile(c *gin.Context, sh *model.Share, target st
 		// 目录打包下载
 		tmpZip := tempZipName()
 		defer osRemove(tmpZip)
-		if _, err := h.Site.Fs.BuildZip(d, []fscore.ZipItem{{Path: target}}, tmpZip, nil); err != nil {
+		if _, err := buildDownloadZip(c, h.Site.Fs, d, []fscore.ZipItem{{Path: target}}, tmpZip); err != nil {
 			dto.FailHTTP(c, 500, "打包失败")
 			return
 		}
