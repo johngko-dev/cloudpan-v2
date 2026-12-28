@@ -611,7 +611,7 @@ html.theme-win12 {
 }
 .w12-smapp.enable img, .w12-smapp.enable svg { filter: none; }
 .w12-smapp p {
-  margin-top: -3px; font-size: 11px; line-height: 13px; color: var(--w12-text);
+  margin: 4px 0 0; font-size: 11px; line-height: 13px; color: var(--w12-text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 85px;
 }
 .w12-smapp:hover { background-color: var(--w12-hover); }
