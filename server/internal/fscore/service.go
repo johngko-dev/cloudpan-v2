@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -420,6 +421,29 @@ func (s *Service) BuildZip(d Driver, items []ZipItem, outPath string, onFile Zip
 	return fi.Size(), nil
 }
 
+// zipModTime 返回 ZIP 条目可用的修改时间。
+// 不能把零值 time.Time 直接写给 archive/zip：其 DOS 日期会写成 month=0/day=0
+// （1980-00-00），部分解压器会直接判定压缩包损坏。非法/超范围时间回退为当前时间。
+func zipModTime(ms int64) time.Time {
+	t := time.UnixMilli(ms)
+	if ms <= 0 || t.Year() < 1980 || t.Year() > 2107 {
+		return time.Now()
+	}
+	return t
+}
+
+// zipWriteDir 写入显式目录条目（含空目录），并带上合法的修改时间与目录权限。
+func zipWriteDir(zw *zip.Writer, name string, mod time.Time) error {
+	name = strings.TrimSuffix(name, "/") + "/"
+	if name == "/" {
+		return nil
+	}
+	hdr := &zip.FileHeader{Name: name, Method: zip.Store, Modified: mod}
+	hdr.SetMode(fs.ModeDir | 0o755)
+	_, err := zw.CreateHeader(hdr)
+	return err
+}
+
 func zipWalk(d Driver, zw *zip.Writer, vp, arcName string, depth int, onFile func() error) error {
 	if depth > 12 {
 		return errors.New("目录层级过深")
@@ -428,6 +452,7 @@ func zipWalk(d Driver, zw *zip.Writer, vp, arcName string, depth int, onFile fun
 	if err != nil {
 		return err
 	}
+	mod := zipModTime(e.ModTime)
 	if !e.IsDir {
 		if err := onFile(); err != nil {
 			return err
@@ -437,11 +462,16 @@ func zipWalk(d Driver, zw *zip.Writer, vp, arcName string, depth int, onFile fun
 			return err
 		}
 		defer rc.Close()
-		w, err := zw.Create(arcName)
+		hdr := &zip.FileHeader{Name: arcName, Method: zip.Deflate, Modified: mod}
+		hdr.SetMode(0o644)
+		w, err := zw.CreateHeader(hdr)
 		if err != nil {
 			return err
 		}
 		_, err = io.Copy(w, rc.(io.Reader))
+		return err
+	}
+	if err := zipWriteDir(zw, arcName, mod); err != nil {
 		return err
 	}
 	children, err := d.List(vp)

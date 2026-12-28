@@ -999,9 +999,23 @@ func (h *SiteHandler) Download(c *gin.Context) {
 			return
 		}
 	}
-	// 多文件/目录 → zip
+	// 多文件/目录 → zip。展示文件名按时间生成，但临时文件必须使用系统随机名：
+	// 同一秒内的并发请求（双击、重试或分段下载）如果共用路径会互相截断，产出损坏的压缩包。
 	zipName := fmt.Sprintf("%s_%s.zip", p.Letter, time.Now().Format("0102150405"))
-	tmpZip := filepath.Join(h.ZipTmp, zipName)
+	zipDir := h.ZipTmp
+	if zipDir == "" {
+		zipDir = os.TempDir()
+	} else if err := os.MkdirAll(zipDir, 0o755); err != nil {
+		dto.Fail(c, 500, "打包失败："+err.Error())
+		return
+	}
+	tmp, err := os.CreateTemp(zipDir, "download-*.zip")
+	if err != nil {
+		dto.Fail(c, 500, "打包失败："+err.Error())
+		return
+	}
+	tmpZip := tmp.Name()
+	_ = tmp.Close()
 	defer os.Remove(tmpZip)
 	items := make([]fscore.ZipItem, len(paths))
 	for i, pt := range paths {
