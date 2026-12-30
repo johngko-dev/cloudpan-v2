@@ -129,14 +129,14 @@ CloudPan 是一套用 **Go + Vue 3** 编写的私有云盘与网页桌面系统�
 | 办公文档 | Epub 电子书阅读器 `epubreader` | 2.1.2 | 本地解析 EPUB、目录、翻页与阅读主题 |
 | 办公文档 | EML 查看器 `emlviewer` | 2.1.4 | EML/MHT 正文与附件，HTML 内容安全消毒 |
 | 办公文档 | Office 编辑器 `officeeditor` | 2.2.1 | ONLYOFFICE 在线协作、模板新建、静态预览与多 DS 诊断 |
-| 创意设计 | 云绘 `yunhui` | 2.1.0 | 自研专业图像编辑：图层、蒙版、滤镜、调整、批处理与 3D |
+| 创意设计 | 云绘 `yunhui` | 2.1.1 | 自研专业图像编辑：图层、蒙版、滤镜、调整、批处理与 3D |
 | 创意设计 | 云幕剪辑 `yunmu` | 2.6.0 | 多轨音视频剪辑、字幕、时间线缩放、MP4 导出与渲染助手任务联动 |
-| 创意设计 | 白板 `whiteboard` | 2.1.0 | Excalidraw 手绘、图形、文件图片与 `.excalidraw` 保存 |
-| 创意设计 | 思维导图 `mindmap` | 2.2.0 | 思维导图编辑与 `.smm` 文件保存 |
-| 创意设计 | 流程图 `flowchart` | 2.1.0 | 内嵌 draw.io 的流程图、UML 与架构图编辑 |
+| 创意设计 | 白板 `whiteboard` | 2.1.2 | Excalidraw 手绘、图形、文件图片与 `.excalidraw` 保存 |
+| 创意设计 | 思维导图 `mindmap` | 2.2.3 | 思维导图编辑与 `.smm` 文件保存 |
+| 创意设计 | 流程图 `flowchart` | 2.1.3 | 内嵌 draw.io 的流程图、UML 与架构图编辑 |
 | 创意设计 | CAD 看图 `cadviewer` | 2.0.4 | DXF/DWG 纯浏览器渲染、缩放与标注，LibreDWG WASM |
-| 创意设计 | SVG 编辑器 `svgeditor` | 2.1.0 | Method Draw 矢量编辑器，适合图标与插画 |
-| 创意设计 | 图片编辑器 `imageeditor` | 2.2.0 | 裁剪、滤镜、蒙版、画笔与文字标注 |
+| 创意设计 | SVG 编辑器 `svgeditor` | 2.1.3 | Method Draw 矢量编辑器，适合图标与插画 |
+| 创意设计 | 图片编辑器 `imageeditor` | 2.2.2 | 裁剪、滤镜、蒙版、画笔与文字标注 |
 | 媒体影像 | 图库 `photos` | 2.1.1 | 按月份分组的照片墙与灯箱查看 |
 | 媒体影像 | 媒体中心 `mediacenter` | 2.1.1 | 分类浏览媒体文件并投放到播放器 |
 | 媒体影像 | 媒体播放器 `mediaviewer` | 2.1.2 | Artplayer/APlayer 音视频播放、封面、字幕与波形，支持移动端 |
