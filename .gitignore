@@ -98,3 +98,4 @@ env.local
 /clients/harmony/oh_modules/
 /clients/harmony/**/oh_modules/
 /clients/harmony/**/build/
+__pycache__/

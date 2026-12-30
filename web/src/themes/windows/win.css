@@ -5,7 +5,9 @@
    ============================================================ */
 @font-face {
   font-family: 'dos';
-  src: url('/fonts/dos.ttf');
+  /* 使用 CloudPan 自研像素字体替代授权不明的第三方 DOS 字体，离线可用且可免费商用 */
+  src: url('/fonts/self/cp-pixel-block.woff2') format('woff2');
+  font-display: swap;
 }
 
 html.theme-win12 {

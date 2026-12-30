@@ -111,6 +111,7 @@ CloudPan 是一套用 **Go + Vue 3** 编写的私有云盘与网页桌面系统�
 
 - **云绘（自研专业图像编辑工作台，v1.6.0）**：图层组、剪贴蒙版、自由变换、内阴影与斜面浮雕、蒙版与样式、文字变形、矢量形状、16 项调整、15 类滤镜、本地智能、动作批处理与自研 3D（GLB/glTF）能力，支持海报模板和新手引导。
 - **云幕剪辑（v2.5.5）**：专业级在线视频/音频剪辑，支持多视频轨、多音频轨与纯音频剪辑、关键帧动画、调色抠像、字幕、PR/AE 式时间线缩放（Ctrl+滚轮、`=` / `-` / `\` 适应窗口）、离线逐帧导出与通用 MP4 输出，可接入本机渲染助手调用本地显卡加速；导出开始即在助手控制台显示进行中任务与逐帧合成进度，并修复逐帧导出与 WebM 录制中的黑帧、闪烁及尾部黑帧问题。
+- **内置免费商用字体库（离线可用）**：核心随包内置 111 款可免费商用的 WOFF2 字体（中文 35 款、西文 76 款，含 16 款自研字体、5 款 OFL 衍生字体与 6 款像素字体），通过 `/fonts/index.json` 与宿主 `fonts.list` / `fonts.read` RPC 统一提供给云幕剪辑、云绘、图片编辑器、SVG 编辑器、思维导图、流程图、白板与核心设置中的「字体库」页签；无需访问 Google Fonts 或任何 CDN，联网安装插件后断网仍可正常绘制、剪辑与导出。字体生成与清单脚本位于 `scripts/fonts/`，许可声明见 `web/public/fonts/THIRD_PARTY_NOTICES.md`。
 - **设计与绘图**：白板（Excalidraw）、思维导图（`.smm`）、流程图/架构图（draw.io）、CAD 看图（DXF/DWG，mlightcad + LibreDWG WASM）、SVG 编辑器与图片编辑器（TOAST UI：裁剪、滤镜、蒙版、画笔、文字标注）。
 - **图库与播放**：图库按月份聚合照片墙，Picasa 图片预览支持相框式灯箱、HEIC/HEIF 与相邻翻页；媒体中心分类浏览视频与音乐；媒体播放器支持字幕、封面与波形；音乐播放器支持歌词与播放列表并解析音频内嵌封面。
 
@@ -128,14 +129,14 @@ CloudPan 是一套用 **Go + Vue 3** 编写的私有云盘与网页桌面系统�
 | 办公文档 | Epub 电子书阅读器 `epubreader` | 2.1.2 | 本地解析 EPUB、目录、翻页与阅读主题 |
 | 办公文档 | EML 查看器 `emlviewer` | 2.1.4 | EML/MHT 正文与附件，HTML 内容安全消毒 |
 | 办公文档 | Office 编辑器 `officeeditor` | 2.2.1 | ONLYOFFICE 在线协作、模板新建、静态预览与多 DS 诊断 |
-| 创意设计 | 云绘 `yunhui` | 1.6.0 | 自研专业图像编辑：图层、蒙版、滤镜、调整、批处理与 3D |
-| 创意设计 | 云幕剪辑 `yunmu` | 2.5.5 | 多轨音视频剪辑、字幕、时间线缩放、MP4 导出与渲染助手任务联动 |
-| 创意设计 | 白板 `whiteboard` | 2.0.1 | Excalidraw 手绘、图形、文件图片与 `.excalidraw` 保存 |
-| 创意设计 | 思维导图 `mindmap` | 2.1.4 | 思维导图编辑与 `.smm` 文件保存 |
-| 创意设计 | 流程图 `flowchart` | 2.0.4 | 内嵌 draw.io 的流程图、UML 与架构图编辑 |
+| 创意设计 | 云绘 `yunhui` | 2.1.0 | 自研专业图像编辑：图层、蒙版、滤镜、调整、批处理与 3D |
+| 创意设计 | 云幕剪辑 `yunmu` | 2.6.0 | 多轨音视频剪辑、字幕、时间线缩放、MP4 导出与渲染助手任务联动 |
+| 创意设计 | 白板 `whiteboard` | 2.1.0 | Excalidraw 手绘、图形、文件图片与 `.excalidraw` 保存 |
+| 创意设计 | 思维导图 `mindmap` | 2.2.0 | 思维导图编辑与 `.smm` 文件保存 |
+| 创意设计 | 流程图 `flowchart` | 2.1.0 | 内嵌 draw.io 的流程图、UML 与架构图编辑 |
 | 创意设计 | CAD 看图 `cadviewer` | 2.0.4 | DXF/DWG 纯浏览器渲染、缩放与标注，LibreDWG WASM |
-| 创意设计 | SVG 编辑器 `svgeditor` | 2.0.1 | Method Draw 矢量编辑器，适合图标与插画 |
-| 创意设计 | 图片编辑器 `imageeditor` | 2.0.2 | 裁剪、滤镜、蒙版、画笔与文字标注 |
+| 创意设计 | SVG 编辑器 `svgeditor` | 2.1.0 | Method Draw 矢量编辑器，适合图标与插画 |
+| 创意设计 | 图片编辑器 `imageeditor` | 2.2.0 | 裁剪、滤镜、蒙版、画笔与文字标注 |
 | 媒体影像 | 图库 `photos` | 2.1.1 | 按月份分组的照片墙与灯箱查看 |
 | 媒体影像 | 媒体中心 `mediacenter` | 2.1.1 | 分类浏览媒体文件并投放到播放器 |
 | 媒体影像 | 媒体播放器 `mediaviewer` | 2.1.2 | Artplayer/APlayer 音视频播放、封面、字幕与波形，支持移动端 |
@@ -653,6 +654,6 @@ docker run -d --name cloudpan-ds --restart unless-stopped --network host \
 ## 许可证与声明
 
 - 核心程序基于 [MIT License](LICENSE) 开源；官方应用商店插件为作者私有源码，不在本仓库内，对外仅通过 `yun.johngko.com` 应用中心分发签名插件包。
-- 壁纸照片来自 Unsplash 免费授权；网络测速仅参考通用测速界面布局，未复制第三方代码或资产。
+- 壁纸照片来自 Unsplash 免费授权；内置字体库采用自研（CloudPan Self-Owned Font License 1.0）、SIL OFL 1.1 或其他可免费商用授权，详见 `web/public/fonts/THIRD_PARTY_NOTICES.md` 与 `web/public/fonts/licenses/`；网络测速仅参考通用测速界面布局，未复制第三方代码或资产。
 - Windows、Windows 11/12、macOS、Apple、Deepin 等为各自权利人的商标，本项目为独立实现，与 Microsoft、Apple、深度科技无任何关联。
 - 版本发布与更新记录请查看 [GitHub Releases](https://github.com/johngko-dev/cloudpan-v2/releases)。

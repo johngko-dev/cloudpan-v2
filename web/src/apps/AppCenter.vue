@@ -17,21 +17,34 @@
         <div>
           <div class="ac-banner-title">CloudPan 官方应用商店</div>
           <div class="ac-banner-sub">
-            核心仅保留文件管理与桌面基础；白板、在线 PS、CAD、浏览器、终端、Office 编辑器等可选应用均由独立签名包按需安装
+            核心仅保留文件管理与桌面基础；白板、CAD、浏览器、终端、Office 编辑器等可选应用均由独立签名包按需安装
+          </div>
+          <div v-if="isAdmin && mobileOnlyCount > 0" class="ac-banner-hint">
+            其中 {{ mobileOnlyCount }} 个仅手机端可用（桌面端不显示入口，不计入桌面运行应用）
           </div>
           <div class="ac-banner-url">{{ storeUrl || 'https://yun.johngko.com/appstore/v1' }}</div>
         </div>
-        <div class="ac-banner-stats">
+        <div class="ac-banner-stats" v-if="isAdmin">
           <div><b>{{ totalCount }}</b><span>商店应用</span></div>
           <div><b>{{ installedCount }}</b><span>已安装</span></div>
+          <div><b>{{ uninstalledCount }}</b><span>未安装</span></div>
           <div><b>{{ updateCount }}</b><span>可更新</span></div>
         </div>
+        <div class="ac-banner-stats" v-else>
+          <div><b>{{ installedCount }}</b><span>已安装可用</span></div>
+        </div>
+      </div>
+
+      <div v-if="isAdmin && tab === 'store'" class="ac-filters">
+        <button v-for="f in filterTabs" :key="f.key" class="ac-filter" :class="{ on: filter === f.key }" @click="filter = f.key">
+          {{ f.label }} <span>{{ f.count }}</span>
+        </button>
       </div>
 
       <div v-if="!isAdmin" class="ac-note">普通用户为只读视图：应用由管理员在「云端商店」统一安装、启用并授权，打开时自动创建隔离会话。</div>
       <div v-if="error" class="ac-error">{{ error }} <button class="btn" @click="refresh(true)">重试</button></div>
       <div v-if="loading && !rows.length" class="ac-empty">正在连接官方应用商店…</div>
-      <div v-else-if="!filteredRows.length" class="ac-empty">没有找到匹配的应用</div>
+      <div v-else-if="!filteredRows.length" class="ac-empty">{{ emptyText }}</div>
 
       <div class="ac-grid" v-else>
         <div v-for="r in filteredRows" :key="r.entry.id" class="ac-card">
@@ -41,6 +54,7 @@
               <div class="ac-name">
                 {{ r.entry.name }}
                 <span class="ac-ver">v{{ r.entry.version }}</span>
+                <span v-if="isMobileOnly(r.entry.devices)" class="ac-badge mobile" title="仅支持手机竖屏，桌面端不显示入口">仅手机端</span>
                 <span v-if="r.entry.privileged" class="ac-badge priv">特权</span>
               </div>
               <div class="ac-id">{{ r.entry.id }} · {{ r.entry.hostApi }}</div>
@@ -51,6 +65,7 @@
           <div class="ac-meta">
             <span>{{ formatSize(r.entry.size) }}</span>
             <span v-if="r.installedVersion">当前 v{{ r.installedVersion }}</span>
+            <span v-if="isMobileOnly(r.entry.devices)">仅手机端入口</span>
             <span v-if="r.entry.privileged">高权限需管理员会话</span>
             <span v-else>沙箱运行</span>
           </div>
@@ -151,6 +166,7 @@ import { syncPackages } from '../stores/apps'
 import { useToast, useUiDialog } from '../stores/dialog'
 import { appStoreApi, appsApi, adminApi, type SysApp, type StoreCatalogRow, type StoreCatalogEntry, type ConfigField, type PluginConfigView } from '../api/modules'
 import AppIcon from '../components/AppIcon.vue'
+import { deriveCatalogStats, filterCatalogRows, isMobileOnly, type AppStoreFilter } from '../utils/appStoreStatus'
 
 const session = useSession()
 const appstate = useAppState()
@@ -175,10 +191,22 @@ const configMessageErr = ref(false)
 const configBusy = ref(false)
 const cfgFields = ref<ConfigField[]>([])
 const cfgValues = ref<Record<string, any>>({})
+const filter = ref<AppStoreFilter>('all')
 
-const installedCount = computed(() => appstate.packages.length)
-const totalCount = computed(() => rows.value.length || installedCount.value)
-const updateCount = computed(() => rows.value.filter(r => r.updateAvailable).length)
+const catalogStats = computed(() => deriveCatalogStats(rows.value))
+const installedCount = computed(() => isAdmin.value ? catalogStats.value.installed : appstate.packages.length)
+const totalCount = computed(() => isAdmin.value ? catalogStats.value.total : installedCount.value)
+const uninstalledCount = computed(() => catalogStats.value.uninstalled)
+const updateCount = computed(() => catalogStats.value.updatable)
+const attentionCount = computed(() => catalogStats.value.attention)
+const mobileOnlyCount = computed(() => catalogStats.value.mobileOnly)
+const filterTabs = computed<{ key: AppStoreFilter; label: string; count: number }[]>(() => [
+  { key: 'all', label: '全部', count: totalCount.value },
+  { key: 'uninstalled', label: '未安装', count: uninstalledCount.value },
+  { key: 'attention', label: '需处理', count: attentionCount.value },
+  { key: 'updatable', label: '可更新', count: updateCount.value },
+  { key: 'mobile', label: '仅手机端', count: mobileOnlyCount.value },
+])
 
 const displayRows = computed<StoreCatalogRow[]>(() => {
   if (isAdmin.value) return tab.value === 'installed' ? rows.value.filter(r => r.installed) : rows.value
@@ -189,8 +217,17 @@ const displayRows = computed<StoreCatalogRow[]>(() => {
   }))
 })
 const filteredRows = computed(() => {
-  const q = kw.value.trim().toLowerCase()
-  return displayRows.value.filter(r => !q || r.entry.name.toLowerCase().includes(q) || r.entry.id.toLowerCase().includes(q) || (r.entry.summary || '').toLowerCase().includes(q))
+  if (isAdmin.value && tab.value === 'store') return filterCatalogRows(rows.value, filter.value, kw.value)
+  return filterCatalogRows(displayRows.value, 'all', kw.value)
+})
+const emptyText = computed(() => {
+  if (isAdmin.value && tab.value === 'store' && !kw.value.trim()) {
+    if (filter.value === 'uninstalled' && uninstalledCount.value === 0) return `商店 ${totalCount.value} 个应用均已安装，没有未安装项`
+    if (filter.value === 'attention' && attentionCount.value === 0) return '没有已停用、待配置或启动失败的应用'
+    if (filter.value === 'updatable' && updateCount.value === 0) return '所有已安装应用都是最新版本'
+    if (filter.value === 'mobile' && mobileOnlyCount.value === 0) return '商店中没有仅手机端的应用'
+  }
+  return '没有找到匹配的应用'
 })
 const filteredFeatures = computed(() => features.value.filter(a =>
   a.enabled && a.allowed || isAdmin.value
@@ -405,12 +442,19 @@ onMounted(async () => {
 }
 .ac-banner-title { font-size: 16px; font-weight: 700; letter-spacing: .02em; }
 .ac-banner-sub { font-size: 12px; line-height: 1.65; opacity: .86; margin-top: 4px; max-width: 560px; }
+.ac-banner-hint { display: inline-block; margin-top: 6px; font-size: 11px; line-height: 1.5; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.22); border-radius: 6px; padding: 2px 8px; }
 .ac-banner-url { display: inline-block; margin-top: 8px; font-size: 11px; font-family: ui-monospace, monospace; background: rgba(255,255,255,.12); padding: 2px 8px; border-radius: 6px; opacity: .92; }
 .ac-banner-stats { display: flex; gap: 20px; flex-shrink: 0; }
 .ac-banner-stats div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .ac-banner-stats b { font-size: 22px; font-weight: 700; line-height: 1.1; }
 .ac-banner-stats span { font-size: 11px; opacity: .75; }
 .ac-note { font-size: 12px; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }
+.ac-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.ac-filter { border: 1px solid var(--stroke-b, #e2e8f0); background: var(--card, #fff); color: var(--text-2, #475569); font-size: 12px; font-family: inherit; padding: 4px 10px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.ac-filter span { font-size: 10px; color: var(--text-3, #64748b); background: var(--hover-b, #f1f5f9); border-radius: 8px; padding: 0 5px; }
+.ac-filter:hover { border-color: #bfdbfe; color: #1d4ed8; }
+.ac-filter.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+.ac-filter.on span { background: rgba(255,255,255,.2); color: #fff; }
 .ac-error { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }
 .ac-empty { text-align: center; color: var(--text-3); font-size: 13px; padding: 46px 0; }
 .ac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
@@ -426,6 +470,7 @@ onMounted(async () => {
 .ac-id { font-size: 10px; color: var(--text-3, #94a3b8); margin-top: 2px; font-family: ui-monospace, monospace; }
 .ac-badge { font-size: 10px; border-radius: 4px; padding: 1px 5px; font-weight: 500; }
 .ac-badge.priv { background: #fef3c7; color: #92400e; }
+.ac-badge.mobile { background: #ede9fe; color: #5b21b6; }
 .ac-status { font-size: 10px; padding: 2px 7px; border-radius: 10px; background: var(--hover-b, #f1f5f9); color: var(--text-2, #475569); white-space: nowrap; }
 .ac-status.on { background: #dcfce7; color: #166534; }
 .ac-status.update { background: #dbeafe; color: #1d4ed8; }

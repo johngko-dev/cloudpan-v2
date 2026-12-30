@@ -77,6 +77,41 @@
           </div>
         </template>
 
+        <!-- 字体库：内置离线字体浏览与预览 -->
+        <template v-else-if="tab === 'fonts'">
+          <h2 style="font-size: 19px; margin-bottom: 8px">字体库</h2>
+          <div style="font-size: 12.5px; color: var(--text-3); line-height: 1.7; margin-bottom: 16px; max-width: 680px">
+            云幕剪辑、云绘、图片编辑器、白板、流程图、思维导图等应用共用这一套内置字体库。
+            字体随核心离线分发，不依赖外部字体网站，断网也能正常选择与渲染。
+          </div>
+          <div v-if="fontStats" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px">
+            <span class="btn" style="cursor: default; font-size: 12px">共 {{ fontStats.total }} 款</span>
+            <span class="btn" style="cursor: default; font-size: 12px">中文 {{ fontStats.chinese }} 款</span>
+            <span class="btn" style="cursor: default; font-size: 12px">西文 {{ fontStats.latin }} 款</span>
+            <span class="btn" style="cursor: default; font-size: 12px">自研 {{ fontStats.selfDeveloped }} 款</span>
+            <span class="btn" style="cursor: default; font-size: 12px">OFL 衍生 {{ fontStats.derived }} 款</span>
+          </div>
+          <div style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 14px">
+            <div>
+              <div style="font-size: 12px; color: var(--text-3); margin-bottom: 5px">选择要预览的字体</div>
+              <FontPicker v-model="fontPreviewId" />
+            </div>
+            <div style="font-size: 12px; color: var(--text-3); max-width: 300px; line-height: 1.6">
+              点击列表中的字体即可切换下方预览；悬停会自动加载对应字体（仅在本机浏览器从内置目录读取）。
+            </div>
+          </div>
+          <div style="padding: 18px 20px; border: 1px solid var(--stroke); border-radius: 10px; background: var(--card); max-width: 860px">
+            <div style="font-size: 12px; color: var(--text-3); margin-bottom: 8px">预览文字</div>
+            <input v-model="fontPreviewText" class="input" maxlength="80" style="width: 100%; margin-bottom: 12px" />
+            <div :style="{ fontSize: '30px', lineHeight: 1.5, wordBreak: 'break-word', fontFamily: fontPreviewStyle }">
+              {{ fontPreviewText || '永远相信美好的事情即将发生 Aa 123' }}
+            </div>
+            <div style="margin-top: 12px; font-size: 12px; color: var(--text-3)">
+              当前字体：{{ fontPreviewAlias }} · 授权：{{ fontPreviewLicense }}
+            </div>
+          </div>
+        </template>
+
         <!-- 账号 -->
         <template v-else-if="tab === 'account'">
           <h2 style="font-size: 19px; margin-bottom: 20px">账号信息</h2>
@@ -569,6 +604,8 @@ import { get as aget, post as apost, del as adel, setToken } from '../api/http'
 import { useToast, useUiDialog } from '../stores/dialog'
 import { copyText } from '../utils/clipboard'
 import AppIcon from '../components/AppIcon.vue'
+import FontPicker from '../fonts/FontPicker.vue'
+import { ensureFontLoaded, fontCssStack, loadFontManifest } from '../fonts/fontLibrary'
 import { useViewport } from '../stores/viewport'
 
 const toast = useToast()
@@ -635,6 +672,7 @@ const darkModes = [
 const tabs = computed(() => [
   ...(isAdmin.value ? [{ id: 'person', name: '个性化', icon: 'sun' }] : []),
   { id: 'display', name: '外观', icon: 'grid' },
+  { id: 'fonts', name: '字体库', icon: 'fileTxt' },
   { id: 'account', name: '账号', icon: 'user' },
   { id: 'shares', name: '我的分享', icon: 'share' },
   { id: 'upload', name: '上传', icon: 'upload' },
@@ -646,6 +684,24 @@ const tabs = computed(() => [
 ])
 const winProps = defineProps<{ winId: number; props: any }>()
 const tab = ref('person')
+// 字体库预览
+const fontPreviewId = ref('noto-sans-sc-400')
+const fontPreviewText = ref('永远相信美好的事情即将发生 Aa 123')
+const fontPreviewStyle = ref(fontCssStack('noto-sans-sc-400'))
+const fontPreviewAlias = ref('思源黑体')
+const fontPreviewLicense = ref('OFL-1.1')
+const fontStats = ref<any>(null)
+async function refreshFontPreview() {
+  const m = await loadFontManifest()
+  fontStats.value = m.counts
+  const entry = await ensureFontLoaded(fontPreviewId.value)
+  fontPreviewAlias.value = entry.alias
+  fontPreviewLicense.value = entry.license
+  fontPreviewStyle.value = fontCssStack(entry.id, m)
+}
+watch([tab, fontPreviewId], () => {
+  if (tab.value === 'fonts') void refreshFontPreview()
+}, { immediate: true })
 // 当前 tab 不可见时（非管理员无个性化 / 角色异步到位）回落到第一个可见 tab
 watch([tabs, () => session.user?.role], () => {
   if (!tabs.value.some(t => t.id === tab.value)) tab.value = tabs.value[0]?.id || 'account'

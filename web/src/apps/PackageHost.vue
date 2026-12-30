@@ -56,6 +56,7 @@ import { useWindows } from '../stores/windows'
 import { useToast } from '../stores/dialog'
 import { useAppState } from '../stores/appstate'
 import { appDef } from '../stores/apps'
+import { rpcListFonts, rpcReadFont } from '../fonts/fontLibrary'
 
 const props = defineProps<{ winId: number; props: any; appId: string }>()
 const windows = useWindows()
@@ -229,6 +230,14 @@ async function handleRpc(method: string, params: any): Promise<any> {
       const path = target.path || cur.path || ''
       await saveBlob(pid, path, blob)
       return true
+    }
+    case 'fonts.list': {
+      // 内置离线字体清单：所有商店应用均可在沙箱内读取，不需要额外敏感权限
+      return await rpcListFonts()
+    }
+    case 'fonts.read': {
+      // 按字体 id / 旧 value 读取字体二进制；返回独立 ArrayBuffer，插件自行注册 FontFace
+      return await rpcReadFont(String(params.id || params.value || ''))
     }
     case 'storage.get': {
       const key = `app.${props.appId}.${String(params.key || '')}`
