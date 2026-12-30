@@ -21,11 +21,7 @@ func UserOrNil(c *gin.Context) *model.User {
 	return nil
 }
 
-func pluginBlockMessage(pluginID string) string {
-	if appstore.Default == nil {
-		return "插件运行时未初始化"
-	}
-	st, msg := appstore.Default.PluginStatus(pluginID)
+func pluginStatusMessage(st, msg string) string {
 	switch st {
 	case appstore.PluginNotInstalled:
 		return "该应用尚未安装，请管理员在应用中心安装"
@@ -40,6 +36,49 @@ func pluginBlockMessage(pluginID string) string {
 		return "应用启动失败"
 	}
 	return "当前账号无权使用此应用"
+}
+
+func pluginBlockMessage(pluginID string) string {
+	if appstore.Default == nil {
+		return "插件运行时未初始化"
+	}
+	st, msg := appstore.Default.PluginStatus(pluginID)
+	return pluginStatusMessage(st, msg)
+}
+
+// appReadyStatus 实例级插件状态查询（独立成变量便于中间件单测注入）。
+var appReadyStatus = func(pluginID string) (status, msg string, initialized bool) {
+	if appstore.Default == nil {
+		return "", "", false
+	}
+	st, m := appstore.Default.PluginStatus(pluginID)
+	return st, m, true
+}
+
+// AppReadyGate 无登录态公开路由的实例级功能门控：只检查插件已安装/启用/配置就绪（或核心功能全局开关），
+// 不校验用户身份。仅用于由签名 token / 分享 token 自授权的服务端回调与公开分享路由；
+// 普通用户接口必须继续使用 AppGate 做登录用户的显式授权校验。
+func AppReadyGate(key string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if pluginID, ok := appstore.FeaturePluginID(key); ok {
+			st, msg, initialized := appReadyStatus(pluginID)
+			if !initialized {
+				c.AbortWithStatusJSON(http.StatusOK, dto.R{Code: 503, Msg: "插件运行时未初始化"})
+				return
+			}
+			if st != appstore.PluginReady {
+				c.AbortWithStatusJSON(http.StatusOK, dto.R{Code: 403, Msg: pluginStatusMessage(st, msg)})
+				return
+			}
+			c.Next()
+			return
+		}
+		if !model.AppEnabled(key) {
+			c.AbortWithStatusJSON(http.StatusOK, dto.R{Code: 403, Msg: "该功能已被管理员停用"})
+			return
+		}
+		c.Next()
+	}
 }
 
 // AppGate 统一功能门控：插件按 appId 校验安装/就绪 + 用户组授权，核心按 core:<key> 校验全局开关 + 显式授权。

@@ -78,16 +78,17 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 	}
 
 	// 公开分享链接的在线 Office 编辑器配置（匿名，Cloudreve 分享模式：任何人打开分享链接可进 ONLYOFFICE 编辑器）。
-	// 双重功能门控（share+office 均启用才放行，防止单开关被绕）；独立限流防爆刷签发
+	// 双重功能门控（share+office 均启用才放行，防止单开关被绕）；独立限流防爆刷签发。
+	// 注意：匿名请求没有登录用户，Office 侧只能用 AppReadyGate 校验插件实例级就绪，不能用要求用户授权的 AppGate。
 	officePubLimiter := middleware.NewIPRateLimiter(30, 10) // 30 次/分钟，突发 10
 	officePub := &OfficeHandler{Site: site, Secret: cfg.Secret}
 	api.GET("/s/:token/office",
-		middleware.AppGate("share"), middleware.AppGate("office"),
+		middleware.AppGate("share"), middleware.AppReadyGate("office"),
 		middleware.RateLimit(officePubLimiter),
 		officePub.ConfigShare)
 	// 分享链接的「正在编辑」协作状态（匿名，与编辑器配置同门控同限流）
 	api.GET("/s/:token/office/status",
-		middleware.AppGate("share"), middleware.AppGate("office"),
+		middleware.AppGate("share"), middleware.AppReadyGate("office"),
 		middleware.RateLimit(officePubLimiter),
 		officePub.StatusShare)
 
@@ -357,9 +358,11 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 	bg.POST("/browser/selfcheck", bh.SelfCheck)
 	bg.GET("/browser/p/:b64", bh.Proxy)
 
-	// ONLYOFFICE 服务端回调（无 JWT，用签名 token 鉴权；受「在线 Office」功能门控）
-	api.GET("/office/file", middleware.AppGate("office"), (&OfficeHandler{Site: site}).File)
-	api.POST("/office/callback", middleware.AppGate("office"), (&OfficeHandler{Site: site}).Callback)
+	// ONLYOFFICE 服务端回调（无 JWT，用签名 token 自授权；仅做实例级 Office 插件就绪门控）。
+	// Document Server 从服务端拉取文件/回调时不会携带浏览器登录态，绝不能挂依赖登录用户的 AppGate，
+	// 否则会返回 403「当前账号无权使用此应用」，DS 把错误 JSON 当作文档正文展示且无法保存。
+	api.GET("/office/file", middleware.AppReadyGate("office"), (&OfficeHandler{Site: site}).File)
+	api.POST("/office/callback", middleware.AppReadyGate("office"), (&OfficeHandler{Site: site}).Callback)
 
 	// 云盘 OAuth 回调（公开路由：厂商把用户浏览器重定向回这里，此时浏览器未必登录本系统；
 	// 安全靠 HMAC 签名 state 而非登录态——state 绑定策略 ID/类型/回调地址，30 分钟过期）
