@@ -725,6 +725,14 @@ func (d *MetaDriver) CreateFile(p string, r io.Reader) error {
 	return d.createFileWithOperator(p, r, d.OwnerID, "", -1)
 }
 
+// CreateFileAs 与 CreateFile 相同，但历史版本操作者记为指定的真实编辑用户（ONLYOFFICE 保存回调用）。
+func (d *MetaDriver) CreateFileAs(p string, r io.Reader, operatorID uint) error {
+	if operatorID == 0 {
+		operatorID = d.OwnerID
+	}
+	return d.createFileWithOperator(p, r, operatorID, "", -1)
+}
+
 func (d *MetaDriver) createFileWithOperator(p string, r io.Reader, operatorID uint, expectHash string, expectSize int64) error {
 	if err := d.checkWritable(); err != nil {
 		return err

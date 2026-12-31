@@ -1480,6 +1480,11 @@ func (h *SiteHandler) FileVersionRestore(c *gin.Context) {
 	if !checkQuota(c, x, pol.ID, delta) {
 		return
 	}
+	// 恢复前禁止该文件旧编辑器的延迟保存回调覆盖恢复结果
+	blockOfficeActiveKeys(cbKeyLocal(pol.ID, vp), docKeyFor(pol.ID, vp, node.ModTime.UnixMilli()))
+	var beforeMax int
+	model.DB.Model(&model.FileVersion{}).Select("COALESCE(MAX(version), 0)").
+		Where("node_id = ? AND policy_id = ?", node.ID, pol.ID).Scan(&beforeMax)
 	if err := md.RestoreVersionAt(vp, ver.BlobHash, ver.Size, x.user.ID); err != nil {
 		dto.Fail(c, 400, "恢复失败："+err.Error())
 		return
@@ -1489,7 +1494,26 @@ func (h *SiteHandler) FileVersionRestore(c *gin.Context) {
 	}
 	touchPolicyUsage(pol.ID)
 	emitFileEvent(middleware.CurrentUser(c), "file.restore", in.PolicyID, vp, webhookBase(vp), map[string]interface{}{"version": ver.Version})
-	dto.OK(c, gin.H{"version": ver.Version, "path": vp})
+	var versions []model.FileVersion
+	model.DB.Where("node_id = ? AND policy_id = ?", node.ID, pol.ID).Order("version DESC").Find(&versions)
+	archivedVersion := 0
+	for i := range versions {
+		versions[i].Path = vp
+		if i == 0 && versions[i].Version > beforeMax {
+			archivedVersion = versions[i].Version
+		}
+	}
+	dto.OK(c, gin.H{
+		"version": ver.Version, "path": vp,
+		"archivedVersion": archivedVersion,
+		"latestVersion": func() int {
+			if len(versions) > 0 {
+				return versions[0].Version
+			}
+			return 0
+		}(),
+		"versions": versions,
+	})
 }
 
 // FileVersionDownload 下载指定历史版本

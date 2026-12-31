@@ -448,6 +448,19 @@ func (h *OfficeHandler) Config(c *gin.Context) {
 	// document.key：属主 policy+路径+mtime 规范化（跨视图同 key → DS 原生合并协作）
 	docKey := docKeyFor(keyPolicy, vp, e.ModTime)
 
+	// 签发即时保存凭证（绑定用户、文件、document.key、DS 下标）；记录活跃 key 供恢复时拦截旧回调。
+	var saveToken string
+	if editFlag {
+		if shareID != 0 {
+			rel := strings.TrimPrefix(c.Query("rel"), "/")
+			saveToken = h.signOfficeSaveTicket(officeSaveTicket{Kind: "shared", ShareID: shareID, Rel: rel, UID: u.ID, Key: docKey, DSIndex: dsIdx})
+			recordOfficeActiveKey(cbKeyShared(shareID, rel), docKey)
+		} else {
+			saveToken = h.signOfficeSaveTicket(officeSaveTicket{Kind: "local", PolicyID: policyID, Path: vp, UID: u.ID, Key: docKey, DSIndex: dsIdx})
+			recordOfficeActiveKey(cbKeyLocal(policyID, vp), docKey)
+		}
+	}
+
 	cfgMap := h.buildOfficeConfig(h.publicBase(c), jwtSecret, docKey, e.Name, ext, officeDocType(ext), mode, fileToken,
 		map[string]interface{}{"id": fmt.Sprintf("u-%d", u.ID), "name": u.Nickname})
 	// dsIndex 对应插件配置 dses 数组下标：前端经同源 /__ds/<dsIndex>/ 代理访问当前生效 DS，
@@ -455,6 +468,7 @@ func (h *OfficeHandler) Config(c *gin.Context) {
 	dto.OK(c, gin.H{
 		"documentServer": dsURL, "config": cfgMap,
 		"dsName": ds.Name, "dsIndex": dsIdx, "dsTotal": dsTotal, "jwtEnabled": jwtSecret != "",
+		"saveToken": saveToken,
 	})
 }
 
@@ -791,9 +805,11 @@ func (h *OfficeHandler) File(c *gin.Context) {
 }
 
 type dsCallback struct {
-	Key    string `json:"key"`
-	Status int    `json:"status"`
-	URL    string `json:"url"`
+	Key           string `json:"key"`
+	Status        int    `json:"status"`
+	URL           string `json:"url"`
+	UserData      string `json:"userdata"`
+	ForceSaveType int    `json:"forcesavetype"`
 }
 
 // Callback DS 保存回调：status 2/6 携带新文件 URL，下载覆盖原文件
@@ -825,7 +841,18 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 	case "pub":
 		key = cbKeyPub(t.ShareToken, t.Rel)
 	}
-	record := func() { recordOfficeCallback(key, ev) }
+	if cb.Key != "" && isOfficeCallbackKeyBlocked(key, cb.Key) {
+		log.Printf("[office] 忽略旧编辑器延迟保存回调 key=%s status=%d", ev.Key, cb.Status)
+		ev.OK = false
+		ev.Text = "已忽略旧编辑器延迟保存回调（内容已恢复，未覆盖）"
+		recordOfficeCallback(key, ev)
+		c.JSON(http.StatusOK, gin.H{"error": 0})
+		return
+	}
+	record := func() {
+		recordOfficeCallback(key, ev)
+		notifyOfficeSaveWaiters(key, cb.UserData, ev)
+	}
 	applySave := func(verb string, n int64, serr error) {
 		if serr != nil {
 			ev.OK = false
@@ -859,7 +886,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 			} else {
 				_ = p
 				// 新内核 CreateFile 在事务中自动归档旧版本；回调不再预先操作物理版本文件
-				n, serr := h.saveCallbackBody(c, cb.URL, full, d, func(string) {}, fmt.Sprintf("share:%d %s", t.ShareID, full))
+				n, serr := h.saveCallbackBody(c, cb.URL, full, d, t.UID, func(string) {}, fmt.Sprintf("share:%d %s", t.ShareID, full))
 				applySave(verb, n, serr)
 				record()
 			}
@@ -873,7 +900,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				record()
 			} else {
 				_ = p
-				n, serr := h.saveCallbackBody(c, cb.URL, full, d, func(string) {}, fmt.Sprintf("pubshare:%s %s", t.ShareToken, full))
+				n, serr := h.saveCallbackBody(c, cb.URL, full, d, 0, func(string) {}, fmt.Sprintf("pubshare:%s %s", t.ShareToken, full))
 				applySave(verb, n, serr)
 				record()
 			}
@@ -897,7 +924,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：无法访问存储"
 				record()
 			} else {
-				n, serr := h.saveCallbackBody(c, cb.URL, t.Path, d, func(string) {},
+				n, serr := h.saveCallbackBody(c, cb.URL, t.Path, d, t.UID, func(string) {},
 					fmt.Sprintf("policy:%d %s", t.PolicyID, t.Path))
 				applySave(verb, n, serr)
 				record()
@@ -913,7 +940,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 // 安全：cbURL 指向 ONLYOFFICE 文档服务器（DS）的受控地址，必须与站点配置的
 // onlyoffice_url 同 host 且仅 http/https，防止回调被利用发起对任意内网地址的请求（SSRF）。
 // 返回值用于「保存回调可视化」：成功时写入字节数，失败时返回可展示的简短原因（详细错误只记服务端日志）。
-func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fscore.Driver, archive func(phys string), auditDetail string) (int64, error) {
+func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fscore.Driver, operatorID uint, archive func(phys string), auditDetail string) (int64, error) {
 	// host 白名单校验：仅允许拉取配置中 ONLYOFFICE 服务同源的地址
 	u, err := url.Parse(cbURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -959,7 +986,13 @@ func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fsc
 	if phys, perr := fscore.PhysicalOf(d, vp); perr == nil {
 		archive(phys)
 	}
-	if werr := d.CreateFile(vp, bytes.NewReader(body)); werr != nil {
+	var werr error
+	if md := fscore.MetaOf(d); md != nil && operatorID != 0 {
+		werr = md.CreateFileAs(vp, bytes.NewReader(body), operatorID)
+	} else {
+		werr = d.CreateFile(vp, bytes.NewReader(body))
+	}
+	if werr != nil {
 		log.Printf("[office] 保存产物写回失败（%s）: %v", auditDetail, werr)
 		return 0, errors.New("写回文件失败")
 	}

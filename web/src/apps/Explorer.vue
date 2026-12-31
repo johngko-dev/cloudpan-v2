@@ -389,7 +389,7 @@
           </div>
           <div v-if="!propData.entry.isDir && propData.sha256Note" class="props-note">{{ propData.sha256Note }}</div>
           <section v-if="!propData.entry.isDir && canVersion" class="props-versions">
-            <div class="props-sec-head"><h4>版本历史</h4><span>{{ versions.length ? versions.length + ' 个可用版本' : '自动保留历史版本' }}</span></div>
+            <div class="props-sec-head"><h4>版本历史</h4><span>{{ versions.length ? versions.length + ' 个可用版本' : '自动保留历史版本' }}</span><button class="tool-btn" :disabled="versionLoading" @click="loadVersions(propData.path)">刷新</button></div>
             <div v-if="versionLoading" class="props-version-empty">正在加载版本…</div>
             <div v-else-if="versionError" class="props-version-empty props-error">{{ versionError }} <button class="tool-btn" @click="loadVersions(propData.path)">重试</button></div>
             <div v-else-if="!versions.length" class="props-version-empty">暂无历史版本，后续编辑或覆盖保存后会自动归档。</div>
@@ -2498,13 +2498,30 @@ const versionLoading = ref(false)
 const versionError = ref('')
 const restoringVersion = ref<number | null>(null)
 let propSeq = 0
+let versionTimer: ReturnType<typeof setInterval> | null = null
+function stopVersionPolling() {
+  if (versionTimer) { clearInterval(versionTimer); versionTimer = null }
+}
+function startVersionPolling(path: string) {
+  stopVersionPolling()
+  // 文件属性弹窗打开期间自动刷新版本列表：ONLYOFFICE 自动保存落库后无需关闭弹窗即可看到新版本
+  versionTimer = setInterval(() => {
+    if (!propShow.value || propPath.value !== path) { stopVersionPolling(); return }
+    if (typeof document !== 'undefined' && document.hidden) return
+    if (restoringVersion.value !== null || versionLoading.value) return
+    void loadVersions(path, true)
+  }, 2000)
+}
+onBeforeUnmount(stopVersionPolling)
 function closeProps() {
   propShow.value = false
+  stopVersionPolling()
   propSeq++ // 让关闭前发出的慢请求失效，避免下次打开时旧数据覆盖新文件
 }
 async function showProps(p: string) {
   if (!currentPolicy.value) return
   const seq = ++propSeq
+  stopVersionPolling()
   propPath.value = p
   propShow.value = true
   propLoading.value = true
@@ -2517,24 +2534,38 @@ async function showProps(p: string) {
     if (seq !== propSeq) return
     propData.value = data
     // 版本独立加载：版本接口失败不应拖垮基础属性展示
-    if (canVersion.value && data?.entry && !data.entry.isDir) void loadVersions(p)
+    if (canVersion.value && data?.entry && !data.entry.isDir) {
+      void loadVersions(p)
+      startVersionPolling(p)
+    }
   } catch (e: any) {
     if (seq === propSeq) propError.value = e?.message || '无法读取文件详情'
   } finally {
     if (seq === propSeq) propLoading.value = false
   }
 }
-async function loadVersions(path: string) {
+async function loadVersions(path: string, silent = false) {
   if (!currentPolicy.value) return
-  versionLoading.value = true
-  versionError.value = ''
+  if (silent && versionLoading.value) return
+  const seq = propSeq
+  if (!silent) {
+    versionLoading.value = true
+    versionError.value = ''
+  }
   try {
     const data = await fsApi.fileVersions(currentPolicy.value.id, path)
+    if (seq !== propSeq) return
     versions.value = data || []
+    if (silent) versionError.value = ''
   } catch (e: any) {
-    versions.value = []
-    versionError.value = e?.message || '版本历史加载失败'
-  } finally { versionLoading.value = false }
+    if (seq !== propSeq) return
+    if (!silent) {
+      versions.value = []
+      versionError.value = e?.message || '版本历史加载失败'
+    }
+  } finally {
+    if (!silent && seq === propSeq) versionLoading.value = false
+  }
 }
 async function copyPropText(text: string, label: string) {
   const ok = await copyText(text)
@@ -2551,15 +2582,16 @@ async function restoreVersion(path: string, version: number) {
   if (!ok) return
   restoringVersion.value = version
   try {
-    await fsApi.fileVersionRestore(currentPolicy.value.id, path, version)
-    toast.success(`已恢复至版本 ${version}`)
+    const res: any = await fsApi.fileVersionRestore(currentPolicy.value.id, path, version)
+    const extra = res?.archivedVersion ? `，恢复前内容已保留为版本 ${res.archivedVersion}` : ''
+    toast.success(`已恢复至版本 ${version}${extra}`)
     await Promise.all([loadVersions(path), refresh()])
     const data = await fsApi.properties(currentPolicy.value.id, path)
     if (propShow.value && propPath.value === path) propData.value = data
   } catch (e: any) { toast.error(e.message) }
   finally { restoringVersion.value = null }
 }
-function fmtVersionDate(ts: number) {
+function fmtVersionDate(ts: number | string) {
   return new Date(ts).toLocaleString('zh-CN')
 }
 

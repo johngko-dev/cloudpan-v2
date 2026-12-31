@@ -266,6 +266,7 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		// 实时协作「正在编辑」状态：编辑器心跳 + 文件列表批量只读查询
 		ug.GET("/office/status", middleware.AppGate("office"), office.Status)
 		ug.POST("/office/status-batch", middleware.AppGate("office"), office.StatusBatch)
+		ug.POST("/office/forcesave", middleware.AppGate("office"), office.ForceSave)
 		ug.GET("/office/servers", middleware.AppGate("office"), office.OfficeServers)
 		ug.GET("/office/callback-status", middleware.AppGate("office"), office.OfficeCallbackStatus)
 
