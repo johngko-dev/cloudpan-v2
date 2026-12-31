@@ -363,7 +363,7 @@ async function loadPolicies() {
   if (!allowed.value || !offlineAllowed.value) return
   try {
     const d = await get<any[]>('/policies')
-    offPolicies.value = d || []
+    offPolicies.value = (d || []).filter((p: any) => p.uploadCapable !== false)
     if (offPolicies.value.length && !offPolicyId.value) offPolicyId.value = offPolicies.value[0].id
   } catch { /* ignore */ }
 }

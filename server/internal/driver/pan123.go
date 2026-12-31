@@ -2,7 +2,6 @@ package driver
 
 import (
 	"crypto/md5"
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -340,7 +339,7 @@ func (d *Pan123) Open(p string) (fscore.ReadSeekCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return downloadToTemp(d.http, url, p)
+	return downloadToTemp(d.http, url)
 }
 
 func (d *Pan123) DirectURL(p string) (string, error) {
@@ -436,33 +435,4 @@ func (d *Pan123) Quota() (used, total int64, err error) {
 
 func (d *Pan123) Capabilities() fscore.Cap {
 	return fscore.Cap{DirectDownload: true, Upload: true, StructureList: true}
-}
-
-// downloadToTemp 云盘文件下载到临时文件（支持断点缓存与 Seek）
-func downloadToTemp(hc *http.Client, url, key string) (fscore.ReadSeekCloser, error) {
-	tmp := os.TempDir()
-	sum := sha256.Sum256([]byte(key))
-	cachePath := tmp + string(os.PathSeparator) + "cloudpan_cache_" + hex.EncodeToString(sum[:16]) + ".part"
-	if fi, err := os.Stat(cachePath); err == nil && fi.Size() > 0 {
-		return os.Open(cachePath)
-	}
-	resp, err := hc.Get(url)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("云盘下载失败 HTTP %d", resp.StatusCode)
-	}
-	f, err := os.Create(cachePath)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		f.Close()
-		os.Remove(cachePath)
-		return nil, err
-	}
-	f.Close()
-	return os.Open(cachePath)
 }

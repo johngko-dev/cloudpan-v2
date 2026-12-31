@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"sort"
 	"strconv"
@@ -876,7 +876,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 			return
 		}
 		if t.Kind == "shared" {
-			_, p, d, full, rerr := h.resolveShared(t)
+			sh, p, d, full, rerr := h.resolveShared(t)
 			if rerr != nil {
 				// 保存产物未落盘但响应已回 error:0——必须留日志，否则「编辑器显示已保存、文件却没变」无从排查
 				log.Printf("[office] 回调解析 shared 失败 share=%d: %v", t.ShareID, rerr)
@@ -884,14 +884,14 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：共享文件解析失败"
 				record()
 			} else {
-				_ = p
 				// 新内核 CreateFile 在事务中自动归档旧版本；回调不再预先操作物理版本文件
-				n, serr := h.saveCallbackBody(c, cb.URL, full, d, t.UID, func(string) {}, fmt.Sprintf("share:%d %s", t.ShareID, full))
+				n, serr := h.saveCallbackBody(c, cb.URL, full, d, t.UID, p.ID, sh.OwnerID,
+					func(string) {}, fmt.Sprintf("share:%d %s", t.ShareID, full))
 				applySave(verb, n, serr)
 				record()
 			}
 		} else if t.Kind == "pub" {
-			_, p, d, full, rerr := h.resolvePub(t)
+			sh, p, d, full, rerr := h.resolvePub(t)
 			if rerr != nil {
 				// 不打 token 本身（日志脱敏红线），只记事件类型
 				log.Printf("[office] 回调解析 pub 失败: %v", rerr)
@@ -899,8 +899,8 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：公开分享解析失败"
 				record()
 			} else {
-				_ = p
-				n, serr := h.saveCallbackBody(c, cb.URL, full, d, 0, func(string) {}, fmt.Sprintf("pubshare:%s %s", t.ShareToken, full))
+				n, serr := h.saveCallbackBody(c, cb.URL, full, d, 0, p.ID, sh.UserID,
+					func(string) {}, fmt.Sprintf("pubshare:%s %s", t.ShareToken, full))
 				applySave(verb, n, serr)
 				record()
 			}
@@ -924,7 +924,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：无法访问存储"
 				record()
 			} else {
-				n, serr := h.saveCallbackBody(c, cb.URL, t.Path, d, t.UID, func(string) {},
+				n, serr := h.saveCallbackBody(c, cb.URL, t.Path, d, t.UID, p.ID, t.UID, func(string) {},
 					fmt.Sprintf("policy:%d %s", t.PolicyID, t.Path))
 				applySave(verb, n, serr)
 				record()
@@ -937,10 +937,13 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 }
 
 // saveCallbackBody 拉取 DS 保存产物并覆盖原文件（覆盖前归档旧版本）。
+// 保存产物流式落到数据盘一次性临时文件（Close 即删），不整文件读入内存，也不保留本地副本。
+// 写回前按「新大小 - 旧大小」原子提交分盘配额：正增量超限直接拒绝保存，写入失败回滚；
+// 负增量写回成功后扣减。
 // 安全：cbURL 指向 ONLYOFFICE 文档服务器（DS）的受控地址，必须与站点配置的
 // onlyoffice_url 同 host 且仅 http/https，防止回调被利用发起对任意内网地址的请求（SSRF）。
 // 返回值用于「保存回调可视化」：成功时写入字节数，失败时返回可展示的简短原因（详细错误只记服务端日志）。
-func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fscore.Driver, operatorID uint, archive func(phys string), auditDetail string) (int64, error) {
+func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fscore.Driver, operatorID uint, quotaPolicyID, quotaOwnerID uint, archive func(phys string), auditDetail string) (int64, error) {
 	// host 白名单校验：仅允许拉取配置中 ONLYOFFICE 服务同源的地址
 	u, err := url.Parse(cbURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -978,27 +981,80 @@ func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fsc
 		log.Printf("[office] 拉取保存产物返回 HTTP %d（%s）", resp.StatusCode, auditDetail)
 		return 0, fmt.Errorf("拉取保存产物返回 HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<30)) // 2GiB 上限，防止异常回调拉爆内存
+	tmp, terr := driver.CreateCloudTemp("office-save-*.part")
+	if terr != nil {
+		log.Printf("[office] 创建保存临时文件失败（%s）: %v", auditDetail, terr)
+		return 0, errors.New("服务器临时文件创建失败")
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}()
+	const maxOfficeSave = int64(2 << 30) // 2GiB 上限，防止异常回调拖爆内存/磁盘
+	written, err := io.Copy(tmp, io.LimitReader(resp.Body, maxOfficeSave+1))
 	if err != nil {
 		log.Printf("[office] 读取保存产物失败（%s）: %v", auditDetail, err)
 		return 0, errors.New("读取保存产物失败")
 	}
+	if written > maxOfficeSave {
+		log.Printf("[office] 保存产物超过 2GiB 上限（%s）", auditDetail)
+		return 0, errors.New("保存产物超过 2GiB 上限")
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		log.Printf("[office] 临时文件定位失败（%s）: %v", auditDetail, err)
+		return 0, errors.New("读取保存产物失败")
+	}
+
+	// 旧大小用于计算覆盖后的净增量；新文件（原路径不存在）按全额记。
+	var oldSize int64
+	if st, serr := d.Stat(vp); serr == nil && st != nil && !st.IsDir {
+		oldSize = st.Size
+	}
+	delta := written - oldSize
+	var quotaOwner *model.User
+	quotaCommitted := false
+	if quotaPolicyID != 0 && quotaOwnerID != 0 {
+		quotaOwner = userOfID(quotaOwnerID)
+		if quotaOwner == nil {
+			log.Printf("[office] 保存配额属主不存在 owner=%d policy=%d（%s）", quotaOwnerID, quotaPolicyID, auditDetail)
+			return 0, errors.New("文件所有者不存在，无法保存")
+		}
+		if delta > 0 {
+			ok, msg := commitQuotaCore(ctx3{user: quotaOwner}, quotaOwner, quotaPolicyID, delta)
+			if !ok {
+				log.Printf("[office] 保存配额校验失败 owner=%d policy=%d delta=%d: %s（%s）", quotaOwnerID, quotaPolicyID, delta, msg, auditDetail)
+				return 0, errors.New(msg)
+			}
+			quotaCommitted = true
+		}
+	}
+
 	if phys, perr := fscore.PhysicalOf(d, vp); perr == nil {
 		archive(phys)
 	}
 	var werr error
 	if md := fscore.MetaOf(d); md != nil && operatorID != 0 {
-		werr = md.CreateFileAs(vp, bytes.NewReader(body), operatorID)
+		werr = md.CreateFileAs(vp, tmp, operatorID)
 	} else {
-		werr = d.CreateFile(vp, bytes.NewReader(body))
+		werr = d.CreateFile(vp, tmp)
 	}
 	if werr != nil {
+		if quotaCommitted {
+			adjustPolicyUsage(quotaOwner.ID, quotaPolicyID, -delta)
+		}
 		log.Printf("[office] 保存产物写回失败（%s）: %v", auditDetail, werr)
 		return 0, errors.New("写回文件失败")
 	}
+	if quotaPolicyID != 0 && quotaOwnerID != 0 {
+		if delta < 0 {
+			adjustPolicyUsage(quotaOwner.ID, quotaPolicyID, delta)
+		}
+		touchPolicyUsage(quotaPolicyID)
+	}
 	model.DB.Create(&model.AuditLog{UserID: 0, Username: "onlyoffice", Action: "office-save",
-		Detail: auditDetail + fmt.Sprintf(" (%d bytes)", len(body))})
-	return int64(len(body)), nil
+		Detail: auditDetail + fmt.Sprintf(" (%d bytes)", written)})
+	return written, nil
 }
 
 // ---- 云盘授权 ----

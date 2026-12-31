@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"cloudpan/internal/authz"
+	"cloudpan/internal/driver"
 	"cloudpan/internal/dto"
 	"cloudpan/internal/fscore"
 	"cloudpan/internal/middleware"
@@ -57,22 +58,49 @@ func (p *TaskPool) sweepLoop() {
 	startWebhookWorker() // B16：与清扫同生命周期拉起投递 worker
 	p.reconcileQuotas()  // 启动即对账（先于各类清扫，避免与其配额扣减交叉竞争）
 	p.sweepUploads()
+	p.sweepCloudTemp()
 	fscore.PruneAll()
 	p.sweepRecycle()
 	p.sweepGuestWorkspace()
 	sweepNotifications()
 	hours := 0
 	t := time.NewTicker(1 * time.Hour)
-	for range t.C {
-		hours++
-		p.sweepUploads()
-		p.sweepGuestWorkspace()
-		p.sweepBlobGC()
-		sweepNotifications()
-		if hours%6 == 0 {
-			fscore.PruneAll()
-			p.sweepRecycle()
+	defer t.Stop()
+	tempT := time.NewTicker(10 * time.Minute)
+	defer tempT.Stop()
+	for {
+		select {
+		case <-t.C:
+			hours++
+			p.sweepUploads()
+			p.sweepGuestWorkspace()
+			p.sweepBlobGC()
+			sweepNotifications()
+			if hours%6 == 0 {
+				fscore.PruneAll()
+				p.sweepRecycle()
+			}
+		case <-tempT.C:
+			p.sweepCloudTemp()
 		}
+	}
+}
+
+// sweepCloudTemp 清理旧版永久缓存与超时孤儿云盘临时文件（不删活跃任务/上传会话目录）。
+func (p *TaskPool) sweepCloudTemp() {
+	dirs := []string{driver.CloudTempDir()}
+	if p != nil && p.Svc != nil && p.Svc.TmpDir != "" {
+		dirs = append(dirs, p.Svc.TmpDir)
+	}
+	legacyDirs := append([]string{os.TempDir()}, dirs...)
+	if n := driver.CleanupLegacyCloudCache(legacyDirs...); n > 0 {
+		log.Printf("[cloudtemp] 已清理旧版遗留缓存 %d 个", n)
+	}
+	// 正常路径由各操作 immediate defer 清理；这里兜底只回收异常退出遗留的孤儿文件，
+	// 阈值取 24h，确保不会误删正在进行的超大文件上传/离线下载临时文件。
+	allDirs := append(legacyDirs, os.TempDir())
+	if n := driver.CleanupStaleCloudTemp(24*time.Hour, allDirs...); n > 0 {
+		log.Printf("[cloudtemp] 已清理超时孤儿临时文件 %d 个", n)
 	}
 }
 
@@ -334,6 +362,66 @@ func (p *TaskPool) setProgress(id uint, pct int) {
 	model.DB.Model(&model.Task{}).Where("id = ?", id).UpdateColumn("progress", pct)
 }
 
+// taskTargetForOwner 后台离线/BT 任务执行前的实时权限与存储可用性校验：
+// 用户仍存在、用户组仍启用离线下载且非只读（管理员豁免）、策略仍授权且非只读、
+// 存储可写且驱动 Capabilities().Upload=true。任何一项失效都拒绝写入。
+func (p *TaskPool) taskTargetForOwner(t *model.Task, policyID uint, requireBT bool) (*model.User, *model.UserGroup, *model.Policy, fscore.Driver, error) {
+	if p == nil || p.Svc == nil {
+		return nil, nil, nil, nil, fmt.Errorf("任务服务未初始化")
+	}
+	owner := userOfID(t.UserID)
+	if owner == nil {
+		return nil, nil, nil, nil, fmt.Errorf("任务所属用户不存在")
+	}
+	var g model.UserGroup
+	groupOK := false
+	if owner.GroupID != 0 {
+		if err := model.DB.First(&g, owner.GroupID).Error; err == nil {
+			groupOK = true
+		}
+	} else if err := model.DB.Where("is_default = ?", true).First(&g).Error; err == nil {
+		groupOK = true
+	}
+	if !groupOK {
+		if !authz.IsAdmin(owner) {
+			return nil, nil, nil, nil, fmt.Errorf("用户组不存在")
+		}
+		g = model.UserGroup{AllowOffline: true}
+	}
+	if !authz.IsAdmin(owner) {
+		if !g.AllowOffline {
+			return nil, nil, nil, nil, fmt.Errorf("当前用户组未启用离线下载")
+		}
+		if g.ReadOnly {
+			return nil, nil, nil, nil, fmt.Errorf("该用户组为只读，仅可查看和下载")
+		}
+	}
+	if requireBT && !authz.CanUseCore(owner, "bt") {
+		return nil, nil, nil, nil, fmt.Errorf("BT/磁力功能未启用")
+	}
+	var pol model.Policy
+	if err := model.DB.First(&pol, policyID).Error; err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("存储策略不存在")
+	}
+	if !policyUsable(owner, &g, &pol) {
+		return nil, nil, nil, nil, fmt.Errorf("无权使用该存储")
+	}
+	if pol.ReadOnly {
+		return nil, nil, nil, nil, fmt.Errorf("存储策略为只读，无法写入")
+	}
+	if !policyUploadCapable(&pol) {
+		return nil, nil, nil, nil, fmt.Errorf("该存储不支持写入")
+	}
+	d, err := p.Svc.DriverFor(&pol, owner)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if !d.Capabilities().Upload {
+		return nil, nil, nil, nil, fmt.Errorf("该存储当前不可写入")
+	}
+	return owner, &g, &pol, d, nil
+}
+
 // runOffline HTTP(S) URL 服务器代下载入网盘
 func (p *TaskPool) runOffline(t *model.Task) error {
 	var props struct {
@@ -345,11 +433,7 @@ func (p *TaskPool) runOffline(t *model.Task) error {
 	if err := json.Unmarshal([]byte(t.Props), &props); err != nil {
 		return err
 	}
-	var policy model.Policy
-	if err := model.DB.First(&policy, props.PolicyID).Error; err != nil {
-		return fmt.Errorf("存储策略不存在")
-	}
-	d, err := p.Svc.DriverFor(&policy, userOfID(t.UserID)) // 任务结果落回属主隔离目录
+	owner, group, policy, d, err := p.taskTargetForOwner(t, props.PolicyID, false)
 	if err != nil {
 		return err
 	}
@@ -382,12 +466,16 @@ func (p *TaskPool) runOffline(t *model.Task) error {
 	if err != nil {
 		return err
 	}
-	// 先落临时文件，边下边报进度
-	tmpPath := path.Join(os.TempDir(), "cp_offline_"+fmt.Sprint(t.ID)+".tmp")
+	// 先落一次性临时文件（数据盘 cloud_tmp），边下边报进度；所有返回路径都立即关闭并删除
+	tmpPath := filepath.Join(driver.CloudTempDir(), "cp_offline_"+fmt.Sprint(t.ID)+".tmp")
 	f, err := os.Create(tmpPath)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+	}()
 	total := resp.ContentLength
 	// 硬性总量上限（20GB）：即使未设配额，也防止恶意链接拖爆磁盘
 	const offlineHardCap int64 = 20 << 30
@@ -395,23 +483,15 @@ func (p *TaskPool) runOffline(t *model.Task) error {
 		return fmt.Errorf("文件大小 %dMB 超过 20GB 上限，已拒绝", total>>20)
 	}
 	// 配额预检（用户个人覆盖优先）：已知总大小且将超限时直接失败，避免白下
-	if total > 0 {
-		var u model.User
-		if model.DB.First(&u, t.UserID).Error == nil {
-			var g model.UserGroup
-			if model.DB.First(&g, u.GroupID).Error == nil && quotaExceeded(&u, &g, policy.ID, total) {
-				limit, _ := effectivePolicyQuota(&u, &g, policy.ID)
-				return fmt.Errorf("超出该存储配额（已用 %dMB / 上限 %dMB），未开始下载", policyUsedBytes(u.ID, policy.ID)>>20, limit>>20)
-			}
-		}
+	if total > 0 && quotaExceeded(owner, group, policy.ID, total) {
+		limit, _ := effectivePolicyQuota(owner, group, policy.ID)
+		return fmt.Errorf("超出该存储配额（已用 %dMB / 上限 %dMB），未开始下载", policyUsedBytes(owner.ID, policy.ID)>>20, limit>>20)
 	}
 	var written int64
 	buf := make([]byte, 256<<10)
 	lastPct := -1
 	for {
 		if p.cancelled(t.ID) {
-			f.Close()
-			os.Remove(tmpPath)
 			return fmt.Errorf("已取消")
 		}
 		n, rerr := resp.Body.Read(buf)
@@ -419,12 +499,9 @@ func (p *TaskPool) runOffline(t *model.Task) error {
 			written += int64(n)
 			if written > offlineHardCap {
 				// Content-Length 缺失/谎报时按实际流入字节兜底
-				f.Close()
-				os.Remove(tmpPath)
 				return fmt.Errorf("下载量超过 20GB 上限，已中止")
 			}
 			if _, werr := f.Write(buf[:n]); werr != nil {
-				f.Close()
 				return werr
 			}
 			if total > 0 {
@@ -439,23 +516,31 @@ func (p *TaskPool) runOffline(t *model.Task) error {
 			break
 		}
 		if rerr != nil {
-			f.Close()
-			os.Remove(tmpPath)
 			return rerr
 		}
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
 	tf, err := os.Open(tmpPath)
 	if err != nil {
 		return err
 	}
 	defer tf.Close()
-	defer os.Remove(tmpPath)
+	// 配额按实际下载大小在写云前原子提交；写回失败即时回滚
+	if written > 0 {
+		ok, msg := commitQuotaCore(ctx3{user: owner}, owner, policy.ID, written)
+		if !ok {
+			return fmt.Errorf("%s", msg)
+		}
+	}
 	if err := d.CreateFile(target, tf); err != nil {
+		if written > 0 {
+			adjustPolicyUsage(owner.ID, policy.ID, -written)
+		}
 		return err
 	}
-	// 配额记账：离线下载落盘内容计入用户用量（云盘目标同时记云盘分量）
-	addQuotaForPolicy(policy.ID, t.UserID, written)
+	touchPolicyUsage(policy.ID)
 	return nil
 }
 
@@ -739,6 +824,9 @@ func (h *OfflineHandler) Create(c *gin.Context) {
 		dto.Fail(c, 403, "当前用户组未启用离线下载")
 		return
 	}
+	if !requireWritable(c) {
+		return
+	}
 	var in struct {
 		PolicyID uint   `json:"policyId" binding:"required"`
 		Dest     string `json:"dest"`
@@ -756,6 +844,24 @@ func (h *OfflineHandler) Create(c *gin.Context) {
 	var pol model.Policy
 	if err := model.DB.First(&pol, in.PolicyID).Error; err != nil || !policyUsable(x.user, x.group, &pol) {
 		dto.Fail(c, 403, "无权使用该存储")
+		return
+	}
+	if !requirePolicyWritable(c, &pol) {
+		return
+	}
+	if !policyUploadCapable(&pol) {
+		dto.Fail(c, 403, "该存储不支持写入，无法创建离线下载")
+		return
+	}
+	if pool == nil || pool.Svc == nil {
+		dto.Fail(c, 500, "任务服务未初始化")
+		return
+	}
+	if d, derr := pool.Svc.DriverFor(&pol, x.user); derr != nil {
+		dto.Fail(c, 403, derr.Error())
+		return
+	} else if !d.Capabilities().Upload {
+		dto.Fail(c, 403, "该存储当前不可写入，无法创建离线下载")
 		return
 	}
 	kind := sniffOfflineKind(in.URL)

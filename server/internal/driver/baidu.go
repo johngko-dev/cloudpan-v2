@@ -185,7 +185,10 @@ func (d *Baidu) token() (string, error) {
 	d.tokenMu.Lock()
 	defer d.tokenMu.Unlock()
 
-	if d.AccessToken != "" && time.Now().Before(d.tokenExpire) {
+	// 已有 access_token 且尚未到刷新时刻（或来自数据库、尚未知过期时间）时直接复用。
+	// 百度 OAuth 对频繁 refresh 有风控（"Trigger security policy" HTTP 400），
+	// 不能每次新建驱动/进程重启都强制刷新，否则会把仍然有效的 token 误判为失败。
+	if d.AccessToken != "" && (d.tokenExpire.IsZero() || time.Now().Before(d.tokenExpire)) {
 		return d.AccessToken, nil
 	}
 	if d.RefreshToken == "" {
@@ -195,6 +198,12 @@ func (d *Baidu) token() (string, error) {
 		url.QueryEscape(d.ClientID), url.QueryEscape(d.ClientSecret), url.QueryEscape(d.RefreshToken))
 	m, err := jreq("GET", u, nil, nil)
 	if err != nil {
+		// 续期被风控/网络失败时，若手里还有既有 access_token 则继续尝试使用，
+		// 由具体 API 的 errno 决定是否真的失效；避免额度/列表直接退化成 0。
+		if d.AccessToken != "" {
+			d.tokenExpire = time.Now().Add(5 * time.Minute)
+			return d.AccessToken, nil
+		}
 		return "", fmt.Errorf("百度网盘 token 续期失败: %w", err)
 	}
 	d.AccessToken = jstr(m, "access_token")

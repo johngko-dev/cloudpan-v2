@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"log"
 	"sync"
 	"time"
 )
@@ -41,6 +42,23 @@ func recalcLocalPolicyUsage(svc *fscore.Service, p *model.Policy) bool {
 	model.DB.Model(&model.Policy{}).Where("id = ?", p.ID).
 		Updates(map[string]interface{}{"usage_bytes": used, "usage_at": &now})
 	return true
+}
+
+// policyUploadCapable 该存储策略是否支持由本系统写入（新建/上传/在线编辑/跨盘复制/离线下载）。
+// 本地盘恒可写；百度盘由 allow_upload 选项控制；阿里云盘支持流式分片上传。
+// 未验证写入能力的其他云盘维持不可写，避免前端/任务误以为可以写入。
+func policyUploadCapable(p *model.Policy) bool {
+	if p == nil {
+		return false
+	}
+	switch p.Type {
+	case "local", "aliyun":
+		return true
+	case "baidu":
+		return p.Opts()["allow_upload"] == "true"
+	default:
+		return false
+	}
 }
 
 // Policies 用户可见的存储策略列表（含用量，10 分钟缓存；?refresh=1 强制重算本地盘）
@@ -78,11 +96,20 @@ func (h *SiteHandler) Policies(c *gin.Context) {
 					p.TotalBytes = fscore.StatfsTotalBytes(p.RootPath)
 				}
 			} else {
-				// 云盘策略：调用驱动的 Quota() 方法获取实际容量
-				if d, err := h.Fs.DriverFor(&p, nil); err == nil {
-					used, total, _ := d.Quota()
-					p.UsageBytes = used
-					p.TotalBytes = total
+				// 云盘策略：调用驱动的 Quota() 方法获取实际容量；失败时保留既有展示值，不能用 0 覆盖
+				if d, derr := h.Fs.DriverFor(&p, nil); derr == nil {
+					used, total, qerr := d.Quota()
+					if qerr != nil {
+						log.Printf("[policies] 云盘容量查询失败 policy=%d type=%s: %v", p.ID, p.Type, qerr)
+					} else {
+						p.UsageBytes = used
+						p.TotalBytes = total
+						if used == 0 && total == 0 {
+							log.Printf("[policies] 云盘容量返回 0 policy=%d type=%s", p.ID, p.Type)
+						}
+					}
+				} else {
+					log.Printf("[policies] 云盘驱动不可用 policy=%d type=%s: %v", p.ID, p.Type, derr)
 				}
 			}
 		} else {
@@ -97,8 +124,8 @@ func (h *SiteHandler) Policies(c *gin.Context) {
 			p.RootPath = ""
 			p.StatusMsg = ""
 		}
-		// uploadCapable: 前端按此字段门控上传按钮（local 恒 true；baidu 看 allow_upload 选项；其他云盘暂不支持）
-		uploadCapable := p.Type == "local" || (p.Type == "baidu" && p.Opts()["allow_upload"] == "true")
+		// uploadCapable: 前端按此字段门控上传按钮（local/aliyun 可写；baidu 看 allow_upload 选项）
+		uploadCapable := policyUploadCapable(&p)
 		out = append(out, gin.H{
 			"id": p.ID, "name": p.Name, "letter": p.Letter, "type": p.Type,
 			"rootPath": p.RootPath, "status": p.Status, "statusMsg": p.StatusMsg,

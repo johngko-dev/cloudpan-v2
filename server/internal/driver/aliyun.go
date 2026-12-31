@@ -591,9 +591,14 @@ func (d *Aliyun) setCache(vp, id string) {
 }
 
 func (d *Aliyun) findChild(pid, name string) (string, bool, error) {
+	id, _, found, err := d.findChildEntry(pid, name)
+	return id, found, err
+}
+
+func (d *Aliyun) findChildEntry(pid, name string) (id, typ string, found bool, err error) {
 	driveID, err := d.driveID()
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	marker := ""
 	for {
@@ -603,7 +608,7 @@ func (d *Aliyun) findChild(pid, name string) (string, bool, error) {
 		}
 		m, err := d.api("POST", "/adrive/v1.0/openFile/list", body)
 		if err != nil {
-			return "", false, err
+			return "", "", false, err
 		}
 		for _, it := range jarr(m, "items") {
 			f, ok := it.(map[string]interface{})
@@ -611,17 +616,16 @@ func (d *Aliyun) findChild(pid, name string) (string, bool, error) {
 				continue
 			}
 			n := jstr(f, "name")
-			id := jstr(f, "file_id")
-			if id != "" {
-				d.setCache(path.Join("/", path.Clean(pid)), id)
-			}
-			if n == name {
-				return id, true, nil
+			fid := jstr(f, "file_id")
+			// 注意：不能把父目录 pid 当作子项路径写入缓存；findChild 的调用方按路径解析
+			// 时只能使用自身逐级 list 得到的完整路径。
+			if n == name && fid != "" {
+				return fid, jstr(f, "type"), true, nil
 			}
 		}
 		marker = jstr(m, "next_marker")
 		if marker == "" {
-			return "", false, nil
+			return "", "", false, nil
 		}
 	}
 }
@@ -923,11 +927,24 @@ func (d *Aliyun) DirectURL(p string) (string, error) {
 }
 
 func (d *Aliyun) Open(p string) (fscore.ReadSeekCloser, error) {
-	u, err := d.DirectURL(p)
-	if err != nil {
-		return nil, err
+	// 刚完成上传/离线下载的文件在阿里云盘侧可能短暂（约 1 秒）无法签发下载地址；
+	// 路径确实不存在时立即返回，其余瞬时错误做短退避重试，避免用户看到“文件不存在”或编辑器首开失败。
+	var lastErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		u, err := d.DirectURL(p)
+		if err == nil {
+			rc, derr := downloadToTemp(d.http, u)
+			if derr == nil {
+				return rc, nil
+			}
+			err = derr
+		}
+		lastErr = err
+		if attempt < 4 {
+			time.Sleep(400 * time.Millisecond)
+		}
 	}
-	return downloadToTemp(d.http, u, "ali:"+p)
+	return nil, lastErr
 }
 
 func (d *Aliyun) getUploadURLs(fid, uploadID string, parts []int) (map[int]string, error) {
@@ -986,26 +1003,57 @@ func (d *Aliyun) putAliPart(uploadURL string, chunk []byte, partNumber int) erro
 	return lastErr
 }
 
-// CreateFile 阿里云盘上传（分片模式）：声明 part_info_list、20MB 默认分片、10000 片上限、
-// 接受 409 分片响应、429/5xx 重试、上传链接缺失时用 getUploadUrl 续取。
+// CreateFile 阿里云盘流式分片上传（不整文件读入内存）：声明 part_info_list、20MB 默认分片、
+// 10000 片上限、接受 409 分片响应、429/5xx 重试、上传链接缺失时用 getUploadUrl 续取。
+// 不可 Seek 的 Reader 先落一次性临时文件（Close 即删），Seekable Reader 直接按分片读取。
 func (d *Aliyun) CreateFile(p string, r io.Reader) error {
 	c, err := fscore.Clean(p)
 	if err != nil {
 		return err
 	}
-	pid, err := d.resolveID(path.Dir(c))
+	var rs io.ReadSeeker
+	var cleanup func()
+	if seeker, ok := r.(io.ReadSeeker); ok {
+		rs = seeker
+	} else {
+		tmp, terr := CreateCloudTemp("cloudpan-spool-*.part")
+		if terr != nil {
+			return terr
+		}
+		tmpPath := tmp.Name()
+		cleanup = func() {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+		if _, cerr := io.Copy(tmp, r); cerr != nil {
+			cleanup()
+			return cerr
+		}
+		if _, serr := tmp.Seek(0, io.SeekStart); serr != nil {
+			cleanup()
+			return serr
+		}
+		rs = tmp
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	baseOff, err := rs.Seek(0, io.SeekCurrent)
 	if err != nil {
 		return err
 	}
-	driveID, err := d.driveID()
+	endOff, err := rs.Seek(0, io.SeekEnd)
 	if err != nil {
 		return err
 	}
-	data, err := io.ReadAll(r)
-	if err != nil {
+	size := endOff - baseOff
+	if size < 0 {
+		return fmt.Errorf("上传流长度无效")
+	}
+	if _, err := rs.Seek(baseOff, io.SeekStart); err != nil {
 		return err
 	}
-	size := int64(len(data))
+
 	partSize := aliyunPartSize
 	if size > partSize*aliyunMaxPartCnt {
 		partSize = (size + aliyunMaxPartCnt - 1) / aliyunMaxPartCnt
@@ -1015,14 +1063,35 @@ func (d *Aliyun) CreateFile(p string, r io.Reader) error {
 	if size == 0 {
 		partCount = 0
 	}
+	pid, err := d.resolveID(path.Dir(c))
+	if err != nil {
+		return err
+	}
+	driveID, err := d.driveID()
+	if err != nil {
+		return err
+	}
 	partInfo := make([]map[string]interface{}, 0, partCount)
 	for i := 1; i <= partCount; i++ {
 		partInfo = append(partInfo, map[string]interface{}{"part_number": i})
 	}
+	// 阿里云盘开放平台 createFile 不认 "overwrite" 模式（仅 ignore/auto_rename/refuse/
+	// check_name_and_hash）：覆盖同名文件必须携带已有 file_id 原地写入新版本；
+	// 无同名文件时用 refuse 防止并发上传产生重复同名项。
+	existingID, existingType, exists, ferr := d.findChildEntry(pid, path.Base(c))
+	if ferr != nil {
+		return ferr
+	}
+	if exists && existingType == "folder" {
+		return fmt.Errorf("目标位置已存在同名文件夹: %s", path.Base(c))
+	}
 	body := map[string]interface{}{
 		"drive_id": driveID, "parent_file_id": pid, "name": path.Base(c),
-		"type": "file", "check_name_mode": "overwrite", "size": size,
+		"type": "file", "check_name_mode": "refuse", "size": size,
 		"part_info_list": partInfo,
+	}
+	if exists {
+		body["file_id"] = existingID
 	}
 	m, err := d.api("POST", "/adrive/v1.0/openFile/create", body)
 	if err != nil {
@@ -1056,11 +1125,23 @@ func (d *Aliyun) CreateFile(p string, r io.Reader) error {
 			urls[pn] = u
 		}
 	}
+	var buf []byte
 	for n := 1; n <= partCount; n++ {
 		start := int64(n-1) * partSize
 		end := start + partSize
 		if end > size {
 			end = size
+		}
+		length := int(end - start)
+		if len(buf) < length {
+			buf = make([]byte, length)
+		}
+		chunk := buf[:length]
+		if _, serr := rs.Seek(baseOff+start, io.SeekStart); serr != nil {
+			return fmt.Errorf("读取上传流分片 %d 失败: %w", n, serr)
+		}
+		if _, rerr := io.ReadFull(rs, chunk); rerr != nil {
+			return fmt.Errorf("读取上传流分片 %d 失败: %w", n, rerr)
 		}
 		u := urls[n]
 		if u == "" {
@@ -1073,10 +1154,10 @@ func (d *Aliyun) CreateFile(p string, r io.Reader) error {
 		if u == "" {
 			return fmt.Errorf("分片 %d 缺少上传地址", n)
 		}
-		if err := d.putAliPart(u, data[start:end], n); err != nil {
+		if err := d.putAliPart(u, chunk, n); err != nil {
 			// 上传链接过期时尝试续取一次
 			if more, uerr := d.getUploadURLs(fid, uploadID, []int{n}); uerr == nil && more[n] != "" {
-				if err2 := d.putAliPart(more[n], data[start:end], n); err2 == nil {
+				if err2 := d.putAliPart(more[n], chunk, n); err2 == nil {
 					continue
 				}
 			}
@@ -1093,10 +1174,25 @@ func (d *Aliyun) CreateFile(p string, r io.Reader) error {
 	return nil
 }
 
-// Quota 阿里云盘开放平台没有稳定可用的配额接口（AList 同样未实现）：
-// 返回 0 不报错，连通性由 Ping/List 判定，避免“可用挂载被测通误判失败”。
+// Quota 查询阿里云盘开放平台真实容量（与 OpenList 官方驱动同源接口）。
 func (d *Aliyun) Quota() (used, total int64, err error) {
-	return 0, 0, nil
+	m, err := d.api("POST", "/adrive/v1.0/user/getSpaceInfo", nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	info := jmap(m, "personal_space_info")
+	if info == nil {
+		return 0, 0, fmt.Errorf("阿里云盘空间接口未返回 personal_space_info")
+	}
+	used = int64(jnum(info, "used_size"))
+	total = int64(jnum(info, "total_size"))
+	if used < 0 {
+		used = 0
+	}
+	if total < 0 {
+		total = 0
+	}
+	return used, total, nil
 }
 
 func (d *Aliyun) Capabilities() fscore.Cap {

@@ -27,8 +27,15 @@ import (
 )
 
 func fsService(cfg *config.Config) *fscore.Service {
-	// 大文件上传临时落盘必须放数据盘（upload_tmp），不能落到可能为 tmpfs 的 /tmp
-	driver.SetBaiduSpoolDir(cfg.Sub("upload_tmp"))
+	// 云盘读取/Office 保存/上传 spool/离线下载等一次性临时文件统一放数据盘 cloud_tmp
+	// （不能落到可能为 tmpfs 的 /tmp，也不能放 upload_tmp：upload_tmp 的孤儿清扫按上传会话 ID 识别）；
+	// 所有临时文件在操作结束/失败/取消时立即关闭并删除，启动时额外清理旧版永久缓存。
+	cloudTmp := cfg.Sub("cloud_tmp")
+	driver.SetCloudTempDir(cloudTmp)
+	driver.SetBaiduSpoolDir(cloudTmp)
+	if n := driver.CleanupLegacyCloudCache(os.TempDir(), cfg.Sub("upload_tmp"), cloudTmp); n > 0 {
+		log.Printf("[cloudtemp] 已清理旧版遗留缓存 %d 个", n)
+	}
 	// 注册全部存储驱动（工厂统一为 策略+用户 签名；云盘忽略用户）
 	fscore.RegisterDriver("local", func(p *model.Policy, u *model.User) (fscore.Driver, error) {
 		// 本地盘统一使用元数据文件树 + 不可变 SHA-256 Blob 内核：

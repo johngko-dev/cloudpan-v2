@@ -34,11 +34,7 @@ func (p *TaskPool) runBT(t *model.Task) error {
 	if err := json.Unmarshal([]byte(t.Props), &props); err != nil {
 		return err
 	}
-	var policy model.Policy
-	if err := model.DB.First(&policy, props.PolicyID).Error; err != nil {
-		return fmt.Errorf("存储策略不存在")
-	}
-	d, err := p.Svc.DriverFor(&policy, userOfID(t.UserID)) // 任务结果落回属主隔离目录
+	owner, _, policy, d, err := p.taskTargetForOwner(t, props.PolicyID, true)
 	if err != nil {
 		return err
 	}
@@ -106,14 +102,25 @@ func (p *TaskPool) runBT(t *model.Task) error {
 	if total > 20<<30 {
 		return fmt.Errorf("种子总大小 %dMB 超过 20GB 上限，已拒绝", total>>20)
 	}
-	// 配额预检：已知总大小且将超限时不开始下载
-	if u := userOfID(t.UserID); u != nil {
-		var g model.UserGroup
-		if model.DB.First(&g, u.GroupID).Error == nil && quotaExceeded(u, &g, props.PolicyID, total) {
-			limit, _ := effectivePolicyQuota(u, &g, props.PolicyID)
-			return fmt.Errorf("超出该存储配额（已用 %dMB / 上限 %dMB），未开始下载", policyUsedBytes(u.ID, props.PolicyID)>>20, limit>>20)
+	// 配额在下载前按种子总大小原子提交（超限直接拒绝，不白下）；导入失败/取消按未导入量退回。
+	var reserved int64
+	if total > 0 {
+		ok, msg := commitQuotaCore(ctx3{user: owner}, owner, policy.ID, total)
+		if !ok {
+			return fmt.Errorf("%s", msg)
 		}
+		reserved = total
 	}
+	var imported int64 // 已导入字节数（配额记账）
+	defer func() {
+		// 下载前按 total 已原子预占；失败/取消退还尚未导入的部分，成功导入的保留记账。
+		if delta := imported - reserved; delta != 0 {
+			adjustPolicyUsage(owner.ID, policy.ID, delta)
+		}
+		if imported > 0 {
+			touchPolicyUsage(policy.ID)
+		}
+	}()
 	tr.DownloadAll()
 
 	// 进度循环
@@ -138,8 +145,6 @@ func (p *TaskPool) runBT(t *model.Task) error {
 	// 注意 anacrolix API：f.Path() = "种子名/相对路径"（含前缀），DisplayPath() 才是纯相对路径；
 	// 文件存储物理布局 = dataDir/<info.Name>/<相对路径>（单文件时 = dataDir/<info.Name>）
 	files := tr.Files()
-	var imported int64 // 已导入字节数（配额记账）
-	defer p.accountQuota(t, props.PolicyID, &imported)
 	importOne := func(vp string, phys string) error {
 		src, oerr := os.Open(phys)
 		if oerr != nil {
