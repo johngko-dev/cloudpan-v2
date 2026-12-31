@@ -508,6 +508,7 @@ html.theme-win12 {
   position: absolute; left: 9px; top: 50%; transform: translateY(-52%);
   color: var(--w12-text); pointer-events: none; display: flex;
 }
+.w12-inwrap > .w12-input { padding-left: 30px; }
 .w12-input {
   background-color: var(--w12-bg50); border: none; border-bottom: 2.5px solid #7f7f7f7f;
   border-radius: 7px; padding: 3px 5px 3px 8px; outline: none; width: 100%;
