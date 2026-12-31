@@ -30,7 +30,10 @@ const (
 	aliyunHTTPTimeout = 120 * time.Second
 )
 
-var aliClient = &http.Client{Timeout: aliyunHTTPTimeout}
+var (
+	aliClient    = &http.Client{Timeout: aliyunHTTPTimeout}
+	openListBase = "https://api.oplist.org"
+)
 
 // Aliyun 阿里云盘驱动。支持两种授权：
 //   - public（默认）：个人开发者无需申请开放平台应用，粘贴 AList/OpenList 公共授权取得的
@@ -126,6 +129,132 @@ func AliyunExchangeCode(clientID, clientSecret, code, redirectURI string) (refre
 		return "", "", err
 	}
 	return jstr(m, "refresh_token"), jstr(m, "access_token"), nil
+}
+
+// AliyunPublicQRStart 通过 OpenList 公共授权服务申请阿里云盘扫码授权二维码。
+// 返回二维码内容（官方 oauth/qrcode 链接）、会话 sid 与查询状态所需的 Cookie。
+func AliyunPublicQRStart() (qrURL, sid, cookie string, err error) {
+	q := url.Values{}
+	q.Set("driver", "alicloud")
+	q.Set("server_use", "true")
+	q.Set("client_uid", "")
+	q.Set("client_key", "")
+	q.Set("driver_txt", "alicloud_qr")
+	q.Set("server_set", "true")
+	req, err := http.NewRequest("GET", openListBase+"/alicloud/requests?"+q.Encode(), nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	req.Header.Set("User-Agent", "CloudPan/aliyun-qr")
+	resp, err := aliClient.Do(req)
+	if err != nil {
+		return "", "", "", fmt.Errorf("请求公共授权服务失败: %w", err)
+	}
+	defer resp.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", "", "", err
+	}
+	var m map[string]interface{}
+	_ = json.Unmarshal(payload, &m)
+	qrURL = strings.TrimSpace(jstr(m, "text"))
+	sid = strings.TrimSpace(jstr(m, "sid"))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || qrURL == "" || sid == "" {
+		msg := strings.TrimSpace(jstr(m, "text"))
+		if msg == "" {
+			msg = truncate(strings.TrimSpace(string(payload)), 240)
+		}
+		if msg == "" {
+			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		}
+		return "", "", "", fmt.Errorf("获取扫码授权二维码失败: %s", msg)
+	}
+	// 回调接口依赖 requests 下发的 Cookie 识别授权类型与公共应用身份；若上游未返回则补齐默认值。
+	have := map[string]bool{}
+	var parts []string
+	for _, ck := range resp.Cookies() {
+		if ck.Name == "" {
+			continue
+		}
+		have[ck.Name] = true
+		parts = append(parts, ck.Name+"="+ck.Value)
+	}
+	if !have["driver_txt"] {
+		parts = append(parts, "driver_txt=alicloud_qr")
+	}
+	if !have["server_use"] {
+		parts = append(parts, "server_use=true")
+	}
+	return qrURL, sid, strings.Join(parts, "; "), nil
+}
+
+// AliyunPublicQRPoll 查询公共扫码授权状态。
+// state: pending（等待扫码/确认）| confirmed（已取得 refresh_token）| expired（二维码过期或取消）。
+func AliyunPublicQRPoll(sid, cookie string) (state, refreshToken, message string, err error) {
+	q := url.Values{}
+	q.Set("driver", "alicloud")
+	q.Set("server_use", "true")
+	q.Set("driver_txt", "alicloud_qr")
+	q.Set("code", sid)
+	q.Set("grant_type", "authorization_code")
+	req, err := http.NewRequest("GET", openListBase+"/alicloud/callback?"+q.Encode(), nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	req.Header.Set("User-Agent", "CloudPan/aliyun-qr")
+	if strings.TrimSpace(cookie) != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	resp, err := aliClient.Do(req)
+	if err != nil {
+		return "", "", "", err
+	}
+	defer resp.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", "", "", err
+	}
+	var m map[string]interface{}
+	_ = json.Unmarshal(payload, &m)
+	text := strings.TrimSpace(jstr(m, "text"))
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if rt := strings.TrimSpace(jstr(m, "refresh_token")); rt != "" {
+			return "confirmed", rt, "", nil
+		}
+		if text == "" {
+			text = strings.TrimSpace(string(payload))
+		}
+		if text == "" {
+			text = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		}
+		return "", "", text, fmt.Errorf("%s", truncate(text, 240))
+	}
+	// OpenList 在用户未扫码/未确认时返回 401 {"text":"Login failed:<status>"}
+	if strings.HasPrefix(text, "Login failed:") {
+		st := strings.TrimSpace(strings.TrimPrefix(text, "Login failed:"))
+		low := strings.ToLower(st)
+		switch {
+		case strings.Contains(low, "expire") || strings.Contains(low, "cancel") || strings.Contains(low, "decline") || strings.Contains(low, "fail"):
+			return "expired", "", "二维码已过期或授权已取消，请重新扫码", nil
+		case strings.Contains(low, "scan"):
+			return "pending", "", "已扫码，请在手机阿里云盘 App 上确认授权", nil
+		case strings.Contains(low, "wait") || low == "":
+			return "pending", "", "等待用手机阿里云盘 App 扫码…", nil
+		default:
+			return "pending", "", "等待手机确认授权…", nil
+		}
+	}
+	if text == "" {
+		text = truncate(strings.TrimSpace(string(payload)), 240)
+	}
+	if text == "" {
+		text = fmt.Sprintf("HTTP %d", resp.StatusCode)
+	}
+	if resp.StatusCode >= 500 {
+		// 公共授权服务临时故障：保持轮询，避免误报失败打断用户扫码
+		return "pending", "", "授权服务繁忙，正在重试…", nil
+	}
+	return "", "", text, fmt.Errorf("%s", truncate(text, 240))
 }
 
 // Ping 验证驱动连通性（不依赖不存在的配额接口）。

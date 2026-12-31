@@ -634,22 +634,21 @@ export async function startAuth(codeMode = false) {
     const { get, post } = await import('../../api/http')
     if (editPolicy.value.type === 'aliyun') {
       const mode = (pOpts.value.auth_mode || ((pOpts.value.client_id && policySecretSet.value.includes('client_secret')) ? 'direct' : 'public')).trim()
-      if (mode === 'public') {
-        authMsg.value = '公共授权模式无需扫码：请按下方教程通过 AList/OpenList 获取 refresh_token，粘贴到上方保存后点「测通」。'
-        return
+      if (mode !== 'public') {
+        if (!pOpts.value.client_id?.trim()) { authMsg.value = '请先填写 ClientID'; return }
+        if (!pOpts.value.client_secret?.trim() && !policySecretSet.value.includes('client_secret')) { authMsg.value = '请先填写 ClientSecret'; return }
       }
-      if (!pOpts.value.client_id?.trim()) { authMsg.value = '请先填写 ClientID'; return }
-      if (!pOpts.value.client_secret?.trim() && !policySecretSet.value.includes('client_secret')) { authMsg.value = '请先填写 ClientSecret'; return }
     }
     await savePolicy(true)
     // codeMode：手机完全不可达本站时的回退——oob 授权页直接显示授权码，人工粘贴
-    const r = await get<{ url: string; mode: string; state?: string }>(`/cloud/auth-url?policyId=${editPolicy.value.id}${codeMode ? '&mode=code' : ''}`)
+    const r = await get<{ url: string; mode: string; state?: string; tip?: string }>(`/cloud/auth-url?policyId=${editPolicy.value.id}${codeMode ? '&mode=code' : ''}`)
     if (!r.url) { authMsg.value = '该类型无需跳转授权'; return }
     if (r.mode === 'qr' && !codeMode) {
-      // 扫码绑定：二维码即厂商授权页（redirect 回 /api/cloud/callback），手机扫码→授权→自动回填
+      // 扫码绑定：公共授权由后端向 OpenList 申请阿里云盘扫码二维码并轮询；
+      // 自建应用直连则二维码为厂商授权页（redirect 回 /api/cloud/callback），手机扫码→授权→自动回填
       qrUrl.value = r.url
       qrImg.value = await QRCode.toDataURL(r.url, { width: 180, margin: 1, errorCorrectionLevel: 'M' })
-      authMsg.value = '正在等待扫码授权… 用云盘 App / 手机浏览器扫描二维码并确认授权（手机需能访问本站「公开地址」）。'
+      authMsg.value = r.tip || '正在等待扫码授权… 用云盘 App / 手机浏览器扫描二维码并确认授权（手机需能访问本站「公开地址」）。'
       pollAuth(r.state || '')
     } else {
       // 回退：授权码粘贴模式（站点公开地址不可达时使用）
@@ -679,6 +678,10 @@ function pollAuth(state: string) {
         await refreshPolicySecrets()
         toast.success('云盘绑定成功')
         loadAll()
+        return
+      }
+      if (st.pending) {
+        if (st.msg) authMsg.value = st.msg
         return
       }
       if (!st.pending) {

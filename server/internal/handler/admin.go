@@ -476,9 +476,8 @@ func validatePolicyConfig(pType, optsJSON string) error {
 		}
 		return nil
 	}
-	if strings.TrimSpace(o["refresh_token"]) == "" {
-		return fmt.Errorf("阿里云盘「公共授权」模式需要填写 refresh_token（可用 AList/OpenList 扫码授权获取）")
-	}
+	// 公共授权允许先保存空 refresh_token：管理端随后可直接点「扫码授权」，
+	// 扫码成功后后端会把 refresh_token 自动写回该策略。
 	return nil
 }
 

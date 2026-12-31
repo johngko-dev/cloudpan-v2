@@ -52,7 +52,7 @@
         <template v-if="aliyunMode() === 'public'">
           <div class="row">
             <label>refresh_token</label>
-            <input class="input" v-model="pOpts.refresh_token" :placeholder="secretPh('refresh_token', '粘贴 AList/OpenList 扫码授权取得的 refresh_token')" autocomplete="off" style="width: 100%" />
+            <div style="display: flex; gap: 8px"><input class="input" v-model="pOpts.refresh_token" :placeholder="secretPh('refresh_token', '扫码授权后自动保存，也可手动粘贴')" autocomplete="off" style="flex: 1" /><button class="btn" @click="startAuth()">扫码授权</button></div>
           </div>
         </template>
         <template v-else>
@@ -85,7 +85,7 @@
       <div v-if="qrImg" class="qr-panel">
         <img :src="qrImg" alt="授权二维码" />
         <div class="qr-actions">
-          <a :href="qrUrl" target="_blank" rel="noopener">手机不便？点此在电脑浏览器打开授权页</a>
+          <a v-if="!(editPolicy.type === 'aliyun' && aliyunMode() === 'public')" :href="qrUrl" target="_blank" rel="noopener">手机不便？点此在电脑浏览器打开授权页</a>
           <button class="btn" style="padding: 2px 10px" @click="stopQr">取消</button>
         </div>
         <div class="qr-actions" style="justify-content: center" v-if="editPolicy.type !== 'aliyun' || aliyunMode() === 'direct'">
@@ -104,8 +104,8 @@
           <template v-if="aliyunMode() === 'public'">
             <b>阿里云盘公共授权（推荐）：</b>
             ① 阿里云盘开放平台个人开发者已暂停申请，此模式<strong>无需 ClientID / ClientSecret</strong>
-            ② 打开 AList / OpenList 的「阿里云盘开放平台」授权页，用阿里云盘 App 扫码登录并确认授权，复制得到的 refresh_token（通常以 eyJ 开头）
-            ③ 粘贴到上方 refresh_token 输入框 → 点「挂载 / 保存」→ 在列表点「测通」验证连通。令牌若刷新轮换会自动回写保存
+            ② 点上方「扫码授权」→ 用手机阿里云盘 App 扫描二维码并确认授权 → 授权成功后 refresh_token 自动回填保存
+            ③ 也可手动粘贴 AList / OpenList 授权取得的 refresh_token，再点「挂载 / 保存」→ 在列表点「测通」验证连通。令牌若刷新轮换会自动回写保存
           </template>
           <template v-else>
             <b>阿里云盘自建应用直连（仅已获批开发者）：</b>

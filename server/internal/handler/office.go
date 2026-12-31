@@ -1012,6 +1012,13 @@ type cloudAuthSession struct {
 	Exp      int64
 	Done     bool
 	Err      string
+
+	// 阿里云盘公共授权扫码：由后端向 OpenList 公共授权服务申请二维码并轮询状态，
+	// 成功后将 refresh_token 直接写回当前策略。
+	mu       sync.Mutex
+	QRKind   string
+	QRSID    string
+	QRCookie string
 }
 
 // 授权会话状态：用于前端轮询“本次授权是否完成”，避免编辑已有旧 token 的策略时
@@ -1038,7 +1045,18 @@ func (h *CloudAuth) AuthURL(c *gin.Context) {
 				mode = "direct"
 			}
 			if mode != "direct" {
-				dto.Fail(c, 400, "阿里云盘「公共授权」模式无需扫码，请粘贴 AList/OpenList 获取的 refresh_token；只有已获批的自建应用才使用直连扫码")
+				qrURL, sid, cookie, err := driver.AliyunPublicQRStart()
+				if err != nil {
+					dto.Fail(c, 502, "获取阿里云盘扫码授权二维码失败："+err.Error())
+					return
+				}
+				st := h.signState(cloudAuthState{PolicyID: p.ID, Type: p.Type})
+				cloudAuthSessions.Store(st, &cloudAuthSession{
+					PolicyID: p.ID, Type: p.Type, Exp: time.Now().Add(30 * time.Minute).Unix(),
+					QRKind: "aliyun_public", QRSID: sid, QRCookie: cookie,
+				})
+				dto.OK(c, gin.H{"url": qrURL, "mode": "qr", "state": st,
+					"tip": "正在等待扫码授权… 请用手机阿里云盘 App 扫描二维码并确认授权。"})
 				return
 			}
 		}
@@ -1306,6 +1324,62 @@ func (h *CloudAuth) AuthStatus(c *gin.Context) {
 		cloudAuthSessions.Delete(state)
 		dto.OK(c, gin.H{"ok": true, "pending": false})
 		return
+	}
+	if ss.QRKind == "aliyun_public" {
+		ss.mu.Lock()
+		st, rt, msg, err := driver.AliyunPublicQRPoll(ss.QRSID, ss.QRCookie)
+		if err != nil {
+			ss.mu.Unlock()
+			// 网络抖动不结束会话，继续等待下一轮轮询
+			dto.OK(c, gin.H{"ok": false, "pending": true, "msg": "查询授权状态失败，正在重试…"})
+			return
+		}
+		switch st {
+		case "pending":
+			ss.mu.Unlock()
+			if msg == "" {
+				msg = "等待用手机阿里云盘 App 扫码…"
+			}
+			dto.OK(c, gin.H{"ok": false, "pending": true, "msg": msg})
+			return
+		case "confirmed":
+			var p model.Policy
+			if err := model.DB.First(&p, ss.PolicyID).Error; err != nil {
+				ss.mu.Unlock()
+				ss.Err = "存储策略不存在（可能已被删除）"
+				dto.OK(c, gin.H{"ok": false, "pending": false, "msg": ss.Err})
+				return
+			}
+			o := p.Opts()
+			o["refresh_token"] = rt
+			if strings.TrimSpace(o["auth_mode"]) == "" {
+				o["auth_mode"] = "public"
+			}
+			b, _ := json.Marshal(o)
+			if err := model.DB.Model(&p).UpdateColumn("options", string(b)).Error; err != nil {
+				ss.mu.Unlock()
+				ss.Err = "保存授权令牌失败，请重试"
+				dto.OK(c, gin.H{"ok": false, "pending": false, "msg": ss.Err})
+				return
+			}
+			h.Site.Fs.Invalidate(p.ID)
+			ss.Done = true
+			ss.mu.Unlock()
+			cloudAuthSessions.Delete(state)
+			model.DB.Create(&model.AuditLog{UserID: 0, Username: "cloud-qr", Action: "cloud-bind",
+				Detail: "云盘授权成功 " + p.Name + " (" + p.Type + ")"})
+			dto.OK(c, gin.H{"ok": true, "pending": false})
+			return
+		default:
+			ss.mu.Unlock()
+			if msg == "" {
+				msg = "二维码已过期或授权已取消，请重新扫码"
+			}
+			ss.Err = msg
+			cloudAuthSessions.Delete(state)
+			dto.OK(c, gin.H{"ok": false, "pending": false, "msg": msg})
+			return
+		}
 	}
 	dto.OK(c, gin.H{"ok": false, "pending": true})
 }
