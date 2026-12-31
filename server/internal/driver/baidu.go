@@ -6,6 +6,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -41,7 +42,8 @@ func (e *baiduErr) Error() string {
 
 // isBaiduErr 判断错误是否为百度网盘业务错误（供调用方按 errno 做差异化处理）
 func isBaiduErr(err error) (*baiduErr, bool) {
-	if be, ok := err.(*baiduErr); ok {
+	var be *baiduErr
+	if errors.As(err, &be) {
 		return be, true
 	}
 	return nil, false
@@ -94,6 +96,8 @@ func baiduErrMessage(err error) string {
 		return "百度网盘文件/目录不存在"
 	case 31067:
 		return "百度网盘文件/目录已存在"
+	case 12:
+		return "百度网盘目标位置已存在同名文件"
 	case 31011:
 		return "百度网盘应用权限不足，请在开放平台申请上传接口白名单"
 	case 31099:
@@ -735,27 +739,65 @@ func uploadTempAppPath(filePath string) string {
 	return fmt.Sprintf("/apps/cloudpan/cpup-%d-%d-%s", time.Now().UnixNano(), atomic.AddUint64(&baiduUploadSeq, 1), base)
 }
 
-// moveUploadedToTarget 把上传到应用目录的临时文件原子移动到用户目标路径。
+// baiduTargetExistsErr 判断移动失败是否因为目标目录已有同名文件。
+// 百度 filemanager move 不支持覆盖：目标同名时返回 errno=12（部分场景返回 -8/31063/31065/31067）。
+func baiduTargetExistsErr(err error) bool {
+	be, ok := isBaiduErr(err)
+	if !ok {
+		return false
+	}
+	switch be.Errno {
+	case 12, -8, 31063, 31065, 31067:
+		return true
+	}
+	return false
+}
+
+// baiduBackupName 为覆盖保存时的旧文件生成同目录唯一备份名（短文件名，避免超出百度名称限制）。
+func baiduBackupName(dstName string) string {
+	ext := path.Ext(dstName)
+	if len(ext) > 24 {
+		ext = ""
+	}
+	return fmt.Sprintf("cpbak-%d-%d%s", time.Now().UnixNano(), atomic.AddUint64(&baiduUploadSeq, 1), ext)
+}
+
+// moveUploadedToTarget 把上传到应用目录的临时文件移动到用户目标路径。
+// 覆盖已有文件时不能直接 move（百度返回 errno=12），也不能先删旧文件再移动（移动失败会丢旧数据）：
+// 先把旧文件改为同目录备份名，再把新文件移到目标名，成功后清理备份；新文件移动失败则把备份改回原名。
 func (d *Baidu) moveUploadedToTarget(appPath, filePath string) error {
-	if path.Clean(appPath) == path.Clean(filePath) {
+	sc := path.Clean(appPath)
+	tc := path.Clean(filePath)
+	if sc == tc {
 		return nil
 	}
-	dstDir := path.Dir(filePath)
-	dstName := path.Base(filePath)
-	if err := d.moveToDirWithName(appPath, dstDir, dstName); err != nil {
-		// 覆盖已有目标：先删旧文件再重试移动；失败时清理应用目录临时文件避免残留
-		if be, ok := isBaiduErr(err); ok && (be.Errno == -8 || be.Errno == 31067 || be.Errno == 31063 || be.Errno == 31065) {
-			if derr := d.Delete(filePath); derr == nil {
-				if merr := d.moveToDirWithName(appPath, dstDir, dstName); merr == nil {
-					return nil
-				} else {
-					err = merr
-				}
-			}
-		}
-		_ = d.Delete(appPath)
+	dstDir := path.Dir(tc)
+	dstName := path.Base(tc)
+	err := d.moveToDirWithName(sc, dstDir, dstName)
+	if err == nil {
+		return nil
+	}
+	if !baiduTargetExistsErr(err) {
+		_ = d.Delete(sc)
 		return fmt.Errorf("上传成功但移动文件失败: %w", err)
 	}
+	// 目标已存在：先备份旧文件
+	backupName := baiduBackupName(dstName)
+	backupPath := path.Join(dstDir, backupName)
+	if berr := d.moveToDirWithName(tc, dstDir, backupName); berr != nil {
+		_ = d.Delete(sc)
+		return fmt.Errorf("上传成功但备份旧文件失败: %w", berr)
+	}
+	if merr := d.moveToDirWithName(sc, dstDir, dstName); merr != nil {
+		if rerr := d.moveToDirWithName(backupPath, dstDir, dstName); rerr != nil {
+			_ = d.Delete(sc)
+			return fmt.Errorf("上传成功但替换目标文件失败: %w（旧文件备份保留在 %s，恢复失败: %v）", merr, backupPath, rerr)
+		}
+		_ = d.Delete(sc)
+		return fmt.Errorf("上传成功但替换目标文件失败: %w", merr)
+	}
+	// 新文件已就位，清理旧文件备份；失败不影响本次保存结果
+	_ = d.Delete(backupPath)
 	return nil
 }
 

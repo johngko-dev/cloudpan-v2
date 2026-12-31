@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 	"testing"
@@ -252,5 +253,117 @@ func TestBaiduRapidUploadNotHit(t *testing.T) {
 	}
 	if mock.moved {
 		t.Fatal("未命中不应移动文件")
+	}
+}
+
+// baiduMoveErrno12Transport 模拟百度 filemanager 的覆盖移动行为：
+// 目标已存在时 move 返回 errno=12，必须先把旧文件改名备份再移入新文件。
+type baiduMoveErrno12Transport struct {
+	t             *testing.T
+	appPath       string
+	target        string
+	backupPath    string
+	deletedBackup bool
+	deletedTemp   bool
+	restoreCalled bool
+	failFinal     bool
+	appMoves      int
+}
+
+func (m *baiduMoveErrno12Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	reply := func(body string) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	}
+	u := req.URL
+	if u.Path != "/rest/2.0/xpan/filemanager" {
+		m.t.Errorf("unexpected request: %s", u.String())
+		return reply(`{"errno":-1}`)
+	}
+	opera := u.Query().Get("opera")
+	if err := req.ParseForm(); err != nil {
+		return nil, err
+	}
+	dstDir := path.Dir(m.target)
+	dstName := path.Base(m.target)
+	switch opera {
+	case "move":
+		var list []struct {
+			Path    string `json:"path"`
+			Dest    string `json:"dest"`
+			NewName string `json:"newname"`
+		}
+		if err := json.Unmarshal([]byte(req.Form.Get("filelist")), &list); err != nil || len(list) != 1 {
+			m.t.Errorf("move filelist invalid: %v", req.Form.Get("filelist"))
+			return reply(`{"errno":2}`)
+		}
+		l := list[0]
+		switch {
+		case l.Path == m.appPath && l.Dest == dstDir && l.NewName == dstName:
+			m.appMoves++
+			if m.backupPath == "" {
+				return reply(`{"errno":12}`) // 目标同名文件已存在
+			}
+			if m.failFinal {
+				return reply(`{"errno":-1}`)
+			}
+			return reply(`{"errno":0}`)
+		case l.Path == m.target && l.Dest == dstDir && strings.HasPrefix(l.NewName, "cpbak-"):
+			m.backupPath = path.Join(dstDir, l.NewName)
+			return reply(`{"errno":0}`)
+		case m.backupPath != "" && l.Path == m.backupPath && l.Dest == dstDir && l.NewName == dstName:
+			m.restoreCalled = true
+			return reply(`{"errno":0}`)
+		default:
+			m.t.Errorf("unexpected move payload: %+v", l)
+			return reply(`{"errno":2}`)
+		}
+	case "delete":
+		var list []string
+		if err := json.Unmarshal([]byte(req.Form.Get("filelist")), &list); err != nil || len(list) != 1 {
+			m.t.Errorf("delete filelist invalid: %v", req.Form.Get("filelist"))
+			return reply(`{"errno":2}`)
+		}
+		if list[0] == m.backupPath && m.backupPath != "" {
+			m.deletedBackup = true
+		}
+		if list[0] == m.appPath {
+			m.deletedTemp = true
+		}
+		return reply(`{"errno":0}`)
+	default:
+		m.t.Errorf("unexpected opera: %s", opera)
+		return reply(`{"errno":-1}`)
+	}
+}
+
+func TestBaiduOverwriteMoveHandlesErrno12WithBackup(t *testing.T) {
+	const app = "/apps/cloudpan/cpup-1-1-save.doc"
+	const target = "/2026年集团年会总体流程.doc"
+	mock := &baiduMoveErrno12Transport{t: t, appPath: app, target: target}
+	oldClient := client
+	client = &http.Client{Transport: mock, Timeout: 10 * time.Second}
+	defer func() { client = oldClient }()
+	d := &Baidu{AccessToken: "tok", tokenExpire: time.Now().Add(time.Hour), http: &http.Client{Transport: mock, Timeout: 10 * time.Second}}
+	if err := d.moveUploadedToTarget(app, target); err != nil {
+		t.Fatalf("覆盖写回应成功，实际失败: %v", err)
+	}
+	if mock.appMoves != 2 || mock.backupPath == "" || !mock.deletedBackup || mock.deletedTemp {
+		t.Fatalf("覆盖流程不符: appMoves=%d backup=%s deletedBackup=%v deletedTemp=%v", mock.appMoves, mock.backupPath, mock.deletedBackup, mock.deletedTemp)
+	}
+}
+
+func TestBaiduOverwriteMoveRestoresBackupWhenFinalMoveFails(t *testing.T) {
+	const app = "/apps/cloudpan/cpup-2-2-save.doc"
+	const target = "/2026年集团年会总体流程.doc"
+	mock := &baiduMoveErrno12Transport{t: t, appPath: app, target: target, failFinal: true}
+	oldClient := client
+	client = &http.Client{Transport: mock, Timeout: 10 * time.Second}
+	defer func() { client = oldClient }()
+	d := &Baidu{AccessToken: "tok", tokenExpire: time.Now().Add(time.Hour), http: &http.Client{Transport: mock, Timeout: 10 * time.Second}}
+	if err := d.moveUploadedToTarget(app, target); err == nil {
+		t.Fatal("最终移动失败时应返回错误")
+	}
+	if mock.backupPath == "" || !mock.restoreCalled || mock.deletedBackup || !mock.deletedTemp {
+		t.Fatalf("失败回滚不符: backup=%s restore=%v deletedBackup=%v deletedTemp=%v", mock.backupPath, mock.restoreCalled, mock.deletedBackup, mock.deletedTemp)
 	}
 }
