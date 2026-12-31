@@ -651,8 +651,15 @@ func (h *UploadHandler) runRemoteUpload(x ctx3, sess *model.UploadSession, p *mo
 	}
 	multiReader := io.MultiReader(readers...)
 
+	// 云盘覆盖上传前先归档旧文件到该云盘隐藏目录；服务器不保留版本副本。
+	quotaOwner := uploadQuotaOwner(x, sess, p, d, targetVP)
+	archivedCloud := cloudArchiveBeforeOverwrite(d, p, targetVP, quotaOwner.ID, x.user.ID, x.user.Username, "upload")
+
 	// 调用驱动上传
 	if err := d.CreateFile(targetVP, multiReader); err != nil {
+		if archivedCloud != nil {
+			cloudDiscardVersion(d, p, targetVP, archivedCloud)
+		}
 		h.mergeFailed(sess, "上传到远端存储失败: "+err.Error())
 		return
 	}
@@ -666,9 +673,17 @@ func (h *UploadHandler) runRemoteUpload(x ctx3, sess *model.UploadSession, p *mo
 		Updates(map[string]interface{}{"status": "completed"})
 
 	// 配额提交（分盘台账自动同步 cloud_used_bytes，不再重复叠加）
-	if ok, msg := commitQuotaCore(x, uploadQuotaOwner(x, sess, p, d, targetVP), p.ID, sess.Size-oldSize); !ok {
-		// 配额超限：尝试删除刚上传的文件
-		_ = d.Delete(targetVP)
+	if ok, msg := commitQuotaCore(x, quotaOwner, p.ID, sess.Size-oldSize); !ok {
+		// 配额超限：有旧版本的先流式恢复旧文件并丢弃本次归档记录；全新文件则删除刚上传的文件。
+		if archivedCloud != nil {
+			if cloudRestoreArchivedVersion(d, p, targetVP, archivedCloud) {
+				cloudDiscardVersion(d, p, targetVP, archivedCloud)
+			} else {
+				log.Printf("[upload-version] 配额回滚未能恢复旧文件，保留归档版本待处理 policy=%d path=%s v%d", p.ID, targetVP, archivedCloud.Version)
+			}
+		} else {
+			_ = d.Delete(targetVP)
+		}
 		h.mergeFailed(sess, msg)
 		return
 	}

@@ -840,7 +840,11 @@ func (h *SiteHandler) WriteText(c *gin.Context) {
 	if !checkQuota(c, x, p.ID, add) {
 		return
 	}
+	archivedCloud := cloudArchiveBeforeOverwrite(d, p, vp, x.user.ID, x.user.ID, x.user.Username, "text")
 	if err := d.CreateFile(vp, strings.NewReader(in.Content)); err != nil {
+		if archivedCloud != nil {
+			cloudDiscardVersion(d, p, vp, archivedCloud)
+		}
 		dto.Fail(c, 400, "保存失败："+err.Error())
 		return
 	}

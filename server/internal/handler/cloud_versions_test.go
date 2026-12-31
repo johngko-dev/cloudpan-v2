@@ -180,8 +180,8 @@ func (d *memVersionDriver) CreateFile(p string, r io.Reader) error {
 }
 
 func (d *memVersionDriver) DirectURL(string) (string, error) { return "", nil }
-func (d *memVersionDriver) Quota() (int64, int64, error)      { return 0, 0, nil }
-func (d *memVersionDriver) Capabilities() fscore.Cap          { return fscore.Cap{} }
+func (d *memVersionDriver) Quota() (int64, int64, error)     { return 0, 0, nil }
+func (d *memVersionDriver) Capabilities() fscore.Cap         { return fscore.Cap{} }
 
 func (d *memVersionDriver) hasPrefix(prefix string) bool {
 	d.mu.Lock()
@@ -413,5 +413,77 @@ func TestCloudOfficeVersionRestoreAndDownload(t *testing.T) {
 	cloudDownloadFileVersion(c2, ctx3{user: &u, group: &g}, &p, d, "/doc.docx", 2)
 	if w2.Code != 200 || w2.Body.String() != "x" {
 		t.Fatalf("download v2 response = %d %q", w2.Code, w2.Body.String())
+	}
+}
+
+func TestCloudArchiveBeforeOverwriteAndRestore(t *testing.T) {
+	t.Setenv("CP_DB", "sqlite")
+	t.Setenv("CP_EDITION", "community")
+	t.Setenv("CP_ADMIN_USER", "admin")
+	t.Setenv("CP_ADMIN_PASSWORD", "AdminPass12345")
+	model.InitDB(t.TempDir())
+	var g model.UserGroup
+	if err := model.DB.Where("is_default = ?", true).First(&g).Error; err != nil {
+		t.Fatal(err)
+	}
+	u := model.User{Username: "dora", PasswordHash: "x", Role: "user", GroupID: g.ID, QuotaMB: -1}
+	if err := model.DB.Create(&u).Error; err != nil {
+		t.Fatal(err)
+	}
+	p := model.Policy{Name: "阿里云盘", Letter: "A", Type: "aliyun", Status: "active"}
+	if err := model.DB.Create(&p).Error; err != nil {
+		t.Fatal(err)
+	}
+	fake := newMemVersionDriver()
+	d := fscore.NewCloudUserScopeDriver(fake, &p, &u)
+	if err := d.CreateFile("/计划.smm", strings.NewReader("old-map")); err != nil {
+		t.Fatal(err)
+	}
+	// 本地策略不进入云盘归档
+	pl := model.Policy{Name: "本地盘", Letter: "L", Type: "local", Status: "active"}
+	if rec := cloudArchiveBeforeOverwrite(fake, &pl, "/x.smm", u.ID, u.ID, u.Username, "text"); rec != nil {
+		t.Fatalf("local policy should not cloud archive: %+v", rec)
+	}
+	// 云盘覆盖前归档旧文本，再写入新内容
+	rec := cloudArchiveBeforeOverwrite(d, &p, "/计划.smm", u.ID, u.ID, u.Username, "text")
+	if rec == nil || rec.Version != 1 {
+		t.Fatalf("archive before overwrite failed: %+v", rec)
+	}
+	if err := d.CreateFile("/计划.smm", strings.NewReader("new-map")); err != nil {
+		t.Fatal(err)
+	}
+	vers := cloudVersionsForFile(d, p.ID, "/计划.smm")
+	if len(vers) != 1 || vers[0].Version != 1 || vers[0].Size != int64(len("old-map")) {
+		t.Fatalf("versions after text overwrite = %+v", vers)
+	}
+	raw, _, _ := fscore.CloudRawAndReal(d, "/计划.smm")
+	rc, err := raw.Open(rec.RemotePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(got) != "old-map" {
+		t.Fatalf("archived content = %q", got)
+	}
+	// 模拟配额回滚：流式恢复旧文件并丢弃刚归档记录，不产生本机临时文件
+	if !cloudRestoreArchivedVersion(d, &p, "/计划.smm", rec) {
+		t.Fatal("restore archived version failed")
+	}
+	cur, err := d.Open("/计划.smm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	curData, _ := io.ReadAll(cur)
+	_ = cur.Close()
+	if string(curData) != "old-map" {
+		t.Fatalf("restored content = %q", curData)
+	}
+	cloudDiscardVersion(d, &p, "/计划.smm", rec)
+	if rows := cloudVersionsForFile(d, p.ID, "/计划.smm"); len(rows) != 0 {
+		t.Fatalf("discard left versions: %+v", rows)
+	}
+	if _, err := raw.Stat(rec.RemotePath); err == nil {
+		t.Fatal("discard left remote version file")
 	}
 }

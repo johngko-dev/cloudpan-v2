@@ -274,6 +274,43 @@ func cloudArchiveVersionCore(d fscore.Driver, p *model.Policy, vp string, ownerI
 	return &rec, nil
 }
 
+// cloudArchiveBeforeOverwrite 在非本地盘覆盖写入前归档旧文件，供文本保存、云端分片上传等通用写路径复用。
+// 归档失败只记录日志、不阻断保存；返回归档记录供写入失败或配额回滚时使用。
+func cloudArchiveBeforeOverwrite(d fscore.Driver, p *model.Policy, vp string, ownerID, operatorID uint, operatorFallback, logTag string) *model.FileVersion {
+	if p == nil || p.Type == "local" || p.Type == "builtin" || d == nil || fscore.MetaOf(d) != nil {
+		return nil
+	}
+	rec, err := cloudArchiveVersion(d, p, vp, ownerID, operatorID, operatorFallback)
+	if err != nil {
+		log.Printf("[%s-version] 云盘版本归档失败（继续保存）policy=%d path=%s: %v", logTag, p.ID, vp, err)
+		return nil
+	}
+	return rec
+}
+
+// cloudRestoreArchivedVersion 配额回滚时把刚归档的旧版本流式写回原路径，不经过本机临时文件。
+func cloudRestoreArchivedVersion(d fscore.Driver, p *model.Policy, vp string, rec *model.FileVersion) bool {
+	if d == nil || p == nil || rec == nil || rec.RemotePath == "" {
+		return false
+	}
+	raw, real, err := fscore.CloudRawAndReal(d, vp)
+	if err != nil {
+		log.Printf("[upload-version] 回滚旧文件失败：解析云盘路径 policy=%d path=%s: %v", p.ID, vp, err)
+		return false
+	}
+	rc, err := raw.Open(rec.RemotePath)
+	if err != nil {
+		log.Printf("[upload-version] 回滚旧文件失败：读取归档版本 policy=%d path=%s v%d: %v", p.ID, vp, rec.Version, err)
+		return false
+	}
+	defer rc.Close()
+	if err := raw.CreateFile(real, rc); err != nil {
+		log.Printf("[upload-version] 回滚旧文件失败：写回原路径 policy=%d path=%s v%d: %v", p.ID, vp, rec.Version, err)
+		return false
+	}
+	return true
+}
+
 // cloudDiscardVersion 丢弃刚归档的单个版本（保存/恢复写回失败时回滚用）；清理失败保留记录供巡检重试。
 func cloudDiscardVersion(d fscore.Driver, p *model.Policy, vp string, rec *model.FileVersion) {
 	if rec == nil || p == nil {
