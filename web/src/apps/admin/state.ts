@@ -641,14 +641,14 @@ export async function startAuth(codeMode = false) {
     }
     await savePolicy(true)
     // codeMode：手机完全不可达本站时的回退——oob 授权页直接显示授权码，人工粘贴
-    const r = await get<{ url: string; mode: string; state?: string; tip?: string }>(`/cloud/auth-url?policyId=${editPolicy.value.id}${codeMode ? '&mode=code' : ''}`)
+    const r = await get<{ url: string; qrImage?: string; mode: string; state?: string; tip?: string }>(`/cloud/auth-url?policyId=${editPolicy.value.id}${codeMode ? '&mode=code' : ''}`)
     if (!r.url) { authMsg.value = '该类型无需跳转授权'; return }
     if (r.mode === 'qr' && !codeMode) {
-      // 扫码绑定：公共授权由后端向 OpenList 申请阿里云盘扫码二维码并轮询；
-      // 自建应用直连则二维码为厂商授权页（redirect 回 /api/cloud/callback），手机扫码→授权→自动回填
+      // 扫码绑定：公共授权由后端向 OpenList 申请阿里云盘扫码二维码并轮询（qrImage 为官方二维码图片，直接展示）；
+      // 自建应用直连则二维码为厂商授权页地址（redirect 回 /api/cloud/callback），手机扫码→授权→自动回填
       qrUrl.value = r.url
-      qrImg.value = await QRCode.toDataURL(r.url, { width: 180, margin: 1, errorCorrectionLevel: 'M' })
-      authMsg.value = r.tip || '正在等待扫码授权… 用云盘 App / 手机浏览器扫描二维码并确认授权（手机需能访问本站「公开地址」）。'
+      qrImg.value = r.qrImage || await QRCode.toDataURL(r.url, { width: 180, margin: 1, errorCorrectionLevel: 'M' })
+      authMsg.value = r.tip || '正在等待扫码授权… 请用手机系统相机或浏览器扫码打开授权页并确认授权（手机需能访问本站「公开地址」）。'
       pollAuth(r.state || '')
     } else {
       // 回退：授权码粘贴模式（站点公开地址不可达时使用）

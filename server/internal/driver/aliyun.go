@@ -188,6 +188,36 @@ func AliyunPublicQRStart() (qrURL, sid, cookie string, err error) {
 	return qrURL, sid, strings.Join(parts, "; "), nil
 }
 
+// AliyunPublicQRImage 拉取官方扫码二维码图片并转为 data URL（避免浏览器直连外域图片受限或热链拦截）。
+func AliyunPublicQRImage(qrURL string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(qrURL))
+	if err != nil || u.Scheme != "https" || u.Hostname() != "openapi.alipan.com" {
+		return "", fmt.Errorf("二维码图片地址不合法")
+	}
+	req, err := http.NewRequest("GET", qrURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "CloudPan/aliyun-qr")
+	resp, err := aliClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("下载二维码图片失败: %w", err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode != http.StatusOK || len(data) == 0 {
+		return "", fmt.Errorf("下载二维码图片失败: HTTP %d", resp.StatusCode)
+	}
+	ct := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+	if !strings.HasPrefix(ct, "image/") {
+		ct = "image/jpeg"
+	}
+	return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
 // AliyunPublicQRPoll 查询公共扫码授权状态。
 // state: pending（等待扫码/确认）| confirmed（已取得 refresh_token）| expired（二维码过期或取消）。
 func AliyunPublicQRPoll(sid, cookie string) (state, refreshToken, message string, err error) {

@@ -1055,7 +1055,14 @@ func (h *CloudAuth) AuthURL(c *gin.Context) {
 					PolicyID: p.ID, Type: p.Type, Exp: time.Now().Add(30 * time.Minute).Unix(),
 					QRKind: "aliyun_public", QRSID: sid, QRCookie: cookie,
 				})
-				dto.OK(c, gin.H{"url": qrURL, "mode": "qr", "state": st,
+				// OpenList 返回的 text 本身是官方二维码图片地址（image/jpeg），
+				// 必须直接展示图片内容，不能再把它编码成二维码；后端拉取后内联为 data URL，避免浏览器外链加载失败。
+				qrImage, err := driver.AliyunPublicQRImage(qrURL)
+				if err != nil {
+					dto.Fail(c, 502, "获取阿里云盘扫码授权二维码失败："+err.Error())
+					return
+				}
+				dto.OK(c, gin.H{"url": qrURL, "qrImage": qrImage, "mode": "qr", "state": st,
 					"tip": "正在等待扫码授权… 请用手机阿里云盘 App 扫描二维码并确认授权。"})
 				return
 			}
@@ -1090,7 +1097,11 @@ func (h *CloudAuth) AuthURL(c *gin.Context) {
 			u = driver.BaiduAuthURL(o["client_id"], redirect, st)
 		}
 		cloudAuthSessions.Store(st, &cloudAuthSession{PolicyID: p.ID, Type: p.Type, Exp: time.Now().Add(30 * time.Minute).Unix()})
-		dto.OK(c, gin.H{"url": u, "mode": "qr", "redirect": redirect, "state": st})
+		tip := "正在等待授权… 请用手机系统相机或浏览器扫码打开授权页并确认（不要用网盘 App 直接扫此码）。"
+		if p.Type == "baidu" {
+			tip = "正在等待授权… 这是网页授权二维码，请用手机系统相机/浏览器扫码打开授权页登录确认，或用电脑浏览器点开下方链接；不要用百度网盘 App 直接扫。"
+		}
+		dto.OK(c, gin.H{"url": u, "mode": "qr", "redirect": redirect, "state": st, "tip": tip})
 	case "pan123":
 		dto.OK(c, gin.H{"url": "", "mode": "keys"}) // 123 直接用 clientID/secret，无需跳转
 	case "tianyi":

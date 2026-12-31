@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,11 +30,13 @@ func (m *aliQRHandlerTransport) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return &http.Response{StatusCode: code, Header: h, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 	}
-	switch req.URL.Path {
-	case "/alicloud/requests":
+	switch {
+	case req.URL.Host == "openapi.alipan.com" && strings.HasPrefix(req.URL.Path, "/oauth/qrcode/"):
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"image/jpeg"}}, Body: io.NopCloser(bytes.NewReader([]byte{0xff, 0xd8, 0xff, 0xd9})), Request: req}, nil
+	case req.URL.Path == "/alicloud/requests":
 		return reply(200, `{"text":"https://openapi.alipan.com/oauth/qrcode/sid-h","sid":"sid-h"}`,
 			"driver_txt=alicloud_qr; Path=/", "server_use=true; Path=/")
-	case "/alicloud/callback":
+	case req.URL.Path == "/alicloud/callback":
 		if !strings.Contains(req.Header.Get("Cookie"), "driver_txt=alicloud_qr") {
 			m.calls.Add(10)
 			return reply(401, `{"text":"No Cookies"}`)
@@ -91,6 +94,9 @@ func TestAliyunPublicQRAuthFlowWritesRefreshToken(t *testing.T) {
 	urlData := readJSONData(t, w)
 	if urlData["mode"] != "qr" || !strings.HasPrefix(urlData["url"].(string), "https://openapi.alipan.com/oauth/qrcode/") {
 		t.Fatalf("unexpected auth-url data: %v", urlData)
+	}
+	if qrImage, _ := urlData["qrImage"].(string); !strings.HasPrefix(qrImage, "data:image/jpeg;base64,") {
+		t.Fatalf("qrImage must be inline JPEG data URL, got %v", urlData["qrImage"])
 	}
 	state, _ := urlData["state"].(string)
 	if state == "" {
