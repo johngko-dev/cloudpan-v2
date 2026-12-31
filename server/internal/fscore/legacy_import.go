@@ -115,7 +115,7 @@ func ImportLegacyLocal(p *model.Policy, sourceRoot string, dryRun bool, progress
 		}
 		// 旧版历史版本目录与云盘隐藏回收目录不进入当前文件树（旧版本记录已随升级清理）。
 		for _, seg := range segs {
-			if seg == ".versions" || seg == CloudTrashDirName {
+			if seg == ".versions" || seg == CloudTrashDirName || seg == CloudVersionDirName {
 				if de.IsDir() {
 					report.SkippedDirs = append(report.SkippedDirs, relSlash)
 					return filepath.SkipDir

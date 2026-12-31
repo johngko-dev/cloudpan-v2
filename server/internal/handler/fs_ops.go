@@ -60,7 +60,7 @@ func (h *SiteHandler) List(c *gin.Context) {
 	items := make([]gin.H, 0, len(entries))
 	for _, e := range entries {
 		// 应用级云盘隐藏回收目录不展示给用户（管理员全盘视图下也隐藏，避免绕过回收站误操作）
-		if p.Type != "local" && e.Name == fscore.CloudTrashDirName {
+		if p.Type != "local" && (e.Name == fscore.CloudTrashDirName || e.Name == fscore.CloudVersionDirName) {
 			continue
 		}
 		full, _ := fscore.Join(vp, e.Name)
@@ -155,6 +155,7 @@ func (h *SiteHandler) Rename(c *gin.Context) {
 	if oldVP, cerr := fscore.Clean(in.Path); cerr == nil {
 		if newVP, jerr := fscore.Join(parentOf(oldVP), in.NewName); jerr == nil {
 			syncPathReferences(p.ID, oldVP, newVP)
+			cloudRenameVersionPaths(d, p, oldVP, newVP)
 		}
 	}
 	middleware.Audit(c, "rename", p.Name+":"+in.Path+" -> "+in.NewName)
@@ -242,6 +243,8 @@ func (h *SiteHandler) Move(c *gin.Context) {
 						dto.Fail(c, 400, fmt.Sprintf("移动 %s 失败: 无法移除同名旧文件", baseOf(srcClean)))
 						return
 					}
+					// 目标旧文件被覆盖：同步清理其云端历史版本（失败保留记录由巡检重试）
+					cloudCleanupVersionsForPath(d, p, tgtVP, false)
 				}
 			}
 		}
@@ -251,6 +254,7 @@ func (h *SiteHandler) Move(c *gin.Context) {
 		}
 		if nvp, jerr := fscore.Join(dst, baseOf(srcClean)); jerr == nil {
 			syncPathReferences(p.ID, srcClean, nvp)
+			cloudRenameVersionPaths(d, p, srcClean, nvp)
 		}
 	}
 	middleware.Audit(c, "move", fmt.Sprintf("%s: %v -> %s", p.Name, in.Paths, dst))
@@ -537,10 +541,11 @@ func (h *SiteHandler) CrossMove(c *gin.Context) {
 		drivers[it.PolicyID] = sd
 	}
 	type srcEntry struct {
-		sd   fscore.Driver
-		src  string
-		sp   *model.Policy
-		size int64
+		sd    fscore.Driver
+		src   string
+		sp    *model.Policy
+		size  int64
+		isDir bool
 	}
 	var srcs []srcEntry
 	var add int64
@@ -577,7 +582,11 @@ func (h *SiteHandler) CrossMove(c *gin.Context) {
 			dto.Fail(c, 403, "内置资源库为只读，不可移出")
 			return
 		}
-		srcs = append(srcs, srcEntry{sd: sd, src: src, sp: &sp, size: sz})
+		isDir := false
+		if st, sterr := sd.Stat(src); sterr == nil && st != nil && st.IsDir {
+			isDir = true
+		}
+		srcs = append(srcs, srcEntry{sd: sd, src: src, sp: &sp, size: sz, isDir: isDir})
 		add += sz
 	}
 	x := ctxOf(c)
@@ -603,6 +612,8 @@ func (h *SiteHandler) CrossMove(c *gin.Context) {
 			dto.Fail(c, 400, err.Error())
 			return
 		}
+		// 源文件已永久删除：清理源云盘的关联历史版本（失败保留记录由巡检重试）
+		cloudCleanupVersionsForPath(s.sd, s.sp, s.src, s.isDir)
 	}
 	// 分盘台账按源盘减、目标盘加；同一用户总用量净变化为 0，云盘汇总由记账函数自动同步。
 	for _, s := range srcs {
@@ -673,6 +684,8 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 					dto.Fail(c, 500, "写入回收站记录失败")
 					return
 				}
+				// 移入回收站后清理该文件/目录的云端历史版本（远端删除失败保留记录由巡检重试）
+				cloudCleanupVersionsForPath(d, p, srcClean, st.IsDir)
 				continue
 			}
 			// 驱动不支持移入回收目录（如只支持直删的云盘）：退化为永久删除并立即退配额。
@@ -680,6 +693,7 @@ func (h *SiteHandler) Delete(c *gin.Context) {
 				dto.Fail(c, 400, fmt.Sprintf("删除 %s 失败: %s", src, err.Error()))
 				return
 			}
+			cloudCleanupVersionsForPath(d, p, srcClean, st.IsDir)
 			refund += sz
 		}
 		if refund > 0 {
@@ -903,6 +917,9 @@ func (h *SiteHandler) GlobalSearch(c *gin.Context) {
 					return
 				}
 				for _, it := range items {
+					if it.Name == fscore.CloudTrashDirName || it.Name == fscore.CloudVersionDirName {
+						continue
+					}
 					child, jerr := fscore.Join(vp, it.Name)
 					if jerr == nil {
 						it.Path = child
@@ -1404,7 +1421,11 @@ func (h *SiteHandler) FileVersions(c *gin.Context) {
 	}
 	md := fscore.MetaOf(d)
 	if md == nil {
-		dto.OK(c, []model.FileVersion{})
+		if pol.Type == "local" || pol.Type == "builtin" {
+			dto.OK(c, []model.FileVersion{})
+			return
+		}
+		dto.OK(c, cloudVersionsForFile(d, pol.ID, vp))
 		return
 	}
 	node, nerr := md.NodeAt(vp)
@@ -1463,7 +1484,11 @@ func (h *SiteHandler) FileVersionRestore(c *gin.Context) {
 	}
 	md := fscore.MetaOf(d)
 	if md == nil {
-		dto.Fail(c, 400, "仅本地对象存储支持版本恢复")
+		if pol.Type == "local" || pol.Type == "builtin" {
+			dto.Fail(c, 400, "仅本地对象存储支持版本恢复")
+			return
+		}
+		cloudRestoreFileVersion(c, x, &pol, d, vp, in.Version)
 		return
 	}
 	node, err := md.NodeAt(vp)
@@ -1545,7 +1570,11 @@ func (h *SiteHandler) FileVersionDownload(c *gin.Context) {
 	}
 	md := fscore.MetaOf(d)
 	if md == nil {
-		dto.Fail(c, 400, "版本下载仅支持本地对象存储")
+		if pol.Type == "local" || pol.Type == "builtin" {
+			dto.Fail(c, 400, "版本下载仅支持本地对象存储")
+			return
+		}
+		cloudDownloadFileVersion(c, x, &pol, d, vp, in.Version)
 		return
 	}
 	node, nerr := md.NodeAt(vp)

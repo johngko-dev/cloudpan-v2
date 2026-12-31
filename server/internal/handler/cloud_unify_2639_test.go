@@ -139,7 +139,7 @@ func TestOfficeSaveQuotaAndTempCleanup(t *testing.T) {
 	c.Request = httptest.NewRequest("POST", "http://example.com/api/office/callback", nil)
 	cbURL := ds.URL + "/save.docx"
 
-	if _, err := h.saveCallbackBody(c, cbURL, "/doc.docx", d, bob.ID, pol.ID, bob.ID, func(string) {}, "quota-test"); err == nil || !strings.Contains(err.Error(), "超出该存储配额") {
+	if _, err := h.saveCallbackBody(c, cbURL, "/doc.docx", d, bob.ID, &pol, bob.ID, func(string) {}, "quota-test"); err == nil || !strings.Contains(err.Error(), "超出该存储配额") {
 		t.Fatalf("over-quota save should fail with quota error, got %v", err)
 	}
 	if got := policyUsedBytes(bob.ID, pol.ID); got != 0 {
@@ -164,7 +164,7 @@ func TestOfficeSaveQuotaAndTempCleanup(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := h.saveCallbackBody(c, cbURL, "/doc.docx", d, bob.ID, pol.ID, bob.ID, func(string) {}, "quota-test"); err != nil || n != 10 {
+	if n, err := h.saveCallbackBody(c, cbURL, "/doc.docx", d, bob.ID, &pol, bob.ID, func(string) {}, "quota-test"); err != nil || n != 10 {
 		t.Fatalf("save under quota failed: n=%d err=%v", n, err)
 	}
 	if got := policyUsedBytes(bob.ID, pol.ID); got != 7 {

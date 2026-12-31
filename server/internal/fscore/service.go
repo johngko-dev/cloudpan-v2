@@ -605,6 +605,9 @@ func (s *Service) Search(d Driver, root, keyword string, limit int) []Entry {
 			return
 		}
 		for _, it := range items {
+			if it.Name == CloudTrashDirName || it.Name == CloudVersionDirName {
+				continue
+			}
 			if len(out) >= limit {
 				return
 			}
@@ -653,6 +656,9 @@ func (s *Service) Properties(d Driver, vp string) (*Properties, error) {
 			return
 		}
 		for _, it := range items {
+			if it.Name == CloudTrashDirName || it.Name == CloudVersionDirName {
+				continue
+			}
 			if it.IsDir {
 				p.DirCount++
 				child, err := Join(vp, it.Name)

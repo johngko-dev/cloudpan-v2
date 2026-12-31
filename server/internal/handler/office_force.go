@@ -269,7 +269,12 @@ func callOfficeForceSave(ds OfficeDS, key, userdata string, timeout time.Duratio
 func officeVersionSummary(d fscore.Driver, policyID uint, vp string) (latest int, count int) {
 	md := fscore.MetaOf(d)
 	if md == nil {
-		return 0, 0
+		// 云盘策略：历史版本存放在各自云盘隐藏目录，按策略 + 真实路径查询元数据
+		vers := cloudVersionsForFile(d, policyID, vp)
+		if len(vers) == 0 {
+			return 0, 0
+		}
+		return vers[0].Version, len(vers)
 	}
 	node, err := md.NodeAt(vp)
 	if err != nil || node == nil || node.IsDir {
@@ -319,6 +324,7 @@ func (h *OfficeHandler) ForceSave(c *gin.Context) {
 	var d fscore.Driver
 	var vp string
 	var cbKey string
+	policyID := tk.PolicyID
 	if tk.Kind == "shared" {
 		if h.LoadShare == nil {
 			dto.Fail(c, 500, "共享服务不可用")
@@ -338,6 +344,7 @@ func (h *OfficeHandler) ForceSave(c *gin.Context) {
 			return
 		}
 		d, vp = dd, full
+		policyID = sh.PolicyID
 		cbKey = cbKeyShared(tk.ShareID, tk.Rel)
 	} else {
 		pol := &model.Policy{}
@@ -389,7 +396,7 @@ func (h *OfficeHandler) ForceSave(c *gin.Context) {
 		return
 	}
 	if cmdErr == 4 {
-		latest, count := officeVersionSummary(d, tk.PolicyID, vp)
+		latest, count := officeVersionSummary(d, policyID, vp)
 		dto.OK(c, gin.H{
 			"saved": true, "pending": false, "noChanges": true,
 			"version": latest, "versionCount": count, "elapsedMs": time.Since(start).Milliseconds(),
@@ -406,7 +413,7 @@ func (h *OfficeHandler) ForceSave(c *gin.Context) {
 	defer timer.Stop()
 	select {
 	case ev := <-ch:
-		latest, count := officeVersionSummary(d, tk.PolicyID, vp)
+		latest, count := officeVersionSummary(d, policyID, vp)
 		if !ev.OK {
 			dto.OK(c, gin.H{
 				"saved": false, "pending": false,
@@ -420,7 +427,7 @@ func (h *OfficeHandler) ForceSave(c *gin.Context) {
 			"elapsedMs": time.Since(start).Milliseconds(),
 		})
 	case <-timer.C:
-		latest, count := officeVersionSummary(d, tk.PolicyID, vp)
+		latest, count := officeVersionSummary(d, policyID, vp)
 		dto.OK(c, gin.H{
 			"saved": false, "pending": true,
 			"version": latest, "versionCount": count, "elapsedMs": time.Since(start).Milliseconds(),

@@ -884,8 +884,8 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：共享文件解析失败"
 				record()
 			} else {
-				// 新内核 CreateFile 在事务中自动归档旧版本；回调不再预先操作物理版本文件
-				n, serr := h.saveCallbackBody(c, cb.URL, full, d, t.UID, p.ID, sh.OwnerID,
+				// 新内核 CreateFile 在事务中自动归档旧版本；云盘策略在回调里用服务端 Copy 归档
+				n, serr := h.saveCallbackBody(c, cb.URL, full, d, t.UID, p, sh.OwnerID,
 					func(string) {}, fmt.Sprintf("share:%d %s", t.ShareID, full))
 				applySave(verb, n, serr)
 				record()
@@ -899,7 +899,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：公开分享解析失败"
 				record()
 			} else {
-				n, serr := h.saveCallbackBody(c, cb.URL, full, d, 0, p.ID, sh.UserID,
+				n, serr := h.saveCallbackBody(c, cb.URL, full, d, 0, p, sh.UserID,
 					func(string) {}, fmt.Sprintf("pubshare:%s %s", t.ShareToken, full))
 				applySave(verb, n, serr)
 				record()
@@ -924,7 +924,7 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 				ev.Text = verb + "失败：无法访问存储"
 				record()
 			} else {
-				n, serr := h.saveCallbackBody(c, cb.URL, t.Path, d, t.UID, p.ID, t.UID, func(string) {},
+				n, serr := h.saveCallbackBody(c, cb.URL, t.Path, d, t.UID, &p, t.UID, func(string) {},
 					fmt.Sprintf("policy:%d %s", t.PolicyID, t.Path))
 				applySave(verb, n, serr)
 				record()
@@ -943,7 +943,11 @@ func (h *OfficeHandler) Callback(c *gin.Context) {
 // 安全：cbURL 指向 ONLYOFFICE 文档服务器（DS）的受控地址，必须与站点配置的
 // onlyoffice_url 同 host 且仅 http/https，防止回调被利用发起对任意内网地址的请求（SSRF）。
 // 返回值用于「保存回调可视化」：成功时写入字节数，失败时返回可展示的简短原因（详细错误只记服务端日志）。
-func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fscore.Driver, operatorID uint, quotaPolicyID, quotaOwnerID uint, archive func(phys string), auditDetail string) (int64, error) {
+func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fscore.Driver, operatorID uint, policy *model.Policy, quotaOwnerID uint, archive func(phys string), auditDetail string) (int64, error) {
+	quotaPolicyID := uint(0)
+	if policy != nil {
+		quotaPolicyID = policy.ID
+	}
 	// host 白名单校验：仅允许拉取配置中 ONLYOFFICE 服务同源的地址
 	u, err := url.Parse(cbURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -1033,6 +1037,21 @@ func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fsc
 	if phys, perr := fscore.PhysicalOf(d, vp); perr == nil {
 		archive(phys)
 	}
+	// 云盘策略（百度/阿里等外部网盘，无本地 MetaDriver）：覆盖前用云盘服务端 Copy 把旧文件归档到
+	// 该云盘隐藏目录 .cloudpan_versions 下，服务器不落任何版本副本；归档失败只记日志不阻断本次保存。
+	var archivedCloud *model.FileVersion
+	if fscore.MetaOf(d) == nil && policy != nil && policy.Type != "local" && policy.Type != "builtin" {
+		fallback := "分享编辑"
+		if operatorID == 0 {
+			fallback = "公开分享编辑"
+		}
+		av, aerr := cloudArchiveVersion(d, policy, vp, quotaOwnerID, operatorID, fallback)
+		if aerr != nil {
+			log.Printf("[office-version] 云盘版本归档失败（继续保存）policy=%d path=%s（%s）: %v", policy.ID, vp, auditDetail, aerr)
+		} else {
+			archivedCloud = av
+		}
+	}
 	var werr error
 	if md := fscore.MetaOf(d); md != nil && operatorID != 0 {
 		werr = md.CreateFileAs(vp, tmp, operatorID)
@@ -1040,6 +1059,9 @@ func (h *OfficeHandler) saveCallbackBody(c *gin.Context, cbURL, vp string, d fsc
 		werr = d.CreateFile(vp, tmp)
 	}
 	if werr != nil {
+		if archivedCloud != nil {
+			cloudDiscardVersion(d, policy, vp, archivedCloud)
+		}
 		if quotaCommitted {
 			adjustPolicyUsage(quotaOwner.ID, quotaPolicyID, -delta)
 		}

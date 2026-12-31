@@ -34,7 +34,9 @@ func PruneAll() {
 		}
 		cutoff := time.Now().AddDate(0, 0, -g.VersionRetentionDays)
 		var vers []model.FileVersion
-		model.DB.Where("user_id = ? AND created_at < ?", u.ID, cutoff).Find(&vers)
+		// 本地 Blob 版本在这里清理；云端版本（remote_path 非空）必须连同云盘文件一起删除，
+		// 由 handler 的云端版本巡检按云盘适配器处理，不能在这里只删库留下云盘孤儿文件。
+		model.DB.Where("user_id = ? AND created_at < ? AND (remote_path IS NULL OR remote_path = '')", u.ID, cutoff).Find(&vers)
 		for _, v := range vers {
 			polID := v.PolicyID
 			_ = func() error {

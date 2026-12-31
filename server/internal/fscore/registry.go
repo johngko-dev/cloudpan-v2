@@ -80,6 +80,9 @@ func (s *Service) DriverFor(p *model.Policy, user *model.User) (Driver, error) {
 	}
 	if scoped {
 		d = NewCloudUserScopeDriver(d, p, user)
+	} else if p.Type != "local" && p.Type != "builtin" && user != nil && user.Role == "admin" {
+		// 管理员全盘云盘视图：隐藏版本目录列表过滤，同时拒绝通过文件接口直接拼路径访问 .cloudpan_versions
+		d = NewCloudAdminGuardDriver(d)
 	}
 	ttl := time.Hour
 	if p.Type != "local" {
@@ -110,7 +113,12 @@ func (s *Service) DriverForShare(p *model.Policy, user *model.User) (Driver, err
 // 调用 Invalidate（或跨进程更新），旧驱动也不会继续被命中，避免读写越权/读写到旧目录。
 func driverCacheKey(p *model.Policy, user *model.User) string {
 	fp := policyFingerprint(p)
-	if user != nil && (p.Type == "local" || (user.Role != "admin" && p.Type != "builtin")) {
+	// 系统内部无用户视角（配额探测、用户清理等）使用独立缓存键，绝不能与管理员全盘视图共享：
+	// 否则无用户裸驱动被缓存后，管理员请求会直接拿到未套隐藏目录保护的底层驱动。
+	if user == nil {
+		return fmt.Sprintf("sys%d:%s", p.ID, fp)
+	}
+	if p.Type == "local" || (user.Role != "admin" && p.Type != "builtin") {
 		root := ""
 		if p.Type != "local" {
 			root = IsolationRootOf(p)

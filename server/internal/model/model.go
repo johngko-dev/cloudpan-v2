@@ -377,17 +377,19 @@ type UserShare struct {
 
 // FileVersion 文件版本管理：保存文件的每个历史版本，支持恢复
 type FileVersion struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	UserID    uint      `gorm:"index" json:"userId"`
-	PolicyID  uint      `gorm:"index" json:"policyId"`
-	NodeID    uint      `gorm:"index" json:"-"`       // 文件元数据节点 ID：重命名/移动后版本自动跟随
-	Path      string    `gorm:"size:512" json:"path"` // 创建版本时的路径（展示用）
-	Version   int       `json:"version"`              // 版本号，从1开始
-	Size      int64     `json:"size"`
-	BlobHash  string    `gorm:"size:64;index" json:"-"` // 历史版本内容在 BlobStore 中的 SHA-256
-	Ext       string    `json:"ext"`
-	Operator  string    `gorm:"size:64" json:"operator"` // 操作者用户名
-	CreatedAt time.Time `json:"createdAt"`
+	ID         uint      `gorm:"primaryKey" json:"id"`
+	UserID     uint      `gorm:"index" json:"userId"`
+	PolicyID   uint      `gorm:"index" json:"policyId"`
+	NodeID     uint      `gorm:"index" json:"-"`       // 文件元数据节点 ID：重命名/移动后版本自动跟随
+	Path       string    `gorm:"size:512" json:"path"` // 创建版本时的路径（展示用；云端版本存真实物理路径作为关联键）
+	Version    int       `json:"version"`              // 版本号，从1开始
+	Size       int64     `json:"size"`
+	BlobHash   string    `gorm:"size:64;index" json:"-"` // 历史版本内容在 BlobStore 中的 SHA-256
+	RemotePath string    `gorm:"size:768" json:"-"`      // 云盘版本文件的真实路径（非空表示云端版本，内容在云盘 .cloudpan_versions 中）
+	FileKey    string    `gorm:"size:32;index" json:"-"` // 云盘版本的稳定文件组标识，重命名/移动不变
+	Ext        string    `json:"ext"`
+	Operator   string    `gorm:"size:64" json:"operator"` // 操作者用户名
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 // ---- 任务队列 / 离线下载 ----

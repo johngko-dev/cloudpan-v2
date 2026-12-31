@@ -59,6 +59,7 @@ func (p *TaskPool) sweepLoop() {
 	p.reconcileQuotas()  // 启动即对账（先于各类清扫，避免与其配额扣减交叉竞争）
 	p.sweepUploads()
 	p.sweepCloudTemp()
+	p.sweepCloudVersions()
 	fscore.PruneAll()
 	p.sweepRecycle()
 	p.sweepGuestWorkspace()
@@ -82,6 +83,7 @@ func (p *TaskPool) sweepLoop() {
 			}
 		case <-tempT.C:
 			p.sweepCloudTemp()
+			p.sweepCloudVersions()
 		}
 	}
 }

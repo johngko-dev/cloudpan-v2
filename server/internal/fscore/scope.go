@@ -19,6 +19,10 @@ const defaultIsolationRoot = "/CloudPanUsers"
 // CloudTrashDirName 应用级云盘回收目录名（位于每个用户隔离目录内，对普通用户隐藏且禁止直接访问）。
 const CloudTrashDirName = ".cloudpan_trash"
 
+// CloudVersionDirName 应用级云盘版本目录名（位于隔离根下，按用户/文件Key/版本号存放 Office 在线编辑历史版本，
+// 对普通用户与管理员文件列表均隐藏，只能由版本归档/下载/恢复/清理内部逻辑访问）。
+const CloudVersionDirName = ".cloudpan_versions"
+
 // CloudUserScopeDriver 把普通用户限制在其云盘个人目录中的驱动级沙箱。
 // 虚拟 "/" = 云盘真实 "<isolationRoot>/<uid>_<username>/"；所有 Driver 方法统一走 physical 映射，
 // 上层（列表、上传、删除、跨盘、任务、压缩、预览、插件 RPC、分享等）无需各自打补丁。
@@ -72,6 +76,12 @@ func NewCloudUserScopeDriver(base Driver, p *model.Policy, u *model.User) *Cloud
 // ScopeDir 返回隔离目录（供测试/诊断，不返回给普通用户）。
 func (d *CloudUserScopeDriver) ScopeDir() string { return d.scopeDir }
 
+// BaseDriver 返回被包装的底层云盘驱动（仅供云端版本归档/清理等内部逻辑使用）。
+func (d *CloudUserScopeDriver) BaseDriver() Driver { return d.base }
+
+// RealPath 把用户虚拟路径映射为云盘真实物理路径（仅供云端版本内部逻辑使用）。
+func (d *CloudUserScopeDriver) RealPath(vp string) (string, error) { return d.physical(vp) }
+
 // strictScopePath 严格校验并规整用户传入的虚拟路径：拒绝反斜杠、NUL、..、URL 二次编码穿越。
 func strictScopePath(p string) (string, error) {
 	if p == "" {
@@ -123,9 +133,11 @@ func (d *CloudUserScopeDriver) physical(vp string) (string, error) {
 	if c == "/" {
 		return d.scopeDir, nil
 	}
-	// 禁止普通用户通过路径拼接直接访问/操作隐藏回收目录，只能走应用级回收站接口。
-	if strings.HasPrefix(c, "/"+CloudTrashDirName) {
-		return "", errors.New("禁止访问回收站保留目录")
+	// 禁止普通用户通过路径拼接直接访问/操作隐藏回收目录、版本目录，只能走应用级接口。
+	for _, seg := range strings.Split(c, "/") {
+		if seg == CloudTrashDirName || seg == CloudVersionDirName {
+			return "", errors.New("禁止访问系统保留目录")
+		}
 	}
 	return path.Join(d.scopeDir, strings.TrimPrefix(c, "/")), nil
 }
@@ -189,7 +201,7 @@ func (d *CloudUserScopeDriver) List(dir string) ([]Entry, error) {
 	}
 	out := make([]Entry, 0, len(items))
 	for _, it := range items {
-		if it.Name == CloudTrashDirName {
+		if it.Name == CloudTrashDirName || it.Name == CloudVersionDirName {
 			continue
 		}
 		out = append(out, d.userViewEntry(it))
