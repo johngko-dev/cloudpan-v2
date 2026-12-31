@@ -652,8 +652,13 @@ func (h *UploadHandler) runRemoteUpload(x ctx3, sess *model.UploadSession, p *mo
 	multiReader := io.MultiReader(readers...)
 
 	// 云盘覆盖上传前先归档旧文件到该云盘隐藏目录；服务器不保留版本副本。
+	// 云盘策略的 quotaAccountOwner 返回 nil（配额提交时再回退到上传者），这里同样回退，避免空指针。
 	quotaOwner := uploadQuotaOwner(x, sess, p, d, targetVP)
-	archivedCloud := cloudArchiveBeforeOverwrite(d, p, targetVP, quotaOwner.ID, x.user.ID, x.user.Username, "upload")
+	archiveOwnerID := x.user.ID
+	if quotaOwner != nil {
+		archiveOwnerID = quotaOwner.ID
+	}
+	archivedCloud := cloudArchiveBeforeOverwrite(d, p, targetVP, archiveOwnerID, x.user.ID, x.user.Username, "upload")
 
 	// 调用驱动上传
 	if err := d.CreateFile(targetVP, multiReader); err != nil {
