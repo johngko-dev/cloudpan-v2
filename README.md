@@ -55,6 +55,7 @@ CloudPan 是一套用 **Go + Vue 3** 编写的私有云盘与网页桌面系统�
 - 本仓库只包含核心程序与核心桌面应用：登录、存储、上传下载、分享协作、回收站、任务、用户与权限、审计、桌面宿主、应用安装器与运行沙箱等；插件源码保存在作者私有开发环境，不进入公开仓库或发布包。
 - 官方应用商店当前上架 **28 款插件**：白板、思维导图、流程图、云绘、云幕剪辑、Office 编辑器、PDF 阅读器与工具箱、代码编辑器、图库、媒体播放器、壁纸中心、浏览器、终端等，全部从 `https://yun.johngko.com/appstore/v1` 按需下载，经 Ed25519 验签后安装，可独立升级、回滚、停用和卸载。
 - 核心保持轻巧、可独立升级；无论源码版还是二进制版，应用中心共用同一个官方商店，不随核心包分发任何插件源码或插件二进制。
+- **大插件下载与反向代理超时说明**：流程图、CAD 看图等插件包约 75–80MB，核心下载超时已放宽到 10 分钟并按连接/响应头分段控制。若核心部署在 Nginx/Caddy 等反向代理后，请将 `proxy_read_timeout` / `proxy_send_timeout` 设置为不低于 `300s`；若站点接入了 Cloudflare，其 100 秒源站超时可能导致安装请求返回 524，建议管理接口或应用中心安装走直连域名或关闭该路径的代理缓存。
 
 **核心亮点**
 
@@ -502,7 +503,7 @@ pan.你的域名.com {
 }
 ```
 
-Nginx 参考：`location / { proxy_pass http://127.0.0.1:18322; proxy_set_header Host $host; client_max_body_size 0; }`（`client_max_body_size 0` 解除上传大小限制）。启用 HTTPS 后把 `CP_PUBLIC_URL` 设为 https 地址（ONLYOFFICE 集成要求两侧同协议），反代网段写入 `CP_TRUSTED_PROXIES`。
+Nginx 参考：`location / { proxy_pass http://127.0.0.1:18322; proxy_set_header Host $host; client_max_body_size 0; proxy_read_timeout 300s; proxy_send_timeout 300s; }`（`client_max_body_size 0` 解除上传大小限制；应用中心安装 75–80MB 的流程图/CAD 大插件时，反代读超时建议不低于 300 秒，避免 504/524）。启用 HTTPS 后把 `CP_PUBLIC_URL` 设为 https 地址（ONLYOFFICE 集成要求两侧同协议），反代网段写入 `CP_TRUSTED_PROXIES`。
 
 **开机自启**
 - Linux systemd：`[Service] WorkingDirectory=/opt/cloudpan/server; ExecStart=/opt/cloudpan/server/cloudpan; Restart=always`（环境项建议经 EnvironmentFile 指向 env.local）

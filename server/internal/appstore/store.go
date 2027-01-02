@@ -23,6 +23,11 @@ const (
 	MaxCatalogBytes   = 4 << 20
 	MaxPackageBytes   = 150 << 20
 	MaxResourceBytes  = 512 << 20
+
+	// 大插件包（如流程图/CAD 约 75-80MB）在慢网络下可能超过 90 秒，下载整体超时放宽到 10 分钟；
+	// 同时用 Transport 的分段超时兜底，避免连接/响应头阶段无限等待。
+	appstoreDownloadTimeout       = 10 * time.Minute
+	appstoreResponseHeaderTimeout = 60 * time.Second
 )
 
 type Service struct {
@@ -48,7 +53,16 @@ func Init(dataDir, storeURL, staticDir string) *Service {
 		panic("appstore: invalid embedded public key")
 	}
 	s := &Service{DataDir: dataDir, StoreURL: storeURL, StaticDir: staticDir, PubKey: ed25519.PublicKey(pubRaw)}
-	s.Client = &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	transport, _ := http.DefaultTransport.(*http.Transport)
+	if transport != nil {
+		transport = transport.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	transport.ResponseHeaderTimeout = appstoreResponseHeaderTimeout
+	transport.TLSHandshakeTimeout = 15 * time.Second
+	transport.IdleConnTimeout = 90 * time.Second
+	s.Client = &http.Client{Timeout: appstoreDownloadTimeout, Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
 			return fmt.Errorf("商店下载重定向次数过多")
 		}
@@ -102,9 +116,77 @@ func (s *Service) Verify(data []byte, sigB64 string) error {
 	return nil
 }
 
+// localStaticPath 把商店 URL 映射到本机静态商店目录；仅允许 StaticDir 内的普通文件。
+func (s *Service) localStaticPath(rawURL string) (string, bool) {
+	if strings.TrimSpace(s.StaticDir) == "" {
+		return "", false
+	}
+	base, err := s.baseOrigin()
+	if err != nil {
+		return "", false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", false
+	}
+	basePath := strings.TrimRight(base.Path, "/")
+	if !strings.HasPrefix(u.Path, basePath+"/") {
+		return "", false
+	}
+	rel := strings.TrimPrefix(u.Path, basePath+"/")
+	if rel == "" || strings.ContainsRune(rel, 0) {
+		return "", false
+	}
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	if clean == "." || clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
+		return "", false
+	}
+	root := filepath.Clean(s.StaticDir)
+	full := filepath.Join(root, clean)
+	relCheck, err := filepath.Rel(root, full)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(os.PathSeparator)) {
+		return "", false
+	}
+	return full, true
+}
+
+func readLocalStaticFile(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if st.IsDir() {
+		return nil, os.ErrNotExist
+	}
+	if st.Size() > max {
+		return nil, fmt.Errorf("商店响应超过大小限制")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("商店响应超过大小限制")
+	}
+	return data, nil
+}
+
 func (s *Service) getBytes(ctx context.Context, rawURL string, max int64) ([]byte, error) {
 	if err := s.validateStoreURL(rawURL, strings.Contains(rawURL, "/packages/")); err != nil {
 		return nil, err
+	}
+	// 母程序或自建镜像配置了本地商店目录时，优先直接读取本地文件，避免绕公网/反代下载大包。
+	if localPath, ok := s.localStaticPath(rawURL); ok {
+		if data, err := readLocalStaticFile(localPath, max); err == nil {
+			return data, nil
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("读取本地应用商店文件失败: %w", err)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
