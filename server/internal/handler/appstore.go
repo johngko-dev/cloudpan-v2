@@ -19,6 +19,7 @@ import (
 	"cloudpan/internal/dto"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
+	"cloudpan/internal/sitelicense"
 )
 
 func appStoreAvailable(c *gin.Context) bool {
@@ -340,6 +341,22 @@ func (h *AdminHandler) AppStoreCatalog(c *gin.Context) {
 			row["installedVersions"] = it.Versions
 			row["updateAvailable"] = appstore.CompareSemver(e.Version, it.Version) > 0
 		}
+		// 商业插件附带本站授权状态（未安装也展示，便于先激活后安装）
+		if e.PriceCents > 0 {
+			lic := sitelicense.Get(e.ID)
+			info := gin.H{"status": "unlicensed", "required": true}
+			if lic != nil {
+				st := sitelicense.EffectiveStatus(*lic, time.Now())
+				info["status"] = st
+				info["domain"] = lic.Domain
+				info["ip"] = lic.IP
+				info["exp"] = lic.Exp
+				info["graceUntil"] = lic.GraceUntil
+				info["lastVerifiedAt"] = lic.LastVerifiedAt
+				info["lastError"] = lic.LastError
+			}
+			row["license"] = info
+		}
 		out = append(out, row)
 	}
 	dto.OK(c, gin.H{"url": appstore.Default.StoreURL, "fromCache": fromCache, "generatedAt": cat.GeneratedAt, "apps": out})
@@ -404,6 +421,13 @@ func (h *AdminHandler) AppStoreToggle(c *gin.Context) {
 	if err := c.ShouldBindJSON(&in); err != nil || in.ID == "" {
 		dto.Fail(c, 400, "参数错误")
 		return
+	}
+	// 商业插件启用门禁：无有效授权不允许启用。
+	if in.Enabled {
+		if v, err := appstore.Default.GetInstalled(in.ID); err == nil && v.PriceCents > 0 && !sitelicense.PluginLicenseOK(in.ID) {
+			dto.Fail(c, 403, "该插件需要有效授权，请先在应用中心激活授权码")
+			return
+		}
 	}
 	if err := appstore.Default.SetEnabled(in.ID, in.Enabled); err != nil {
 		dto.Fail(c, 404, "应用未安装")

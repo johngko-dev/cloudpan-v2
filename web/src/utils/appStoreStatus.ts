@@ -38,10 +38,10 @@ export function isMobileOnly(devices?: string[] | null): boolean {
   return supportsMobile(devices) && !supportsDesktop(devices)
 }
 
-/** 已安装但处于停用、待配置或启动失败状态，需要管理员处理。 */
+/** 已安装但处于停用、待配置、需授权或启动失败状态，需要管理员处理。 */
 export function needsAttention(row: StoreCatalogRow): boolean {
   if (!row.installed) return false
-  return !row.enabled || row.status === 'disabled' || row.status === 'needs_config' || row.status === 'error'
+  return !row.enabled || row.status === 'disabled' || row.status === 'needs_config' || row.status === 'error' || row.status === 'needs_license'
 }
 
 export function deriveCatalogStats(rows: StoreCatalogRow[]): AppStoreStats {

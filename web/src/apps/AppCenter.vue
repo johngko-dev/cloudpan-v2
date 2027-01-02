@@ -56,6 +56,8 @@
                 <span class="ac-ver">v{{ r.entry.version }}</span>
                 <span v-if="isMobileOnly(r.entry.devices)" class="ac-badge mobile" title="仅支持手机竖屏，桌面端不显示入口">仅手机端</span>
                 <span v-if="r.entry.privileged" class="ac-badge priv">特权</span>
+                <span v-if="(r.entry.priceCents || 0) > 0" class="ac-badge price" title="商业插件：需激活授权后使用">商业版 ¥{{ yuan(r.entry.priceCents) }}</span>
+                <span v-if="licenseBadgeText(r)" class="ac-badge" :class="licenseBadgeClass(r)">{{ licenseBadgeText(r) }}</span>
               </div>
               <div class="ac-id">{{ r.entry.id }} · {{ r.entry.hostApi }}</div>
             </div>
@@ -73,8 +75,12 @@
             <button v-if="!r.installed" class="btn primary" :disabled="busyId === r.entry.id" @click="doInstall(r)">
               {{ busyId === r.entry.id ? '安装中…' : '安装' }}
             </button>
-            <template v-else>
+            <button v-if="(r.entry.priceCents || 0) > 0 && !r.installed" class="btn" @click="buyLicense(r)">购买授权 ¥{{ yuan(r.entry.priceCents) }}</button>
+            <template v-if="r.installed">
               <button v-if="r.updateAvailable" class="btn primary" :disabled="busyId === r.entry.id" @click="doInstall(r)">更新到 v{{ r.entry.version }}</button>
+              <button v-if="(r.entry.priceCents || 0) > 0" class="btn" :class="{ primary: r.status === 'needs_license' }" :disabled="busyId === r.entry.id" @click="openLicense(r)">
+                {{ r.license && (r.license.status === 'valid' || r.license.status === 'grace') ? '授权管理' : '激活授权码' }}
+              </button>
               <button v-if="r.entry.configSchema || r.status === 'needs_config' || r.status === 'error'" class="btn" :class="{ primary: r.status === 'needs_config' || r.status === 'error' }" :disabled="busyId === r.entry.id" @click="openConfig(r)">配置</button>
               <button v-if="r.installedVersions.length > 1" class="btn" :disabled="busyId === r.entry.id" @click="doRollback(r)" title="切回上一已安装版本">回滚</button>
               <button class="btn" :disabled="busyId === r.entry.id" @click="doToggle(r)">{{ r.enabled ? '停用' : '启用' }}</button>
@@ -156,6 +162,46 @@
         </div>
       </div>
     </div>
+
+    <!-- 商业插件授权对话框：每个插件独立填写授权码并联网激活 -->
+    <div v-if="licApp" class="ac-drawer-mask" @click.self="closeLicense">
+      <div class="ac-drawer">
+        <div class="ac-drawer-head">
+          <div>
+            <div class="ac-drawer-title">授权「{{ licApp.entry.name }}」</div>
+            <div class="ac-drawer-sub">
+              商业插件需激活授权码后使用。激活为联网动作（本机访问官方授权服务器一次），激活后局域网离线环境可长期使用；离线宽限 {{ graceDays }} 天。
+            </div>
+          </div>
+          <button class="btn" @click="closeLicense">关闭</button>
+        </div>
+        <div class="ac-drawer-body">
+          <div v-if="licApp.license && licApp.license.status !== 'unlicensed'" class="ac-license-cur">
+            <div>当前状态：<b :class="'lic-' + licApp.license.status">{{ licenseStateText(licApp.license.status) }}</b></div>
+            <div v-if="licApp.license.domain">绑定域名：{{ licApp.license.domain }}</div>
+            <div v-if="licApp.license.ip">绑定 IP：{{ licApp.license.ip }}</div>
+            <div v-if="licApp.license.exp">到期：{{ fmtUnix(licApp.license.exp) }}{{ licApp.license.graceUntil ? `（宽限至 ${fmtUnix(licApp.license.graceUntil)}）` : '' }}</div>
+            <div v-if="licApp.license.lastError" class="ac-license-err">最近错误：{{ licApp.license.lastError }}</div>
+            <button class="btn ac-danger" :disabled="licBusy" @click="doDeactivate">清除本地授权</button>
+          </div>
+          <div v-else class="ac-note">尚未激活。请在官方商店购买后，将授权码填入下方并激活。</div>
+          <div class="ac-field">
+            <label class="ac-field-label">授权码 <span class="ac-req">*</span></label>
+            <input class="input" v-model.trim="licCode" placeholder="CPL-XXXX-XXXX-XXXX-XXXX" autocomplete="off" />
+          </div>
+          <div class="ac-field">
+            <label class="ac-field-label">站点域名 <span class="ac-req">*</span></label>
+            <input class="input" v-model.trim="licDomain" placeholder="授权绑定的站点域名（默认当前站点）" autocomplete="off" />
+            <div class="ac-field-help">授权码购买时绑定的域名必须与之一致；留空默认使用当前站点域名。</div>
+          </div>
+          <div v-if="licMsg" class="ac-config-msg" :class="{ err: licMsgErr }">{{ licMsg }}</div>
+          <div class="ac-drawer-actions">
+            <button class="btn" @click="buyLicense(licApp)" title="前往官方购买页">购买授权</button>
+            <button class="btn primary" :disabled="licBusy" @click="doActivate">{{ licBusy ? '激活中…' : '联网激活' }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
 </template>
 
 <script setup lang="ts">
@@ -164,7 +210,7 @@ import { useSession } from '../stores/session'
 import { useAppState } from '../stores/appstate'
 import { syncPackages } from '../stores/apps'
 import { useToast, useUiDialog } from '../stores/dialog'
-import { appStoreApi, appsApi, adminApi, type SysApp, type StoreCatalogRow, type StoreCatalogEntry, type ConfigField, type PluginConfigView } from '../api/modules'
+import { appStoreApi, appsApi, adminApi, siteLicenseApi, type SysApp, type StoreCatalogRow, type StoreCatalogEntry, type ConfigField, type PluginConfigView } from '../api/modules'
 import AppIcon from '../components/AppIcon.vue'
 import { deriveCatalogStats, filterCatalogRows, isMobileOnly, type AppStoreFilter } from '../utils/appStoreStatus'
 
@@ -236,6 +282,7 @@ const filteredFeatures = computed(() => features.value.filter(a =>
 function statusText(r: StoreCatalogRow) {
   if (!r.installed) return '未安装'
   if (!r.enabled || r.status === 'disabled') return '已停用'
+  if (r.status === 'needs_license') return '需授权'
   if (r.status === 'needs_config') return '待配置'
   if (r.status === 'error') return '启动失败'
   if (r.updateAvailable) return '可更新'
@@ -245,9 +292,101 @@ function statusText(r: StoreCatalogRow) {
 function statusClass(r: StoreCatalogRow) {
   if (!r.installed) return ''
   if (!r.enabled || r.status === 'disabled') return 'off'
-  if (r.status === 'needs_config' || r.status === 'error') return 'warn'
+  if (r.status === 'needs_config' || r.status === 'error' || r.status === 'needs_license') return 'warn'
   if (r.updateAvailable) return 'update'
   return 'on'
+}
+
+// ---- 商业插件授权（每个插件独立激活） ----
+const graceDays = 7
+const isOfficial = computed(() => (session.site as any)?.edition === 'official')
+const licApp = ref<StoreCatalogRow | null>(null)
+const licCode = ref('')
+const licDomain = ref('')
+const licBusy = ref(false)
+const licMsg = ref('')
+const licMsgErr = ref(false)
+
+function yuan(cents?: number) { return ((cents || 0) / 100).toFixed(2) }
+function fmtUnix(ts?: number) { return ts ? new Date(ts * 1000).toLocaleDateString('zh-CN') : '—' }
+function licenseStateText(st: string) {
+  if (st === 'valid') return '已授权'
+  if (st === 'grace') return '宽限期'
+  if (st === 'expired') return '已过期'
+  if (st === 'invalid') return '授权无效'
+  return '未授权'
+}
+function licenseBadgeText(r: StoreCatalogRow): string {
+  if ((r.entry.priceCents || 0) <= 0) return ''
+  const lic = r.license
+  if (!lic || lic.status === 'unlicensed') return '需授权'
+  if (lic.status === 'valid') return '已授权'
+  if (lic.status === 'grace') {
+    const left = Math.max(0, Math.ceil(((lic.graceUntil || 0) - Date.now() / 1000) / 86400))
+    return `宽限 ${left} 天`
+  }
+  if (lic.status === 'expired') return '已过期'
+  return '授权无效'
+}
+function licenseBadgeClass(r: StoreCatalogRow): string {
+  const st = r.license?.status || 'unlicensed'
+  if (st === 'valid') return 'lic-ok'
+  if (st === 'grace') return 'lic-warn'
+  return 'lic-bad'
+}
+function buyLicense(r: StoreCatalogRow) {
+  const q = 'plugin=' + encodeURIComponent(r.entry.id)
+  if (isOfficial.value) {
+    window.location.hash = '/buy?' + q
+  } else {
+    window.open('https://yun.johngko.com/#/buy?' + q, '_blank', 'noopener')
+  }
+}
+function openLicense(r: StoreCatalogRow) {
+  licApp.value = r
+  licCode.value = ''
+  licMsg.value = ''
+  licMsgErr.value = false
+  const h = window.location.hostname
+  licDomain.value = (!h || h === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(h)) ? '' : h
+}
+function closeLicense() {
+  if (licBusy.value) return
+  licApp.value = null
+}
+async function doActivate() {
+  if (!licApp.value || licBusy.value) return
+  if (!licCode.value) { licMsg.value = '请填写授权码'; licMsgErr.value = true; return }
+  licBusy.value = true; licMsg.value = ''; licMsgErr.value = false
+  try {
+    const res = await siteLicenseApi.activate(licApp.value.entry.id, licCode.value, licDomain.value || undefined)
+    licMsg.value = `激活成功：${licenseStateText(res.status)}${res.domain ? '，绑定域名 ' + res.domain : ''}`
+    licCode.value = ''
+    toast.show(`「${licApp.value.entry.name}」授权激活成功`, 'success')
+    await afterChange()
+    const fresh = rows.value.find(x => x.entry.id === licApp.value?.entry.id)
+    if (fresh) licApp.value = fresh
+  } catch (e: any) {
+    licMsgErr.value = true
+    licMsg.value = e?.message || '激活失败'
+  } finally { licBusy.value = false }
+}
+async function doDeactivate() {
+  if (!licApp.value || licBusy.value) return
+  const ok = await uiDialog.confirm('清除本地授权', `确定清除「${licApp.value.entry.name}」的本地授权记录吗？清除后该插件将停用，需重新联网激活。`, { okText: '清除', danger: true })
+  if (!ok) return
+  licBusy.value = true
+  try {
+    await siteLicenseApi.deactivate(licApp.value.entry.id)
+    toast.show('本地授权已清除', 'info')
+    await afterChange()
+    const fresh = rows.value.find(x => x.entry.id === licApp.value?.entry.id)
+    licApp.value = fresh || null
+    if (!fresh) licApp.value = null
+  } catch (e: any) {
+    licMsgErr.value = true
+    licMsg.value = e?.message || '清除失败'
+  } finally { licBusy.value = false }
 }
 function formatSize(n: number) {
   if (!n) return '—'
@@ -511,4 +650,14 @@ onMounted(async () => {
 .ac-switch.on { background: #2563eb; }
 .ac-switch .knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
 .ac-switch.on .knob { transform: translateX(16px); }
+/* 商业插件授权 */
+.ac-badge.price { background: #fee2e2; color: #b91c1c; }
+.ac-badge.lic-ok { background: #dcfce7; color: #166534; }
+.ac-badge.lic-warn { background: #fef3c7; color: #92400e; }
+.ac-badge.lic-bad { background: #fee2e2; color: #b91c1c; }
+.ac-license-cur { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; }
+.ac-license-cur b.lic-valid { color: #166534; }
+.ac-license-cur b.lic-grace { color: #92400e; }
+.ac-license-cur b.lic-expired, .ac-license-cur b.lic-invalid { color: #b91c1c; }
+.ac-license-err { color: #b91c1c; font-size: 11px; }
 </style>

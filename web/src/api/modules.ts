@@ -436,8 +436,22 @@ export interface PackageManifest {
 export interface InstalledPackage { appId: string; version: string; enabled: boolean; manifest: PackageManifest; privileged: boolean; allowed: boolean }
 export interface StoreCatalogEntry extends PackageManifest {
   packageUrl: string; size: number; sha256: string; signature: string; publishedAt?: string
+  /** 商业插件售价（分）；0/缺省 = 免费 */
+  priceCents?: number
 }
-export interface StoreCatalogRow { entry: StoreCatalogEntry; installed: boolean; installedVersion: string; enabled: boolean; status?: string; statusMessage?: string; updateAvailable: boolean; installedVersions: string[] }
+/** 本站商业插件授权状态（仅 priceCents>0 的条目下发） */
+export interface SiteLicenseInfo {
+  status: 'unlicensed' | 'valid' | 'grace' | 'expired' | 'invalid' | string
+  required?: boolean; domain?: string; ip?: string; exp?: number; graceUntil?: number
+  lastVerifiedAt?: number; lastError?: string
+}
+export interface StoreCatalogRow { entry: StoreCatalogEntry; installed: boolean; installedVersion: string; enabled: boolean; status?: string; statusMessage?: string; updateAvailable: boolean; installedVersions: string[]; license?: SiteLicenseInfo }
+/** 站点插件授权客户端接口（管理端；每个商业插件独立激活） */
+export const siteLicenseApi = {
+  status: () => get<{ server: string; licenses: { pluginId: string; codeMasked: string; domain?: string; ip?: string; status: string; exp: number; graceUntil: number; lastVerifiedAt?: number; lastError?: string; activatedAt?: number }[] }>('/admin/site-license/status'),
+  activate: (pluginId: string, code: string, domain?: string) => post<{ pluginId: string; status: string; domain?: string; ip?: string; exp: number; graceUntil: number; codeMasked: string }>('/admin/site-license/activate', { pluginId, code, domain }),
+  deactivate: (pluginId: string) => post<{ pluginId: string; deactivated: boolean }>('/admin/site-license/deactivate', { pluginId })
+}
 export interface PluginConfigView { appId: string; status: string; lastError?: string; schema: ConfigSchema | null; values: Record<string, any>; hasSaved: boolean; schemaVersion: number; lastTestAt?: string }
 export interface StoreCatalogResult { url: string; fromCache: boolean; generatedAt: string; apps: StoreCatalogRow[]; canInstall?: boolean }
 export const appStoreApi = {

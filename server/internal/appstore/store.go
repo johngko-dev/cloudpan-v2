@@ -245,6 +245,9 @@ func (s *Service) verifyCatalog(raw, sig []byte, sigText string) (Catalog, error
 		if len(e.SHA256) != 64 || strings.TrimSpace(e.Signature) == "" {
 			return cat, fmt.Errorf("应用 %s 缺少完整性信息", e.ID)
 		}
+		if e.PriceCents < 0 {
+			return cat, fmt.Errorf("应用 %s 价格声明非法", e.ID)
+		}
 		for plat, pkg := range e.Platforms {
 			if plat == "" || strings.ContainsAny(plat, " /\\") {
 				return cat, fmt.Errorf("应用 %s 平台标识非法", e.ID)

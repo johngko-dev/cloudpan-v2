@@ -6,7 +6,9 @@ const w = (globalThis as any).window
 if (typeof w.matchMedia !== 'function') {
   w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
 }
-if (!('localStorage' in globalThis)) {
+// Node 22+ 的 globalThis 可能"存在" localStorage 键但值为 undefined（未提供 --localstorage-file），
+// 守卫必须检查可用性而不是键存在性，否则 session store 初始化即崩溃。
+if (typeof (globalThis as any).localStorage?.getItem !== 'function') {
   const m = new Map<string, string>()
   ;(globalThis as any).localStorage = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, String(v)), removeItem: (k: string) => m.delete(k), clear: () => m.clear() }
 }

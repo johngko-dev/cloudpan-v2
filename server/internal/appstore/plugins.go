@@ -26,11 +26,14 @@ import (
 	"gorm.io/gorm"
 
 	"cloudpan/internal/model"
+	"cloudpan/internal/sitelicense"
 )
 
 const (
 	PluginNotInstalled = "not_installed"
 	PluginNeedsConfig  = "needs_config"
+	// PluginNeedsLicense 商业插件未激活有效授权（应用中心激活后自动恢复）。
+	PluginNeedsLicense = "needs_license"
 	PluginError        = "error"
 	PluginReady        = "ready"
 	PluginDisabled     = "disabled"
@@ -298,6 +301,10 @@ func (s *Service) EnsurePluginProc(id string) (*pluginProc, *InstalledView, erro
 	if !v.Enabled {
 		return nil, v, fmt.Errorf("应用已停用")
 	}
+	// 商业插件授权门禁（与 PluginStatus 同判据，防止绕过状态检查直接拉起进程）。
+	if v.PriceCents > 0 && !sitelicense.PluginLicenseOK(id) {
+		return nil, v, fmt.Errorf("该插件需要有效授权，请在应用中心激活授权码")
+	}
 	p, err := s.startPluginProc(id, v.Version)
 	if err != nil {
 		return nil, v, err
@@ -367,6 +374,10 @@ func (s *Service) PluginStatus(id string) (status string, errMsg string) {
 	}
 	if !v.Enabled {
 		return PluginDisabled, ""
+	}
+	// 商业插件授权门禁：未激活有效授权时不启动进程、不对外服务。
+	if v.PriceCents > 0 && !sitelicense.PluginLicenseOK(id) {
+		return PluginNeedsLicense, "该插件需要有效授权，请在应用中心激活授权码"
 	}
 	cs := s.schemaFor(v)
 	row := s.loadConfigRow(id)

@@ -76,6 +76,12 @@ env.local
 /private/
 /cloudpan-appstore/
 
+# 母程序专属代码（源码在 private/mother/，仅 --mother 构建时注入 staging；本目录为注入副本，绝不进 GitHub）
+/server/internal/motherlicense/
+
+# GitHub 发布凭据文件（令牌与代理，绝不进 Git；推送后即用即清）
+/docs/github-key.txt
+
 # 官方下载中心 / 作者私有运维备份脚本（仅母服务器 private 目录，绝不进入公开仓库）
 /web/public/downloads/
 /ops/

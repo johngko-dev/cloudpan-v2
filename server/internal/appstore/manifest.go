@@ -74,8 +74,8 @@ type Manifest struct {
 	// MobileEntry 可选移动端入口（相对插件包根目录）；缺省时移动端使用 entry。
 	MobileEntry string `json:"mobileEntry,omitempty"`
 	// MobilePortrait 表示该应用已完成手机竖屏适配验收，允许进入手机应用中心（必须与 devices 含 mobile、mobileEntry 同时声明）。
-	MobilePortrait bool `json:"mobilePortrait,omitempty"`
-	ConfigSchema *ConfigSchema `json:"configSchema,omitempty"`
+	MobilePortrait bool          `json:"mobilePortrait,omitempty"`
+	ConfigSchema   *ConfigSchema `json:"configSchema,omitempty"`
 	// Resource 可选插件资源包（大型前端/素材与启动器二进制分离分发）。
 	ResourceURL       string `json:"resourceUrl,omitempty"`
 	ResourceSize      int64  `json:"resourceSize,omitempty"`
@@ -126,6 +126,8 @@ type CatalogEntry struct {
 	ResourceSHA256    string                     `json:"resourceSha256,omitempty"`
 	ResourceSignature string                     `json:"resourceSignature,omitempty"`
 	PublishedAt       string                     `json:"publishedAt,omitempty"`
+	// PriceCents 商业插件售价（分）；0/缺省 = 免费。>0 的插件启动需要有效站点授权。
+	PriceCents int64 `json:"priceCents,omitempty"`
 }
 
 type Catalog struct {

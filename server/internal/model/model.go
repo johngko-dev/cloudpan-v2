@@ -630,7 +630,7 @@ func InitDB(dataDir string) {
 	if err := DB.AutoMigrate(&User{}, &UserGroup{}, &Policy{}, &FsNode{}, &BlobObject{}, &BlobRef{}, &UploadSession{}, &Share{}, &RecycleItem{}, &UserStar{}, &UserShare{}, &FileVersion{}, &Task{}, &UpdateLog{}, &Notification{}, &UserSetting{}, &SiteSetting{}, &AuditLog{}, &SystemApp{},
 		&FileTag{}, &FileTagging{}, &RecentOpen{}, &ApiToken{}, &FileText{},
 		&Webhook{}, &WebhookDelivery{}, &PhotoExif{}, &PushSub{}, &RefreshToken{},
-		&AppRelease{}, &AppInstallation{}, &AppSession{}, &PluginConfig{}, &GroupPolicyAccess{}, &GroupAppAccess{}, &UserAppException{}, &PolicyUsage{}, &EmailCode{}); err != nil {
+		&AppRelease{}, &AppInstallation{}, &AppSession{}, &PluginConfig{}, &GroupPolicyAccess{}, &GroupAppAccess{}, &UserAppException{}, &PolicyUsage{}, &EmailCode{}, &SiteLicense{}); err != nil {
 		log.Fatalf("建表失败: %v", err)
 	}
 	if groupPolicyQuotaNew {

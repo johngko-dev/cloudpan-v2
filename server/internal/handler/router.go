@@ -5,6 +5,7 @@ import (
 
 	"cloudpan/internal/config"
 	"cloudpan/internal/middleware"
+	"cloudpan/internal/motherext"
 )
 
 // Setup 装配全部路由
@@ -452,9 +453,20 @@ func Setup(r *gin.Engine, cfg *config.Config, site *SiteHandler) {
 		ag.GET("/extensions/:id/config", ad.AdminPluginConfigGet)
 		ag.PUT("/extensions/:id/config", ad.AdminPluginConfigPut)
 		ag.POST("/extensions/:id/test", ad.AdminPluginConfigTest)
+
+		// 商业插件站点授权（开源版核心客户端：联网激活/状态/清除，每插件独立）
+		slh := &SiteLicenseHandler{}
+		ag.GET("/site-license/status", slh.Status)
+		ag.POST("/site-license/activate", slh.Activate)
+		ag.POST("/site-license/deactivate", slh.Deactivate)
 	}
 	// 应用商店静态目录（/appstore/v1/*）只由官方母程序托管；GitHub 公开免费版仅作为客户端读取远程商店
 	if cfg != nil && cfg.IsOfficial() {
 		RegisterStoreStatic(r)
+	}
+	// 母程序专属扩展注入点：开源构建保持为空（无授权签发/收款能力），
+	// 母构建（build.sh --mother）由 private/mother/ 注入真实实现。
+	if motherext.Register != nil && cfg != nil {
+		motherext.Register(&motherext.Deps{Engine: r, Config: cfg, Site: site, DataDir: cfg.DataDir})
 	}
 }

@@ -25,7 +25,7 @@ echo "[release-core] repo: $ROOT ($(git rev-parse --short HEAD 2>/dev/null || ec
 bash scripts/check-public-repo.sh || fail "public repository hygiene gate failed"
 
 # 1) 禁止路径（已跟踪 + 待提交/未跟踪未忽略）
-FORBIDDEN_RE='(^|/)(private|extensions|cloudpan-extensions|cloudpan-release|cloudpan-appstore|backups?|备份|ops)(/|$)|^plugins/|^web/public/downloads/|\.cpapp$|\.(key|pem|p12|pfx)$|(^|/)(env\.local|pluginconfig\.key|secret\.key|official-ed25519\.key)$|(^|/)server/data/|^storage/|(^|/)data/.*\.(db|sqlite3?)$'
+FORBIDDEN_RE='(^|/)(private|extensions|cloudpan-extensions|cloudpan-release|cloudpan-appstore|backups?|备份|ops|motherlicense)(/|$)|^plugins/|^web/public/downloads/|\.cpapp$|\.(key|pem|p12|pfx)$|(^|/)(env\.local|pluginconfig\.key|secret\.key|official-ed25519\.key|site-license-ed25519\.key)$|(^|/)server/data/|^storage/|(^|/)data/.*\.(db|sqlite3?)$'
 TRACKED_FORBIDDEN="$(git ls-files | grep -E "$FORBIDDEN_RE" || true)"
 UNTRACKED_FORBIDDEN="$(git status --porcelain --untracked-files=all | awk '{print $2}' | grep -E "$FORBIDDEN_RE" || true)"
 [ -z "$TRACKED_FORBIDDEN" ] || fail "tracked forbidden paths:\n$TRACKED_FORBIDDEN"

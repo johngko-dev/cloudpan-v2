@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm"
 
 	"cloudpan/internal/model"
+	"cloudpan/internal/sitelicense"
 )
 
 const (
@@ -39,6 +40,8 @@ type InstalledView struct {
 	Release    model.AppRelease `json:"release"`
 	Versions   []string         `json:"versions"`
 	Privileged bool             `json:"privileged"`
+	// PriceCents 安装时商店声明的售价（分）；>0 表示商业插件，启动需有效授权。
+	PriceCents int64 `json:"priceCents"`
 }
 
 func (s *Service) appRoot() string { return filepath.Join(s.DataDir, "apps") }
@@ -204,19 +207,24 @@ func (s *Service) installVerifiedBytes(data, resData []byte, e CatalogEntry, pkg
 		var inst model.AppInstallation
 		err = tx.Where("app_id = ?", e.ID).First(&inst).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			inst = model.AppInstallation{AppID: e.ID, Version: e.Version, Enabled: true, InstalledBy: userID, InstalledAt: now, UpdatedAt: now}
+			inst = model.AppInstallation{AppID: e.ID, Version: e.Version, Enabled: true, PriceCents: e.PriceCents, InstalledBy: userID, InstalledAt: now, UpdatedAt: now}
 			return tx.Create(&inst).Error
 		}
 		if err != nil {
 			return err
 		}
-		return tx.Model(&inst).Updates(map[string]interface{}{"version": e.Version, "enabled": true, "updated_at": now}).Error
+		return tx.Model(&inst).Updates(map[string]interface{}{"version": e.Version, "enabled": true, "price_cents": e.PriceCents, "updated_at": now}).Error
 	})
 	if err != nil {
 		_ = os.RemoveAll(finalDir)
 		return nil, err
 	}
 	s.StopPlugin(e.ID)
+	// 商业插件未激活授权时安装照常完成（下载不设限），但不启动进程：
+	// 状态保持 needs_license，站长在应用中心激活后自动放行。
+	if e.PriceCents > 0 && !sitelicense.PluginLicenseOK(e.ID) {
+		return s.GetInstalled(e.ID)
+	}
 	if _, err := s.startPluginProc(e.ID, e.Version); err != nil {
 		return nil, fmt.Errorf("插件已安装但启动失败: %w", err)
 	}
@@ -327,7 +335,7 @@ func (s *Service) GetInstalled(id string) (*InstalledView, error) {
 	}
 	var vers []string
 	model.DB.Model(&model.AppRelease{}).Where("app_id = ?", id).Order("created_at DESC").Pluck("version", &vers)
-	return &InstalledView{AppID: id, Version: inst.Version, Enabled: inst.Enabled, Manifest: m, Release: rel, Versions: vers, Privileged: rel.Privileged}, nil
+	return &InstalledView{AppID: id, Version: inst.Version, Enabled: inst.Enabled, Manifest: m, Release: rel, Versions: vers, Privileged: rel.Privileged, PriceCents: inst.PriceCents}, nil
 }
 
 func (s *Service) ListInstalled(onlyEnabled bool) ([]InstalledView, error) {

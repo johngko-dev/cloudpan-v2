@@ -22,6 +22,9 @@ type Config struct {
 	AppStoreDir string // 本机托管商店静态目录（仅官方母程序使用）
 	// DownloadsDir 官方母程序的下载中心私有目录（/downloads/ 静态文件，不进公开仓库）
 	DownloadsDir string
+	// LicenseServerURL 插件授权服务器根地址（官方母程序站点）：商业插件激活/续验的
+	// POST {LicenseServerURL}/api/license/verify 端点所在；CP_LICENSE_SERVER 可覆盖。
+	LicenseServerURL string
 	// Edition 发布形态：community（GitHub 公开免费版，默认，提供系统更新）
 	// / official（作者母程序 yun.johngko.com，不提供系统更新与商店静态托管等公开版专属功能）
 	Edition string
@@ -64,6 +67,12 @@ func Load() *Config {
 	c.AppStoreURL = strings.TrimRight(c.AppStoreURL, "/")
 	c.AppStoreDir = os.Getenv("CP_APPSTORE_DIR")
 	c.DownloadsDir = strings.TrimSpace(os.Getenv("CP_DOWNLOADS_DIR"))
+	// 插件授权服务器（母程序官方站点根地址）：商业插件联网激活/续验用，默认官方母程序。
+	c.LicenseServerURL = strings.TrimSpace(os.Getenv("CP_LICENSE_SERVER"))
+	if c.LicenseServerURL == "" {
+		c.LicenseServerURL = "https://yun.johngko.com"
+	}
+	c.LicenseServerURL = strings.TrimRight(c.LicenseServerURL, "/")
 
 	keyPath := filepath.Join(c.DataDir, "secret.key")
 	if b, err := os.ReadFile(keyPath); err == nil && len(b) >= 32 {

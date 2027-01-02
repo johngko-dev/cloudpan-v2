@@ -19,9 +19,11 @@ type AppRelease struct {
 
 // AppInstallation 实例级应用安装状态；全局只保留一个活动版本。
 type AppInstallation struct {
-	AppID       string    `gorm:"primaryKey;size:64" json:"appId"`
-	Version     string    `gorm:"size:32" json:"version"`
-	Enabled     bool      `gorm:"default:true" json:"enabled"`
+	AppID   string `gorm:"primaryKey;size:64" json:"appId"`
+	Version string `gorm:"size:32" json:"version"`
+	Enabled bool   `gorm:"default:true" json:"enabled"`
+	// PriceCents 安装时商店目录声明的售价（分）；>0 表示商业插件，启动需有效授权。
+	PriceCents  int64     `gorm:"default:0" json:"priceCents"`
 	InstalledBy uint      `json:"installedBy"`
 	InstalledAt time.Time `json:"installedAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
@@ -37,7 +39,6 @@ type AppSession struct {
 	ExpiresAt   time.Time `gorm:"index" json:"expiresAt"`
 	CreatedAt   time.Time `json:"createdAt"`
 }
-
 
 // PluginConfig 单文件二进制插件的实例级配置；Values 为 JSON（secret 字段 AES-GCM 加密）。
 type PluginConfig struct {

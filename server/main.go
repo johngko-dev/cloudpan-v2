@@ -22,6 +22,8 @@ import (
 	"cloudpan/internal/handler"
 	"cloudpan/internal/middleware"
 	"cloudpan/internal/model"
+	"cloudpan/internal/motherext"
+	"cloudpan/internal/sitelicense"
 	"cloudpan/internal/updater"
 	"cloudpan/internal/web"
 )
@@ -114,11 +116,16 @@ func main() {
 	cfg := config.Load()
 	appstore.Init(cfg.DataDir, cfg.AppStoreURL, cfg.AppStoreDir)
 	model.InitDB(cfg.DataDir)
-	updater.SyncLogFromState(cfg.DataDir)         // 补记上次在线更新的终态（服务重启后状态仍持久化）
-	appstore.Default.MigrateLegacyPluginConfigs() // 幂等迁移旧 Office 站点设置到插件配置
-	appstore.Default.MigratePremiereToYunmu()     // 幂等迁移旧 Premiere 自动保存等到 yunmu 命名空间（保留旧键备份）
-	appstore.Default.CleanupStalePluginProcs()    // 启动时回收上次留存的插件子进程
-	model.LoadAppCache()                          // 应用中心：功能开关内存缓存
+	// 母程序专属数据表（授权签发/订单等）：仅母构建注入实现，开源构建为空操作。
+	if motherext.Migrate != nil {
+		motherext.Migrate()
+	}
+	sitelicense.Init(cfg.LicenseServerURL, cfg.Secret) // 商业插件授权客户端（激活/验签/续验）
+	updater.SyncLogFromState(cfg.DataDir)              // 补记上次在线更新的终态（服务重启后状态仍持久化）
+	appstore.Default.MigrateLegacyPluginConfigs()      // 幂等迁移旧 Office 站点设置到插件配置
+	appstore.Default.MigratePremiereToYunmu()          // 幂等迁移旧 Premiere 自动保存等到 yunmu 命名空间（保留旧键备份）
+	appstore.Default.CleanupStalePluginProcs()         // 启动时回收上次留存的插件子进程
+	model.LoadAppCache()                               // 应用中心：功能开关内存缓存
 	// IP 定位离线库（天气卡「自动」模式数据源）：加载失败不崩站，定位降级 unknown、前端回落手动选城市
 	if err := geo.Init(); err != nil {
 		log.Printf("[CloudPan] geo 定位数据加载失败（天气自动定位将降级为手动选城市）: %v", err)
@@ -157,6 +164,10 @@ func main() {
 	handler.Setup(r, cfg, site)
 	handler.RegisterDav(r, site.Fs)
 	handler.RegisterS3(r, site)
+	sitelicense.Default.StartReverifyLoop() // 商业插件授权每日静默续验（吊销检测/到期刷新）
+	if motherext.Start != nil {
+		motherext.Start() // 母程序专属后台任务（如订单对账）
+	}
 	// 官方下载中心（Windows 本机增强组件/移动客户端/核心包）只由官方母程序从私有目录托管，
 	// 不随公开仓库或公开发布包分发；公开版页面中的官方组件下载链接指向 yun.johngko.com。
 	if cfg.IsOfficial() {
